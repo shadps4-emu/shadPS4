@@ -105,6 +105,7 @@ public:
     void ReadEdgeImagePages(const Image& image);
 
     void RequestReadback();
+    void ReadMemoryRange(VAddr device_addr, u64 size);
 
     /// Finds a buffer for the specified region.
     [[nodiscard]] std::pair<const Buffer*, u64> ObtainBuffer(
