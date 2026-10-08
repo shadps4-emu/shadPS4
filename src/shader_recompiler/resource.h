@@ -131,6 +131,7 @@ struct ImageResource {
     SharpFetch<AmdGpu::Image> sharp_fetch{};
     bool is_depth{};
     bool is_atomic{};
+    bool is_integer_atomic{};
     bool is_array{};
     bool is_written{};
     bool is_r128{};
@@ -149,6 +150,11 @@ struct ImageResource {
             image.depth = (image.depth + 1) * 6 - 1;
         } else if (post_op == SharpFetchPostOp::BitwiseAndDw1WithImm) {
             reinterpret_cast<u32*>(&image)[1] &= post_op_dw1_mask;
+        }
+        // GCN integer image atomics act on the raw bits whatever the number format is, while
+        // Vulkan only allows them on integer images, so we view float images as Uint.
+        if (is_integer_atomic && image.GetNumberFmt() == AmdGpu::NumberFormat::Float) {
+            image.num_format = u64(AmdGpu::NumberFormat::Uint);
         }
         if (!image.Valid()) {
             image = AmdGpu::Image::Null(is_depth);

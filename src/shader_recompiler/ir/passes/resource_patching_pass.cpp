@@ -121,6 +121,7 @@ public:
         })};
         auto& image = image_resources[index];
         image.is_atomic |= desc.is_atomic;
+        image.is_integer_atomic |= desc.is_integer_atomic;
         image.is_written |= desc.is_written;
         return index;
     }
@@ -235,6 +236,9 @@ void PatchImageSharp(const ResourceDiscovery& resource, Info& info, Descriptors&
     // Read image sharp.
     const auto inst_info = inst.Flags<IR::TextureInstInfo>();
     const bool is_atomic = IsImageAtomicInstruction(inst);
+    // Without float atomic min/max support the backend emulates them with integer atomics.
+    const bool is_float_min_max = inst.GetOpcode() == IR::Opcode::ImageAtomicFMax32 ||
+                                  inst.GetOpcode() == IR::Opcode::ImageAtomicFMin32;
     const bool is_written = inst.GetOpcode() == IR::Opcode::ImageWrite || is_atomic;
     // ImageRead with !is_written gets emitted as OpImageFetch with LOD operand, doesn't
     // need fallback (TODO is this 100% true?)
@@ -244,6 +248,8 @@ void PatchImageSharp(const ResourceDiscovery& resource, Info& info, Descriptors&
         .sharp_fetch = ConstructSharpFetch<AmdGpu::Image>(resource.sharps[0]),
         .is_depth = bool(inst_info.is_depth),
         .is_atomic = is_atomic,
+        .is_integer_atomic =
+            is_atomic && (!is_float_min_max || !profile.supports_image_fp32_atomic_min_max),
         .is_array = bool(inst_info.is_array),
         .is_written = is_written,
         .is_r128 = bool(inst_info.is_r128),
