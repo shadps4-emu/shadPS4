@@ -234,71 +234,35 @@ struct ComputeProgram {
     }
 };
 
-static std::pair<BinaryInfo, VAddr> SearchBinaryInfo(VAddr address, auto&& read_memory) {
-    auto* memory = Core::Memory::Instance();
-    std::array<u32, 2> header;
-    read_memory(address, sizeof(header));
-    memory->CopySparseMemory(address, reinterpret_cast<u8*>(header.data()), sizeof(header));
+static constexpr const BinaryInfo& SearchBinaryInfo(const u32* code, auto&& read_memory) {
+    read_memory(std::bit_cast<VAddr>(code), 2 * sizeof(u32));
     constexpr u32 token_mov_vcchi = 0xBEEB03FF;
-    BinaryInfo info;
-    if (header[0] == token_mov_vcchi) {
-        const auto info_address = address + (u64{header[1]} + 1) * 2 * sizeof(u32);
-        read_memory(info_address, sizeof(info));
-        memory->CopySparseMemory(info_address, reinterpret_cast<u8*>(&info), sizeof(info));
-        if (info.Valid()) {
-            return {info, info_address};
+    if (code[0] == token_mov_vcchi) {
+        const auto* info = std::bit_cast<const BinaryInfo*>(code + (code[1] + 1) * 2);
+        read_memory(std::bit_cast<VAddr>(info), sizeof(BinaryInfo));
+        if (info->Valid()) {
+            return *info;
         }
     }
     constexpr u32 signature_size = sizeof(BinaryInfo::signature_ref) / sizeof(u8);
+    constexpr u32 signature_words = (signature_size + sizeof(u32) - 1) / sizeof(u32);
     constexpr u32 search_limit = 0x4000;
-    std::vector<u32> search(search_limit + signature_words - 1);
-    const auto search_size = search.size() * sizeof(u32);
-    read_memory(address, search_size);
-    memory->CopySparseMemory(address, reinterpret_cast<u8*>(search.data()), search_size);
-    for (u32 i = 0; i < search_limit; ++i) {
-        if (std::memcmp(search.data() + i, BinaryInfo::signature_ref.data(), signature_size) == 0) {
-            const auto info_address = address + i * sizeof(u32);
-            read_memory(info_address, sizeof(info));
-            memory->CopySparseMemory(info_address, reinterpret_cast<u8*>(&info), sizeof(info));
-            return {info, info_address};
+    read_memory(std::bit_cast<VAddr>(code), (search_limit + signature_words - 1) * sizeof(u32));
+    const u32* end = code + search_limit;
+    for (const u32* it = code; it < end; ++it) {
+        if (const BinaryInfo* info = std::bit_cast<const BinaryInfo*>(it); info->Valid()) {
+            read_memory(std::bit_cast<VAddr>(info), sizeof(BinaryInfo));
+            return *info;
         }
     }
     UNREACHABLE_MSG("Shader binary info not found.");
 }
 
-static void ReadShaderResourceTable(Shader::ShaderParams& params, const BinaryInfo& bininfo,
-                                    VAddr info_address, auto&& read_memory) {
-    if (!bininfo.is_srt) {
-        return;
-    }
-    const VAddr code_address = params.Base();
-    const size_t slots_size = bininfo.num_input_usage_slots * sizeof(Shader::ShaderInputUsageSlot);
-    const size_t footer_prefix = bininfo.chunk_usage_base_offset_in_dw * sizeof(u32) + slots_size;
-    if (info_address < code_address || footer_prefix > info_address - code_address) {
-        return;
-    }
-    const VAddr slots_address = info_address - footer_prefix;
-    if (bininfo.length > slots_address - code_address) {
-        return;
-    }
-    std::array<Shader::ShaderInputUsageSlot, 256> slots;
-    read_memory(slots_address, reinterpret_cast<u8*>(slots.data()), slots_size);
-    for (const auto& slot : std::span{slots}.first(bininfo.num_input_usage_slots)) {
-        if (slot.UsageType() == Shader::ShaderInputUsageType::ImmShaderResourceTable) {
-            params.srt_metadata.resize(slots_address - code_address - bininfo.length);
-            read_memory(code_address + bininfo.length, params.srt_metadata.data(),
-                        params.srt_metadata.size());
-            params.srt_user_data_base = slot.start_register;
-            break;
-        }
-    }
-}
-
-static Shader::ShaderParams GetParams(const auto& sh, auto&& read_memory) {
+static constexpr Shader::ShaderParams GetParams(const auto& sh, auto&& read_memory) {
     const auto* code = sh.template Address<u32*>();
-    const auto [bininfo, info_address] = SearchBinaryInfo(std::bit_cast<VAddr>(code), read_memory);
+    const auto& bininfo = SearchBinaryInfo(code, read_memory);
     read_memory(std::bit_cast<VAddr>(code), bininfo.length);
-    Shader::ShaderParams params = {
+    return {
         .user_data = sh.user_data,
         .code = std::span{code, bininfo.length / sizeof(u32)},
         .hash = bininfo.shader_hash,
@@ -308,6 +272,10 @@ static Shader::ShaderParams GetParams(const auto& sh, auto&& read_memory) {
         Core::Memory::Instance()->CopySparseMemory(address, dest, size);
     });
     return params;
+}
+
+static constexpr Shader::ShaderParams GetParams(const auto& sh) {
+    return GetParams(sh, [](VAddr, u64) {});
 }
 
 } // namespace AmdGpu
