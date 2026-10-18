@@ -440,8 +440,10 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
     image_infos.clear();
     stage_image_writes.clear();
 
-    bool uses_dma = false;
     u32 num_images = 0;
+    bool sync_all_buffers = false;
+    bool uses_bda_pagetable = false;
+    boost::container::small_vector<VAddr, 32> touch_addresses;
 
     // Bind resource buffers and textures.
     Shader::Backend::Bindings binding{};
@@ -454,12 +456,22 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
                           stage->samplers.size());
         BindBuffers(*stage, binding, push_data);
         PrepareTextures(*stage, binding, num_images);
-        uses_dma |= stage->uses_dma;
     }
     BindTextures(num_images);
 
-    if (uses_dma) {
-        buffer_cache.SynchronizeDmaBuffers();
+    const auto dma_ranges = ([&]() {
+        if (sync_all_buffers) {
+            return buffer_cache.SynchronizeAllDmaBuffers();
+        } else if (!touch_addresses.empty()) {
+            std::ranges::sort(touch_addresses);
+            return buffer_cache.SynchronizeDmaBuffers(touch_addresses);
+        }
+        return VideoCore::BufferCache::DmaBufferRangeList{};
+    })();
+
+    for (const auto& [buffer, offset, size] : dma_ranges) {
+        needs_barrier |= runtime.IsBufferAccessed(buffer, offset, size);
+        bound_buffers.emplace_back(buffer, offset, size, vk::AccessFlagBits2::eShaderRead);
     }
 
     return true;
