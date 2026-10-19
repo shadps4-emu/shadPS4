@@ -440,6 +440,18 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
     image_infos.clear();
     stage_image_writes.clear();
 
+    size_t num_image_descriptors{};
+    for (const auto* stage : pipeline->GetStages()) {
+        if (stage) {
+            num_image_descriptors += stage->samplers.size();
+            for (const auto& image : stage->images) {
+                num_image_descriptors += image.NumBindings(*stage);
+            }
+        }
+    }
+    image_infos.reserve(num_image_descriptors);
+    image_bindings.resize(num_image_descriptors);
+
     bool uses_dma = false;
     u32 num_images = 0;
 
@@ -867,6 +879,10 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, Shader::Backend::Binding
                 if (desc.is_formatted) {
                     flags |= VideoCore::ObtainBufferFlags::IsTexelBuffer;
                 }
+                if (desc.is_written) {
+                    // Raw storage-buffer writes can also make an aliased cached image stale.
+                    texture_cache.InvalidateMemoryFromGPU(vsharp.base_address, size);
+                }
                 const auto [buffer, offset] =
                     buffer_cache.ObtainBuffer(vsharp.base_address, size, flags);
                 const u64 offset_aligned = Common::AlignDown(offset, alignment);
@@ -878,10 +894,6 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, Shader::Backend::Binding
                 push_data.AddOffset(binding.buffer, adjust);
                 buffer_infos.emplace_back(buffer->Handle(), offset_aligned, size + adjust);
                 bound_buffers.emplace_back(buffer, offset, size, src_access);
-                if (desc.is_written) {
-                    // Raw storage-buffer writes can also make an aliased cached image stale.
-                    texture_cache.InvalidateMemoryFromGPU(vsharp.base_address, size);
-                }
                 needs_barrier |= runtime.IsBufferAccessed(buffer, offset, size, desc.is_written);
             }
         }
@@ -920,31 +932,29 @@ void Rasterizer::PrepareTextures(const Shader::Info& stage, Shader::Backend::Bin
 
     for (u32 image_idx = 0; image_idx < stage.images.size(); ++image_idx) {
         const auto& image_desc = stage.images[image_idx];
-        const auto tsharp = image_desc.GetSharp(stage);
-        const auto data_fmt = tsharp.GetDataFmt();
-        const auto num_fmt = tsharp.GetNumberFmt();
-        if (tsharp.Address() == 0 || data_fmt == AmdGpu::DataFormat::FormatInvalid) {
-            image_bindings[num_images++].image_id = {};
-            write_image_descriptor(image_idx, 1, image_desc.is_written);
-            continue;
-        }
-
-        if (!memory->IsValidGpuMapping(tsharp.Address(), 0) ||
-            !magic_enum::enum_contains(data_fmt) || !magic_enum::enum_contains(num_fmt)) {
-            LOG_WARNING(Render_Vulkan,
-                        "Rejecting invalid T# address={:#x}, pitch={}, width={}, "
-                        "data_format={}, num_format={}",
-                        tsharp.Address(), tsharp.pitch, tsharp.width, static_cast<u32>(data_fmt),
-                        static_cast<u32>(num_fmt));
-            image_bindings[num_images++].image_id = {};
-            write_image_descriptor(image_idx, 1, image_desc.is_written);
-            continue;
-        }
-
-        const Shader::MipStorageFallbackMode mip_fallback_mode = image_desc.mip_fallback_mode;
         const u32 num_bindings = image_desc.NumBindings(stage);
+        for (u32 i = 0; i < num_bindings; ++i) {
+            const auto tsharp =
+                image_desc.GetSharp(stage, image_desc.descriptor_count != 0 ? i : 0);
+            const auto data_fmt = tsharp.GetDataFmt();
+            const auto num_fmt = tsharp.GetNumberFmt();
+            if (tsharp.Address() == 0 || data_fmt == AmdGpu::DataFormat::FormatInvalid) {
+                image_bindings[num_images++].image_id = {};
+                continue;
+            }
 
-        for (auto i = 0; i < num_bindings; i++) {
+            if (!memory->IsValidGpuMapping(tsharp.Address(), 0) ||
+                !magic_enum::enum_contains(data_fmt) || !magic_enum::enum_contains(num_fmt)) {
+                LOG_WARNING(Render_Vulkan,
+                            "Rejecting invalid T# address={:#x}, pitch={}, width={}, "
+                            "data_format={}, num_format={}",
+                            tsharp.Address(), tsharp.pitch, tsharp.width,
+                            static_cast<u32>(data_fmt), static_cast<u32>(num_fmt));
+                image_bindings[num_images++].image_id = {};
+                continue;
+            }
+
+            const Shader::MipStorageFallbackMode mip_fallback_mode = image_desc.mip_fallback_mode;
             auto& [image_id, desc] = image_bindings[num_images++];
             std::construct_at(&desc, tsharp, image_desc);
 
