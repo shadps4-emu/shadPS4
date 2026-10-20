@@ -155,8 +155,12 @@ const Shader::RuntimeInfo& PipelineCache::BuildRuntimeInfo(HwStage stage, SwStag
         const auto params_vc = AmdGpu::GetParams(regs.vs_program);
         info.hw.gs.vs_copy = params_vc.code;
         info.hw.gs.vs_copy_hash = params_vc.hash;
-        DumpShader(info.hw.gs.vs_copy, info.hw.gs.vs_copy_hash, Shader::HwStage::Vertex, 0,
-                   "copy.bin");
+        if (EmulatorSettings.IsDumpShaders()) {
+            std::vector<u32> code(params_vc.code.size());
+            Core::Memory::Instance()->CopySparseMemory(
+                params_vc.Base(), reinterpret_cast<u8*>(code.data()), params_vc.code.size_bytes());
+            DumpShader(code, info.hw.gs.vs_copy_hash, Shader::HwStage::Vertex, 0, "copy.bin");
+        }
         break;
     }
     case HwStage::Vertex: {
@@ -766,10 +770,14 @@ bool PipelineCache::RefreshComputeKey() {
 }
 
 vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::RuntimeInfo& runtime_info,
-                                              const std::span<const u32>& code, size_t perm_idx,
-                                              Shader::Backend::Bindings& binding) {
+                                              const std::span<const u32>& guest_code,
+                                              size_t perm_idx, Shader::Backend::Bindings& binding) {
     LOG_INFO(Render_Vulkan, "Compiling {} shader {:#x} {}", info.hw_stage, info.pgm_hash,
              perm_idx != 0 ? "(permutation)" : "");
+    std::vector<u32> code(guest_code.size());
+    Core::Memory::Instance()->CopySparseMemory(std::bit_cast<VAddr>(guest_code.data()),
+                                               reinterpret_cast<u8*>(code.data()),
+                                               guest_code.size_bytes());
     DumpShader(code, info.pgm_hash, info.hw_stage, perm_idx, "bin");
 
     const auto ir_program = Shader::TranslateProgram(code, pools, info, runtime_info, profile);
