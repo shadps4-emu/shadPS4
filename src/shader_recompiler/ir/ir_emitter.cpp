@@ -2287,12 +2287,12 @@ void IREmitter::DebugPrint(const char* fmt, boost::container::small_vector<Value
     Inst(Opcode::DebugPrint, Flags{flags}, fmt_val, args[0], args[1], args[2], args[3]);
 }
 
-void IREmitter::EmitVertex() {
-    Inst(Opcode::EmitVertex);
+void IREmitter::EmitVertex(u32 stream) {
+    Inst(Opcode::EmitVertex, Imm32(stream));
 }
 
-void IREmitter::EmitPrimitive() {
-    Inst(Opcode::EmitPrimitive);
+void IREmitter::EmitPrimitive(u32 stream) {
+    Inst(Opcode::EmitPrimitive, Imm32(stream));
 }
 
 U64 IREmitter::Memtime() {

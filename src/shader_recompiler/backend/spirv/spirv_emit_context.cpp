@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/assert.h"
@@ -217,11 +217,35 @@ EmitContext::SpirvAttribute EmitContext::GetAttributeInfo(AmdGpu::NumberClass nu
                                                           bool loaded, bool array) {
     switch (num_class) {
     case AmdGpu::NumberClass::Float:
-        return {id, output ? output_f32 : input_f32, F32[1], num_components, false, loaded, array};
+        return {
+            .id = id,
+            .pointer_type = output ? output_f32 : input_f32,
+            .component_type = F32[1],
+            .num_components = num_components,
+            .is_integer = false,
+            .is_loaded = loaded,
+            .is_array = array,
+        };
     case AmdGpu::NumberClass::Uint:
-        return {id, output ? output_u32 : input_u32, U32[1], num_components, true, loaded, array};
+        return {
+            .id = id,
+            .pointer_type = output ? output_u32 : input_u32,
+            .component_type = U32[1],
+            .num_components = num_components,
+            .is_integer = true,
+            .is_loaded = loaded,
+            .is_array = array,
+        };
     case AmdGpu::NumberClass::Sint:
-        return {id, output ? output_s32 : input_s32, S32[1], num_components, true, loaded, array};
+        return {
+            .id = id,
+            .pointer_type = output ? output_s32 : input_s32,
+            .component_type = S32[1],
+            .num_components = num_components,
+            .is_integer = true,
+            .is_loaded = loaded,
+            .is_array = array,
+        };
     }
 }
 
@@ -545,8 +569,15 @@ void EmitContext::DefineInputs() {
         gl_in = Name(DefineVar(vertices_in, spv::StorageClass::Input), "gl_in");
         interfaces.push_back(gl_in);
 
-        const auto num_params = runtime_info.hw.gs.in_vertex_data_size / 4 - 1u;
-        for (int param_id = 0; param_id < num_params; ++param_id) {
+        u32 num_params = runtime_info.hw.gs.in_vertex_data_size >= 4
+                             ? (runtime_info.hw.gs.in_vertex_data_size / 4 - 1u)
+                             : 0u;
+        for (u32 i = 0; i < IR::NumParams; i++) {
+            if (info.loads.GetAny(IR::Attribute::Param0 + i)) {
+                num_params = std::max(num_params, i + 1);
+            }
+        }
+        for (u32 param_id = 0; param_id < num_params; ++param_id) {
             const Id type{TypeArray(F32[4], ConstU32(num_verts_in))};
             const Id id{DefineInput(type, param_id)};
             Name(id, fmt::format("gs_in_attr{}", param_id));
@@ -648,6 +679,20 @@ void EmitContext::DefineOutputs() {
                 output_attr_array = DefineOutput(type, 0);
                 Name(output_attr_array, "out_attrs");
             }
+        } else if (hw_stage == Shader::HwStage::Export) {
+            u32 num_params = runtime_info.hw.es.vertex_data_size >= 4
+                                 ? (runtime_info.hw.es.vertex_data_size / 4 - 1u)
+                                 : 0u;
+            for (u32 i = 0; i < IR::NumParams; i++) {
+                if (info.stores.GetAny(IR::Attribute::Param0 + i)) {
+                    num_params = std::max(num_params, i + 1);
+                }
+            }
+            for (u32 i = 0; i < num_params; i++) {
+                const Id id{DefineOutput(F32[4], i)};
+                Name(id, fmt::format("out_attr{}", i));
+                output_params[i] = GetAttributeInfo(AmdGpu::NumberClass::Float, id, 4, true);
+            }
         } else {
             const bool needs_clip_distance_emulation =
                 hw_stage == HwStage::Vertex && profile.needs_clip_distance_emulation &&
@@ -715,16 +760,32 @@ void EmitContext::DefineOutputs() {
     }
     case SwStage::TessellationEval: {
         DefineVertexBlock();
-        for (u32 i = 0; i < IR::NumParams; i++) {
-            const IR::Attribute param{IR::Attribute::Param0 + i};
-            if (!info.stores.GetAny(param)) {
-                continue;
+        if (hw_stage == Shader::HwStage::Export) {
+            u32 num_params = runtime_info.hw.es.vertex_data_size >= 4
+                                 ? (runtime_info.hw.es.vertex_data_size / 4 - 1u)
+                                 : 0u;
+            for (u32 i = 0; i < IR::NumParams; i++) {
+                if (info.stores.GetAny(IR::Attribute::Param0 + i)) {
+                    num_params = std::max(num_params, i + 1);
+                }
             }
-            const u32 num_components = info.stores.NumComponents(param);
-            const Id id{DefineOutput(F32[num_components], i)};
-            Name(id, fmt::format("out_attr{}", i));
-            output_params[i] =
-                GetAttributeInfo(AmdGpu::NumberClass::Float, id, num_components, true);
+            for (u32 i = 0; i < num_params; i++) {
+                const Id id{DefineOutput(F32[4], i)};
+                Name(id, fmt::format("out_attr{}", i));
+                output_params[i] = GetAttributeInfo(AmdGpu::NumberClass::Float, id, 4, true);
+            }
+        } else {
+            for (u32 i = 0; i < IR::NumParams; i++) {
+                const IR::Attribute param{IR::Attribute::Param0 + i};
+                if (!info.stores.GetAny(param)) {
+                    continue;
+                }
+                const u32 num_components = info.stores.NumComponents(param);
+                const Id id{DefineOutput(F32[num_components], i)};
+                Name(id, fmt::format("out_attr{}", i));
+                output_params[i] =
+                    GetAttributeInfo(AmdGpu::NumberClass::Float, id, num_components, true);
+            }
         }
         break;
     }
@@ -770,10 +831,112 @@ void EmitContext::DefineOutputs() {
     }
     case SwStage::Geometry: {
         DefineVertexBlock();
-        for (u32 attr_id = 0; attr_id < info.gs_copy_data.num_attrs; attr_id++) {
-            const Id id{DefineOutput(F32[4], attr_id)};
-            Name(id, fmt::format("out_attr{}", attr_id));
-            output_params[attr_id] = GetAttributeInfo(AmdGpu::NumberClass::Float, id, 4, true);
+        u32 num_attrs = info.gs_copy_data.num_attrs;
+        for (u32 i = 0; i < IR::NumParams; i++) {
+            if (info.stores.GetAny(IR::Attribute::Param0 + i)) {
+                num_attrs = std::max(num_attrs, i + 1);
+            }
+        }
+        const bool emit_xfb =
+            profile.supports_transform_feedback && !info.gs_copy_data.xfb_outputs.empty();
+        const bool emit_streams = emit_xfb && (info.gs_copy_data.xfb_streams_mask & ~1u) != 0 &&
+                                  profile.supports_geometry_streams;
+        std::array<u32, 4> xfb_strides{};
+        if (emit_xfb) {
+            for (u32 b = 0; b < 4u; ++b) {
+                xfb_strides[b] = runtime_info.hw.gs.strmout_vtx_strides[b] * 4u;
+            }
+            for (const auto& xfb : info.gs_copy_data.xfb_outputs) {
+                if (xfb.buffer < 4u) {
+                    xfb_strides[xfb.buffer] =
+                        std::max(xfb_strides[xfb.buffer], xfb.byte_offset + 4u);
+                }
+            }
+        }
+        const auto find_xfb = [&](IR::Attribute attr, u32 comp) -> const XfbOutput* {
+            if (!emit_xfb) {
+                return nullptr;
+            }
+            for (const auto& xfb : info.gs_copy_data.xfb_outputs) {
+                if (xfb.attr == attr && xfb.comp == comp) {
+                    return &xfb;
+                }
+            }
+            return nullptr;
+        };
+        const auto decorate_xfb = [&](Id var_id, const XfbOutput& xfb) {
+            Decorate(var_id, spv::Decoration::XfbBuffer, xfb.buffer);
+            Decorate(var_id, spv::Decoration::XfbStride, xfb_strides[xfb.buffer]);
+            Decorate(var_id, spv::Decoration::Offset, xfb.byte_offset);
+            if (emit_streams) {
+                Decorate(var_id, spv::Decoration::Stream, xfb.stream);
+            }
+        };
+        u32 extra_loc = num_attrs;
+        for (u32 attr_id = 0; attr_id < num_attrs; attr_id++) {
+            const auto attr = IR::Attribute::Param0 + attr_id;
+            bool has_xfb = false;
+            u32 loc_stream = 0;
+            bool loc_stream_set = false;
+            if (emit_xfb) {
+                for (u32 c = 0; c < 4u; ++c) {
+                    if (const auto* xfb = find_xfb(attr, c)) {
+                        has_xfb = true;
+                        if (!loc_stream_set) {
+                            loc_stream = xfb->stream;
+                            loc_stream_set = true;
+                        }
+                    }
+                }
+            }
+            if (has_xfb) {
+                auto& out_attr = output_params[attr_id];
+                out_attr = GetAttributeInfo(AmdGpu::NumberClass::Float, Id{}, 4, true);
+                out_attr.is_split = true;
+                for (u32 c = 0; c < 4u; ++c) {
+                    const auto* xfb = find_xfb(attr, c);
+                    const bool split_stream = emit_streams && xfb && xfb->stream != loc_stream;
+                    const u32 loc = split_stream ? extra_loc++ : attr_id;
+                    const Id id{DefineOutput(F32[1], loc)};
+                    if (!split_stream) {
+                        Decorate(id, spv::Decoration::Component, c);
+                    }
+                    Name(id, fmt::format("out_attr{}_{}", attr_id, c));
+                    if (xfb) {
+                        decorate_xfb(id, *xfb);
+                    } else if (emit_streams) {
+                        Decorate(id, spv::Decoration::Stream, loc_stream);
+                    }
+                    out_attr.component_ids[c] = id;
+                }
+            } else {
+                const Id id{DefineOutput(F32[4], attr_id)};
+                Name(id, fmt::format("out_attr{}", attr_id));
+                output_params[attr_id] = GetAttributeInfo(AmdGpu::NumberClass::Float, id, 4, true);
+            }
+        }
+        if (emit_xfb) {
+            const u32 pos_loc = extra_loc;
+            u32 pos_stream = 0;
+            bool pos_stream_set = false;
+            for (u32 c = 0; c < 4u; ++c) {
+                if (const auto* xfb = find_xfb(IR::Attribute::Position0, c)) {
+                    if (!pos_stream_set) {
+                        pos_stream = xfb->stream;
+                        pos_stream_set = true;
+                        extra_loc = pos_loc + 1u;
+                    }
+                    const bool split_stream = emit_streams && xfb->stream != pos_stream;
+                    const u32 loc = split_stream ? extra_loc++ : pos_loc;
+                    const Id id{DefineOutput(F32[1], loc)};
+                    if (!split_stream) {
+                        Decorate(id, spv::Decoration::Component, c);
+                    }
+                    Name(id, fmt::format("out_pos_xfb_{}", c));
+                    decorate_xfb(id, *xfb);
+                    pos_xfb_outputs[c] = id;
+                }
+            }
         }
         break;
     }

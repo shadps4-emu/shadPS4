@@ -82,14 +82,14 @@ void Translator::S_SENDMSG(const GcnInst& inst) {
         case SendMsgSimm::GsOp::Nop:
             break;
         case SendMsgSimm::GsOp::Cut:
-            ir.EmitPrimitive();
+            ir.EmitPrimitive(simm.stream);
             break;
         case SendMsgSimm::GsOp::Emit:
-            ir.EmitVertex();
+            ir.EmitVertex(simm.stream);
             break;
         case SendMsgSimm::GsOp::EmitCut:
-            ir.EmitVertex();
-            ir.EmitPrimitive();
+            ir.EmitVertex(simm.stream);
+            ir.EmitPrimitive(simm.stream);
             break;
         default:
             UNREACHABLE();

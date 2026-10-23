@@ -435,8 +435,8 @@ public:
     [[nodiscard]] F32 CubeFaceCoordT(const Value& x, const Value& y, const Value& z);
     [[nodiscard]] F32 CubeFaceMajorAxis(const Value& x, const Value& y, const Value& z);
 
-    void EmitVertex();
-    void EmitPrimitive();
+    void EmitVertex(u32 stream = 0);
+    void EmitPrimitive(u32 stream = 0);
     U64 Memtime();
 
 private:

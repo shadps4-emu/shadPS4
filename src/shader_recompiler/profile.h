@@ -53,6 +53,8 @@ struct Profile {
     bool needs_unorm_fixup{};
     bool needs_clip_distance_emulation{};
     bool supports_shader_stencil_export{};
+    bool supports_transform_feedback{};
+    bool supports_geometry_streams{};
     bool fast_shader_math{};
     bool support_bda{};
 

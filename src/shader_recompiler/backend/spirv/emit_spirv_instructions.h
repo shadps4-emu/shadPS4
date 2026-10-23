@@ -499,7 +499,7 @@ Id EmitDataConsume(EmitContext& ctx, Id gds_dw_offset, Id exec);
 Id EmitOrderedCount(EmitContext& ctx, IR::Inst* inst, Id value, Id gds_offset, Id append_term,
                     Id elected, Id is_active);
 
-void EmitEmitVertex(EmitContext& ctx);
-void EmitEmitPrimitive(EmitContext& ctx);
+void EmitEmitVertex(EmitContext& ctx, u32 stream);
+void EmitEmitPrimitive(EmitContext& ctx, u32 stream);
 
 } // namespace Shader::Backend::SPIRV
