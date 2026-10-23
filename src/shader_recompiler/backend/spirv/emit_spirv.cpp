@@ -330,6 +330,13 @@ void SetupCapabilities(const Info& info, const Profile& profile, const RuntimeIn
     }
     if (stage == SwStage::Geometry) {
         ctx.AddCapability(spv::Capability::Geometry);
+        if (profile.supports_transform_feedback && !info.gs_copy_data.xfb_outputs.empty()) {
+            ctx.AddCapability(spv::Capability::TransformFeedback);
+            if ((info.gs_copy_data.xfb_streams_mask & ~1u) != 0 &&
+                profile.supports_geometry_streams) {
+                ctx.AddCapability(spv::Capability::GeometryStreams);
+            }
+        }
     }
     if (info.hw_stage == HwStage::Fragment) {
         if (profile.supports_amd_shader_explicit_vertex_parameter) {
@@ -452,6 +459,9 @@ void DefineEntryPoint(const Info& info, const RuntimeInfo& runtime_info, EmitCon
                              ctx.runtime_info.hw.gs.output_vertices);
         ctx.AddExecutionMode(main, spv::ExecutionMode::Invocations,
                              ctx.runtime_info.hw.gs.num_invocations);
+        if (ctx.profile.supports_transform_feedback && !info.gs_copy_data.xfb_outputs.empty()) {
+            ctx.AddExecutionMode(main, spv::ExecutionMode::Xfb);
+        }
         break;
     default:
         UNREACHABLE_MSG("Stage {}", u32(info.hw_stage));
