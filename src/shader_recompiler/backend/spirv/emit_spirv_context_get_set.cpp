@@ -272,7 +272,9 @@ void EmitSetAttribute(EmitContext& ctx, IR::Attribute attr, Id value, u32 elemen
         } else {
             const auto& info{ctx.output_params.at(attr_index)};
             ASSERT(info.num_components > 0);
-            if (info.num_components == 1) {
+            if (info.is_split) {
+                return op_store(info.component_ids.at(element));
+            } else if (info.num_components == 1) {
                 return op_store(info.id);
             } else {
                 return op_store(
@@ -295,6 +297,9 @@ void EmitSetAttribute(EmitContext& ctx, IR::Attribute attr, Id value, u32 elemen
     }
     switch (attr) {
     case IR::Attribute::Position0:
+        if (element < ctx.pos_xfb_outputs.size() && Sirit::ValidId(ctx.pos_xfb_outputs[element])) {
+            op_store(ctx.pos_xfb_outputs[element]);
+        }
         return op_store(
             ctx.OpAccessChain(ctx.output_f32, ctx.output_position, ctx.ConstU32(element)));
     case IR::Attribute::ClipDistance:

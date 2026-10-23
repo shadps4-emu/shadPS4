@@ -100,20 +100,28 @@ void EmitDiscardCond(EmitContext& ctx, Id condition) {
     ctx.AddLabel(merge_label);
 }
 
-void EmitEmitVertex(EmitContext& ctx) {
-    ctx.OpEmitVertex();
+void EmitEmitVertex(EmitContext& ctx, u32 stream) {
+    const bool use_streams = ctx.profile.supports_transform_feedback &&
+                             !ctx.info.gs_copy_data.xfb_outputs.empty() &&
+                             ctx.profile.supports_geometry_streams &&
+                             (ctx.info.gs_copy_data.xfb_streams_mask & ~1u) != 0;
+    if (use_streams) {
+        ctx.OpEmitStreamVertex(ctx.ConstU32(stream));
+    } else {
+        ctx.OpEmitVertex();
+    }
 }
 
-void EmitEmitPrimitive(EmitContext& ctx) {
-    ctx.OpEndPrimitive();
-}
-
-void EmitEmitVertex(EmitContext& ctx, const IR::Value& stream) {
-    UNREACHABLE_MSG("Geometry streams");
-}
-
-void EmitEndPrimitive(EmitContext& ctx, const IR::Value& stream) {
-    UNREACHABLE_MSG("Geometry streams");
+void EmitEmitPrimitive(EmitContext& ctx, u32 stream) {
+    const bool use_streams = ctx.profile.supports_transform_feedback &&
+                             !ctx.info.gs_copy_data.xfb_outputs.empty() &&
+                             ctx.profile.supports_geometry_streams &&
+                             (ctx.info.gs_copy_data.xfb_streams_mask & ~1u) != 0;
+    if (use_streams) {
+        ctx.OpEndStreamPrimitive(ctx.ConstU32(stream));
+    } else {
+        ctx.OpEndPrimitive();
+    }
 }
 
 void EmitDebugPrint(EmitContext& ctx, IR::Inst* inst, Id fmt, Id arg0, Id arg1, Id arg2, Id arg3) {
