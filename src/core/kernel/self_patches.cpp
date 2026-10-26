@@ -76,11 +76,9 @@ void DecodeFunctionStarts(const Dwarf::EHHeaderInfo& hdr_info, VAddr eh_hdr_end,
 void ApplyPatches(std::string_view name, bool use_static_patching,
                   const std::vector<std::pair<VAddr, u64>>& executable_segments,
                   std::vector<uintptr_t>& function_starts) {
-    for (const auto& [segment_addr, segment_size] : executable_segments) {
-        PrePatchInstructions(segment_addr, segment_size);
-    }
     if (!use_static_patching) {
         for (const auto& [segment_addr, segment_size] : executable_segments) {
+            PrePatchInstructions(segment_addr, segment_size);
             PatchGuestRdtsc(segment_addr, segment_size, function_starts);
         }
         return;
@@ -94,6 +92,9 @@ void ApplyPatches(std::string_view name, bool use_static_patching,
                      : PatchCpuInstructionsStatically(segment_addr, segment_size, function_starts);
     }
     if (total.function_count == 0) {
+        for (const auto& [segment_addr, segment_size] : executable_segments) {
+            PrePatchInstructions(segment_addr, segment_size);
+        }
         if (!executable_segments.empty()) {
             LOG_WARNING(Core_Linker,
                         "Static patching could not find function boundaries for {}; it was "
