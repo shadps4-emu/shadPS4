@@ -137,6 +137,8 @@ public:
 
     void InvalidateMemory(VAddr addr, u64 size) const;
 
+    void PrepareForDirectWrite(VAddr addr, u64 size);
+
 private:
     AddressSpace impl;
     BudgetState budget;

@@ -511,4 +511,12 @@ void MemoryManager::InvalidateMemory(const VAddr addr, const u64 size) const {
     }
 }
 
+void MemoryManager::PrepareForDirectWrite(const VAddr addr, const u64 size) {
+    if (size == 0) {
+        return;
+    }
+    InvalidateMemory(addr, size);
+    impl.EnsureWritable(addr, size);
+}
+
 } // namespace Core
