@@ -79,6 +79,10 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
     if (instance.IsConditionalRenderingSupported()) {
         arena_usage |= vk::BufferUsageFlagBits::eConditionalRenderingEXT;
     }
+    if (instance.IsTransformFeedbackSupported()) {
+        arena_usage |= vk::BufferUsageFlagBits::eTransformFeedbackBufferEXT |
+                       vk::BufferUsageFlagBits::eTransformFeedbackCounterBufferEXT;
+    }
     const vk::BufferCreateInfo probe_ci = {
         .flags =
             vk::BufferCreateFlagBits::eSparseBinding | vk::BufferCreateFlagBits::eSparseResidency,

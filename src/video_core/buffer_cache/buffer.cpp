@@ -143,6 +143,10 @@ Buffer::Buffer(const Vulkan::Instance& instance, VAddr cpu_addr_, u64 size_bytes
     if (instance.IsConditionalRenderingSupported()) {
         usage |= vk::BufferUsageFlagBits::eConditionalRenderingEXT;
     }
+    if (instance.IsTransformFeedbackSupported()) {
+        usage |= vk::BufferUsageFlagBits::eTransformFeedbackBufferEXT |
+                 vk::BufferUsageFlagBits::eTransformFeedbackCounterBufferEXT;
+    }
     vk::BufferCreateInfo buffer_ci = {
         .size = size_bytes,
         .usage = SupportedUsage(instance, usage),
