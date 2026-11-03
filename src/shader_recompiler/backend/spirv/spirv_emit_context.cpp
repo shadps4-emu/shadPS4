@@ -747,8 +747,9 @@ void EmitContext::DefineOutputs() {
                 continue;
             }
             const u32 num_components = info.stores.NumComponents(mrt);
+            const u32 color_buffer_idx = runtime_info.hw.fs.dual_source_blending ? 0 : i;
             const auto num_class =
-                AmdGpu::NumberClass(runtime_info.hw.fs.color_buffers[i].num_class);
+                AmdGpu::NumberClass(runtime_info.hw.fs.color_buffers[color_buffer_idx].num_class);
             const Id type{GetAttributeType(*this, num_class)[num_components]};
             Id id;
             if (runtime_info.hw.fs.dual_source_blending) {
