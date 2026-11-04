@@ -695,7 +695,13 @@ bool PipelineCache::RefreshGraphicsStages() {
 bool PipelineCache::RefreshComputeKey() {
     Shader::Backend::Bindings binding{};
     const auto& cs_pgm = liverpool->GetCsRegs();
-    const auto cs_params = AmdGpu::GetParams(cs_pgm);
+    const bool gpu_modified =
+        buffer_cache.IsRangeGpuModified(cs_pgm.Address<VAddr>(), 2 * sizeof(u32));
+    const auto cs_params = AmdGpu::GetParams(cs_pgm, [this, gpu_modified](VAddr address, u64 size) {
+        if (gpu_modified || buffer_cache.IsRangeGpuModified(address, size)) {
+            buffer_cache.ReadMemory(address, size, false, false, true);
+        }
+    });
     std::tie(infos[0], modules[0], compute_key.value) =
         GetProgram(HwStage::Compute, SwStage::Compute, cs_params, binding);
     return true;
