@@ -1045,12 +1045,12 @@ void Rasterizer::BindTextures(u32 num_images) {
 
     for (u32 i = 0; i < num_images; ++i) {
         auto& [image_id, desc] = image_bindings[i];
-        bool is_storage = desc.type == VideoCore::TextureCache::BindingType::Storage;
         if (!image_id) {
             image_infos.emplace_back(VK_NULL_HANDLE, VK_NULL_HANDLE, vk::ImageLayout::eGeneral);
         } else {
             bound_images.emplace_back(image_id);
 
+            const bool is_storage = desc.type == VideoCore::TextureCache::BindingType::Storage;
             auto& image = texture_cache.GetImage(image_id);
             DEBUG_ASSERT(image.IsRegistered());
 
