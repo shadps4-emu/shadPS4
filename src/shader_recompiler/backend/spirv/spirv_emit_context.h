@@ -440,7 +440,7 @@ public:
 
     Id read_const{};
     Id read_const_checked{};
-    Id read_const_loop{};
+    Id read_const_in_range{};
 
     // For ordered count
     Id emulated_workgroup_id{};
@@ -477,8 +477,9 @@ private:
 
     Id DefineGetBdaPointer(bool faulting);
 
-    Id DefineReadConst(bool checked, bool loop = false);
-
+    Id ReadConstAddress(Id base, Id offset);
+    Id DefineReadConst(bool checked);
+    Id DefineReadConstInRange();
     Id GetBufferSize(u32 sharp_idx);
 
     void DefineOrderedCountFunction(OrderedCount::Op op, bool acquire_only);
