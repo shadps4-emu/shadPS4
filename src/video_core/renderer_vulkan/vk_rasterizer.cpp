@@ -452,8 +452,10 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
     image_infos.reserve(num_image_descriptors);
     image_bindings.resize(num_image_descriptors);
 
-    bool uses_dma = false;
     u32 num_images = 0;
+    bool sync_all_buffers = false;
+    boost::container::small_vector<VAddr, 32> touch_addresses;
+    boost::container::small_vector<VideoCore::BufferCache::DmaTouchRange, 4> loop_ranges;
 
     // Bind resource buffers and textures.
     Shader::Backend::Bindings binding{};
@@ -466,12 +468,22 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
                           stage->samplers.size());
         BindBuffers(*stage, binding, push_data);
         PrepareTextures(*stage, binding, num_images);
-        uses_dma |= stage->uses_dma;
     }
     BindTextures(num_images);
 
-    if (uses_dma) {
-        buffer_cache.SynchronizeDmaBuffers();
+    const auto dma_ranges = ([&]() {
+        if (sync_all_buffers) {
+            return buffer_cache.SynchronizeAllDmaBuffers(touch_addresses, loop_ranges);
+        } else if (!touch_addresses.empty() || !loop_ranges.empty()) {
+            std::ranges::sort(touch_addresses);
+            return buffer_cache.SynchronizeDmaBuffers(touch_addresses, loop_ranges);
+        }
+        return VideoCore::BufferCache::DmaBufferRangeList{};
+    })();
+
+    for (const auto& [buffer, offset, size] : dma_ranges) {
+        needs_barrier |= runtime.IsBufferAccessed(buffer, offset, size);
+        bound_buffers.emplace_back(buffer, offset, size, vk::AccessFlagBits2::eShaderRead);
     }
 
     return true;
@@ -798,7 +810,7 @@ bool Rasterizer::IsComputeImageClear(const Pipeline* pipeline) {
 }
 
 void Rasterizer::BindBuffers(const Shader::Info& stage, Shader::Backend::Bindings& binding,
-                             Shader::PushData& push_data) {
+                             Shader::PushData& push_data, std::span<const u32> flatbuf) {
     Common::RecursiveSharedLock lock{mapped_ranges_mutex};
     const u64 alignment = instance.StorageMinAlignment();
     for (const auto& desc : stage.buffers) {
@@ -814,9 +826,8 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, Shader::Backend::Binding
                 bound_buffers.emplace_back(gds_buf, 0, gds_buf->SizeBytes(), src_access);
             } else if (desc.buffer_type == Shader::BufferType::Flatbuf) {
                 auto& vk_buffer = buffer_cache.GetStreamBuffer();
-                const u32 ubo_size = stage.flattened_ud_buf.size() * sizeof(u32);
-                const u64 offset =
-                    vk_buffer.Copy(stage.flattened_ud_buf.data(), ubo_size, alignment);
+                const u32 ubo_size = flatbuf.size_bytes();
+                const u64 offset = vk_buffer.Copy(flatbuf.data(), ubo_size, alignment);
                 buffer_infos.emplace_back(vk_buffer.Handle(), offset, ubo_size);
             } else if (desc.buffer_type == Shader::BufferType::ClipPlanes) {
                 // Permutations compiled without enabled planes never read the buffer, so the
