@@ -31,10 +31,11 @@ int NativeThread::Create(ThreadFunc func, void* arg) {
     pthread_t* pthr = reinterpret_cast<pthread_t*>(&native_handle);
     return pthread_create(pthr, nullptr, func, arg);
 #else
-    native_handle = CreateThread(nullptr, 0, func, arg, 0, nullptr);
+    native_handle = CreateThread(nullptr, 0, func, arg, CREATE_SUSPENDED, nullptr);
     if (native_handle == nullptr) {
         return GetLastError();
     }
+    ResumeThread(native_handle);
     return 0;
 #endif
 }

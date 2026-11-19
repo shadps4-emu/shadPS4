@@ -9,7 +9,6 @@
 #include "common/elf_info.h"
 #include "common/logging/log.h"
 #include "common/slot_vector.h"
-#include "core/address_space.h"
 #include "core/debug_state.h"
 #include "core/emulator_settings.h"
 #include "core/libraries/gnmdriver/gnm_error.h"
@@ -18,7 +17,8 @@
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/videoout/video_out.h"
-#include "core/memory.h"
+#include "core/memory/address_space.h"
+#include "core/memory/kernel.h"
 #include "core/platform.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/amdgpu/pm4_cmds.h"
@@ -156,7 +156,7 @@ s32 PS4_SYSV_ABI sceGnmAddEqEvent(OrbisKernelEqueue eq, u64 id, void* udata) {
                                  OrbisKernelEvent::Filter::GraphicsCore,
                                  reinterpret_cast<void*>(id));
         },
-        equeue);
+        equeue.get());
     return ORBIS_OK;
 }
 
@@ -289,7 +289,7 @@ s32 PS4_SYSV_ABI sceGnmDeleteEqEvent(OrbisKernelEqueue eq, u64 id) {
 
     equeue->RemoveEvent(id, OrbisKernelEvent::Filter::GraphicsCore);
 
-    Platform::IrqC::Instance()->Unregister(static_cast<Platform::InterruptId>(id), equeue);
+    Platform::IrqC::Instance()->Unregister(static_cast<Platform::InterruptId>(id), equeue.get());
     return ORBIS_OK;
 }
 
@@ -2833,7 +2833,7 @@ int PS4_SYSV_ABI Func_30BAFE172AF17FEF() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI Func_3E6A3E8203D95317() {
+int PS4_SYSV_ABI sceGnmDebuggerSetGlobalTrapMask() {
     LOG_ERROR(Lib_GnmDriver, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -2843,7 +2843,7 @@ int PS4_SYSV_ABI Func_40FEEF0C6534C434() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI Func_416B9079DE4CBACE() {
+int PS4_SYSV_ABI sceGnmPaAreFlipCallbacksEnabled() {
     LOG_ERROR(Lib_GnmDriver, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -2858,7 +2858,7 @@ int PS4_SYSV_ABI Func_50678F1CCEEB9A00() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI Func_54A2EC5FA4C62413() {
+int PS4_SYSV_ABI sceGnmDebuggerResumeAllWavefronts() {
     LOG_ERROR(Lib_GnmDriver, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -2868,7 +2868,7 @@ int PS4_SYSV_ABI Func_5A9C52C83138AE6B() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI Func_5D22193A31EA1142() {
+int PS4_SYSV_ABI sceGnmDebuggerGetGlobalTrapMask() {
     LOG_ERROR(Lib_GnmDriver, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -2888,7 +2888,7 @@ int PS4_SYSV_ABI Func_9D002FE0FA40F0E6() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI Func_9D297F36A7028B71() {
+int PS4_SYSV_ABI sceGnmDebuggerSetGlobalTrapHandler() {
     LOG_ERROR(Lib_GnmDriver, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -2903,7 +2903,7 @@ int PS4_SYSV_ABI Func_AA12A3CB8990854A() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI Func_ADC8DDC005020BC6() {
+int PS4_SYSV_ABI sceGnmDebuggerClearGlobalTrapHandler() {
     LOG_ERROR(Lib_GnmDriver, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -2943,12 +2943,12 @@ int PS4_SYSV_ABI Func_D93D733A19DD7454() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI Func_DE995443BC2A8317() {
+int PS4_SYSV_ABI sceGnmDebuggerStallWavefrontCreation() {
     LOG_ERROR(Lib_GnmDriver, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI Func_DF6E9528150C23FF() {
+int PS4_SYSV_ABI sceGnmDebuggerHaltAllWavefronts() {
     LOG_ERROR(Lib_GnmDriver, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -2970,7 +2970,7 @@ int PS4_SYSV_ABI sceGnmDebugReset() {
     return ORBIS_GNM_ERROR_FAILURE;
 }
 
-int PS4_SYSV_ABI Func_C4C328B7CF3B4171() {
+int PS4_SYSV_ABI sceGnmIsDebugResetAvailable() {
     LOG_ERROR(Lib_GnmDriver, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -3354,21 +3354,27 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("JvkCnvaKlV4", "libSceGnmDriver", 1, "libSceGnmDriver", Func_26F9029EF68A955E);
     LIB_FUNCTION("MB49u6sJLbA", "libSceGnmDriver", 1, "libSceGnmDriver", Func_301E3DBBAB092DB0);
     LIB_FUNCTION("MLr+Fyrxf+8", "libSceGnmDriver", 1, "libSceGnmDriver", Func_30BAFE172AF17FEF);
-    LIB_FUNCTION("Pmo+ggPZUxc", "libSceGnmDriver", 1, "libSceGnmDriver", Func_3E6A3E8203D95317);
+    LIB_FUNCTION("Pmo+ggPZUxc", "libSceGnmDriver", 1, "libSceGnmDriver",
+                 sceGnmDebuggerSetGlobalTrapMask);
     LIB_FUNCTION("QP7vDGU0xDQ", "libSceGnmDriver", 1, "libSceGnmDriver", Func_40FEEF0C6534C434);
-    LIB_FUNCTION("QWuQed5Mus4", "libSceGnmDriver", 1, "libSceGnmDriver", Func_416B9079DE4CBACE);
+    LIB_FUNCTION("QWuQed5Mus4", "libSceGnmDriver", 1, "libSceGnmDriver",
+                 sceGnmPaAreFlipCallbacksEnabled);
     LIB_FUNCTION("R3TYO7Tdv5o", "libSceGnmDriver", 1, "libSceGnmDriver", Func_4774D83BB4DDBF9A);
     LIB_FUNCTION("UGePHM7rmgA", "libSceGnmDriver", 1, "libSceGnmDriver", Func_50678F1CCEEB9A00);
-    LIB_FUNCTION("VKLsX6TGJBM", "libSceGnmDriver", 1, "libSceGnmDriver", Func_54A2EC5FA4C62413);
+    LIB_FUNCTION("VKLsX6TGJBM", "libSceGnmDriver", 1, "libSceGnmDriver",
+                 sceGnmDebuggerResumeAllWavefronts);
     LIB_FUNCTION("WpxSyDE4rms", "libSceGnmDriver", 1, "libSceGnmDriver", Func_5A9C52C83138AE6B);
-    LIB_FUNCTION("XSIZOjHqEUI", "libSceGnmDriver", 1, "libSceGnmDriver", Func_5D22193A31EA1142);
+    LIB_FUNCTION("XSIZOjHqEUI", "libSceGnmDriver", 1, "libSceGnmDriver",
+                 sceGnmDebuggerGetGlobalTrapMask);
     LIB_FUNCTION("clo23rtglI0", "libSceGnmDriver", 1, "libSceGnmDriver", Func_725A36DEBB60948D);
     LIB_FUNCTION("gCGlAvphubs", "libSceGnmDriver", 1, "libSceGnmDriver", Func_8021A502FA61B9BB);
     LIB_FUNCTION("nQAv4PpA8OY", "libSceGnmDriver", 1, "libSceGnmDriver", Func_9D002FE0FA40F0E6);
-    LIB_FUNCTION("nSl-NqcCi3E", "libSceGnmDriver", 1, "libSceGnmDriver", Func_9D297F36A7028B71);
+    LIB_FUNCTION("nSl-NqcCi3E", "libSceGnmDriver", 1, "libSceGnmDriver",
+                 sceGnmDebuggerSetGlobalTrapHandler);
     LIB_FUNCTION("otfsenvPebM", "libSceGnmDriver", 1, "libSceGnmDriver", Func_A2D7EC7A7BCF79B3);
     LIB_FUNCTION("qhKjy4mQhUo", "libSceGnmDriver", 1, "libSceGnmDriver", Func_AA12A3CB8990854A);
-    LIB_FUNCTION("rcjdwAUCC8Y", "libSceGnmDriver", 1, "libSceGnmDriver", Func_ADC8DDC005020BC6);
+    LIB_FUNCTION("rcjdwAUCC8Y", "libSceGnmDriver", 1, "libSceGnmDriver",
+                 sceGnmDebuggerClearGlobalTrapHandler);
     LIB_FUNCTION("sKhoi2ectC0", "libSceGnmDriver", 1, "libSceGnmDriver", Func_B0A8688B679CB42D);
     LIB_FUNCTION("tIkCC1FXpf8", "libSceGnmDriver", 1, "libSceGnmDriver", Func_B489020B5157A5FF);
     LIB_FUNCTION("ut57TBmRQN0", "libSceGnmDriver", 1, "libSceGnmDriver", Func_BADE7B4C199140DD);
@@ -3376,13 +3382,16 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("1TRGZJsC5Y4", "libSceGnmDriver", 1, "libSceGnmDriver", Func_D53446649B02E58E);
     LIB_FUNCTION("2Lbo4o4e8KM", "libSceGnmDriver", 1, "libSceGnmDriver", Func_D8B6E8E28E1EF0A3);
     LIB_FUNCTION("2T1zOhnddFQ", "libSceGnmDriver", 1, "libSceGnmDriver", Func_D93D733A19DD7454);
-    LIB_FUNCTION("3plUQ7wqgxc", "libSceGnmDriver", 1, "libSceGnmDriver", Func_DE995443BC2A8317);
-    LIB_FUNCTION("326VKBUMI-8", "libSceGnmDriver", 1, "libSceGnmDriver", Func_DF6E9528150C23FF);
+    LIB_FUNCTION("3plUQ7wqgxc", "libSceGnmDriver", 1, "libSceGnmDriver",
+                 sceGnmDebuggerStallWavefrontCreation);
+    LIB_FUNCTION("326VKBUMI-8", "libSceGnmDriver", 1, "libSceGnmDriver",
+                 sceGnmDebuggerHaltAllWavefronts);
     LIB_FUNCTION("7LTGukH+M1A", "libSceGnmDriver", 1, "libSceGnmDriver", Func_ECB4C6BA41FE3350);
     LIB_FUNCTION("dqPBvjFVpTA", "libSceGnmDebugModuleReset", 1, "libSceGnmDriver",
                  sceGnmDebugModuleReset);
     LIB_FUNCTION("RNPAItiMLIg", "libSceGnmDebugReset", 1, "libSceGnmDriver", sceGnmDebugReset);
-    LIB_FUNCTION("xMMot887QXE", "libSceGnmDebugReset", 1, "libSceGnmDriver", Func_C4C328B7CF3B4171);
+    LIB_FUNCTION("xMMot887QXE", "libSceGnmDebugReset", 1, "libSceGnmDriver",
+                 sceGnmIsDebugResetAvailable);
     LIB_FUNCTION("pF1HQjbmQJ0", "libSceGnmDriverCompat", 1, "libSceGnmDriver",
                  sceGnmDrawInitToDefaultContextStateInternalCommand);
     LIB_FUNCTION("jajhf-Gi3AI", "libSceGnmDriverCompat", 1, "libSceGnmDriver",

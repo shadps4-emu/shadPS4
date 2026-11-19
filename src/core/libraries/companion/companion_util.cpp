@@ -12,24 +12,24 @@ namespace Libraries::CompanionUtil {
 u32 PS4_SYSV_ABI getEvent(sceCompanionUtilContext* ctx, sceCompanionUtilEvent* outEvent,
                           s32 param_3) {
     if (outEvent == 0) {
-        return ORBIS_COMPANION_UTIL_INVALID_ARGUMENT;
+        return ORBIS_COMPANION_UTIL_ERROR_INVALID_PARAM;
     }
 
     if (ctx == nullptr) {
-        return ORBIS_COMPANION_UTIL_INVALID_POINTER;
+        return ORBIS_COMPANION_UTIL_ERROR_NOT_INITIALIZED;
     }
 
     uint8_t* base = ctx->blob;
     int flag = *reinterpret_cast<int*>(base + 0x178);
     if (flag == 0) {
-        return ORBIS_COMPANION_UTIL_NO_EVENT;
+        return ORBIS_COMPANION_UTIL_ERROR_NO_EVENT;
     }
 
     return ORBIS_COMPANION_UTIL_OK;
 }
 
 s32 PS4_SYSV_ABI sceCompanionUtilGetEvent(sceCompanionUtilEvent* outEvent) {
-    u32 ret = ORBIS_COMPANION_UTIL_NO_EVENT;
+    u32 ret = ORBIS_COMPANION_UTIL_ERROR_NO_EVENT;
 
     LOG_DEBUG(Lib_CompanionUtil, "(STUBBED) called ret: {:#x}", ret);
     return ret;

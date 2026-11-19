@@ -35,7 +35,7 @@ VoiceState g_state;
 
 s32 CheckPort(u32 port_id) {
     if (!g_state.initialized) {
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     if (port_id >= ORBIS_VOICE_MAX_PORT) {
         return ORBIS_VOICE_ERROR_PORT_INVALID;
@@ -52,7 +52,7 @@ s32 InitInternal(const OrbisVoiceInitParam* param) {
     std::scoped_lock lock{g_state.mutex};
     if (g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is already initialized");
-        return ORBIS_VOICE_ERROR_ALREADY_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_INITIALIZED;
     }
     if (param == nullptr) {
         LOG_ERROR(Lib_Voice, "Invalid argument: param is null");
@@ -70,7 +70,7 @@ s32 PS4_SYSV_ABI sceVoiceConnectIPortToOPort(u32 in_port_id, u32 out_port_id) {
     std::scoped_lock lock{g_state.mutex};
     if (!g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is not initialized");
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     if (in_port_id >= ORBIS_VOICE_MAX_PORT || out_port_id >= ORBIS_VOICE_MAX_PORT) {
         LOG_ERROR(Lib_Voice, "Invalid port: in_port_id = {}, out_port_id = {}", in_port_id,
@@ -90,7 +90,7 @@ s32 PS4_SYSV_ABI sceVoiceCreatePort(s32* port_id, const OrbisVoicePortParam* par
     std::scoped_lock lock{g_state.mutex};
     if (!g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is not initialized");
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     if (port_id == nullptr || param == nullptr) {
         LOG_ERROR(Lib_Voice, "Invalid argument: port_id is null or param is null");
@@ -132,7 +132,7 @@ s32 PS4_SYSV_ABI sceVoiceDisconnectIPortFromOPort(u32 in_port_id, u32 out_port_i
     std::scoped_lock lock{g_state.mutex};
     if (!g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is not initialized");
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     if (in_port_id >= ORBIS_VOICE_MAX_PORT || out_port_id >= ORBIS_VOICE_MAX_PORT) {
         LOG_ERROR(Lib_Voice, "Invalid port: in_port_id = {}, out_port_id = {}", in_port_id,
@@ -152,7 +152,7 @@ s32 PS4_SYSV_ABI sceVoiceEnd() {
     std::scoped_lock lock{g_state.mutex};
     if (!g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is not initialized");
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     g_state.initialized = false;
     g_state.ports = {};
@@ -297,7 +297,7 @@ s32 PS4_SYSV_ABI sceVoiceGetResourceInfo(OrbisVoiceResourceInfo* info) {
     std::scoped_lock lock{g_state.mutex};
     if (!g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is not initialized");
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     if (info == nullptr) {
         LOG_ERROR(Lib_Voice, "Invalid argument: info is null");
@@ -358,7 +358,7 @@ s32 PS4_SYSV_ABI sceVoicePausePortAll() {
     std::scoped_lock lock{g_state.mutex};
     if (!g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is not initialized");
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     return ORBIS_OK;
 }
@@ -431,7 +431,7 @@ s32 PS4_SYSV_ABI sceVoiceResumePortAll() {
     std::scoped_lock lock{g_state.mutex};
     if (!g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is not initialized");
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     return ORBIS_OK;
 }
@@ -475,7 +475,7 @@ s32 PS4_SYSV_ABI sceVoiceSetMuteFlagAll(bool mute) {
     std::scoped_lock lock{g_state.mutex};
     if (!g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is not initialized");
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     for (Port& port : g_state.ports) {
         port.muted = mute;
@@ -510,7 +510,7 @@ s32 PS4_SYSV_ABI sceVoiceStart(const OrbisVoiceStartParam* param) {
     std::scoped_lock lock{g_state.mutex};
     if (!g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is not initialized");
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     if (param == nullptr || param->memory == nullptr) {
         LOG_ERROR(Lib_Voice, "Invalid argument: param is null or param->memory is null");
@@ -524,7 +524,7 @@ s32 PS4_SYSV_ABI sceVoiceStop() {
     std::scoped_lock lock{g_state.mutex};
     if (!g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is not initialized");
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     return ORBIS_OK;
 }
