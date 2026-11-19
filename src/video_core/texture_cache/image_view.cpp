@@ -68,7 +68,8 @@ ImageViewInfo::ImageViewInfo(const AmdGpu::Image& image, const Shader::ImageReso
     type = image.GetViewType(desc.is_array);
     min_lod = static_cast<u32>(image.min_lod);
     if (!is_storage) {
-        mapping = image.DstSelect();
+        // Storage views must use identity, their swizzle is applied in the shader.
+        mapping = AmdGpu::ImageViewMapping(image.LoadSwizzle(), AmdGpu::IsInteger(nfmt));
     }
 }
 
@@ -91,7 +92,7 @@ ImageViewInfo::ImageViewInfo(const AmdGpu::DepthBuffer& depth_buffer, AmdGpu::De
 }
 
 ImageView::ImageView(const Vulkan::Instance& instance, const ImageViewInfo& info_,
-                     const Image& image)
+                     const Image& image, vk::Image view_image)
     : info{info_} {
     vk::ImageViewUsageCreateInfo usage_ci{.usage = image.usage_flags};
     if (!info.is_storage) {
@@ -124,7 +125,7 @@ ImageView::ImageView(const Vulkan::Instance& instance, const ImageViewInfo& info
 
     const vk::ImageViewCreateInfo image_view_ci = {
         .pNext = &usage_ci,
-        .image = image.GetImage(),
+        .image = view_image,
         .viewType = ConvertImageViewType(info.type),
         .format = instance.GetSupportedFormat(format, image.format_features),
         .components = components,

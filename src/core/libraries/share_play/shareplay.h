@@ -13,7 +13,7 @@ class SymbolsResolver;
 
 namespace Libraries::SharePlay {
 
-constexpr s32 ORBIS_SHARE_PLAY_ERROR_INVALID_ARGUMENT = static_cast<s32>(0x810e0001);
+constexpr s32 ORBIS_SHARE_PLAY_ERROR_INVALID_ARGS = static_cast<s32>(0x810e0001);
 constexpr s32 ORBIS_SHARE_PLAY_ERROR_NOT_INITIALIZED = static_cast<s32>(0x810e0004);
 
 constexpr int ORBIS_SHARE_PLAY_CONNECTION_STATUS_DORMANT = 0x00;

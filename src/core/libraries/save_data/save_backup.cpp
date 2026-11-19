@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -79,7 +79,7 @@ static void CopyShareReadWrite(const std::filesystem::path& from, const std::fil
 }
 
 // Use an emulated thread so guest callbacks have a valid guest TLS/stack context.
-static Kernel::Thread g_backup_thread;
+static Kernel::Thread g_backup_thread{1_MB, true};
 static std::counting_semaphore g_backup_thread_semaphore{0};
 
 static std::mutex g_backup_running_mutex;
@@ -293,6 +293,10 @@ bool Restore(const std::filesystem::path& save_path) {
     return true;
 }
 
+std::unique_lock<std::mutex> LockForWrite() {
+    return std::unique_lock{g_backup_running_mutex};
+}
+
 WorkerStatus GetWorkerStatus() {
     return g_backup_status;
 }
@@ -302,6 +306,11 @@ bool IsBackupExecutingFor(const std::filesystem::path& save_path) {
     const auto& it =
         std::ranges::find(g_backup_queue, save_path, [](const auto& v) { return v.save_path; });
     return it != g_backup_queue.end() && !it->done;
+}
+
+bool HasPendingEvents() {
+    std::scoped_lock lk{g_backup_queue_mutex};
+    return !g_backup_queue.empty() || g_backup_status == WorkerStatus::Running;
 }
 
 std::filesystem::path MakeBackupPath(const std::filesystem::path& save_path) {

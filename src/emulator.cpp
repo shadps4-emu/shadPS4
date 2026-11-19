@@ -39,12 +39,13 @@
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/net/net_discovery.h"
+#include "core/libraries/network/http_host_overrides.h"
 #include "core/libraries/np/np_handler/np_handler.h"
 #include "core/libraries/np/np_trophy.h"
 #include "core/libraries/save_data/save_backup.h"
 #include "core/libraries/usbd/usbstorage.h"
 #include "core/linker.h"
-#include "core/memory.h"
+#include "core/memory/kernel.h"
 #include "core/user_settings.h"
 #include "emulator.h"
 #include "video_core/cache_storage.h"
@@ -342,15 +343,6 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         }
     };
 
-    std::filesystem::path eboot_name;
-
-    if (from_archive) {
-        game_folder = archive_path;
-        file = archive_path / archive_inner;
-        eboot_name = archive_inner;
-        rebase_to_base_game(game_folder);
-    }
-
     const auto resolve_relative_path = [](const std::filesystem::path& path,
                                           const std::filesystem::path& base) {
         // WinFSP-backed mounts can reject canonical path queries while normal reads still work.
@@ -368,10 +360,27 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         return relative_path;
     };
 
-    if (!from_archive) {
+    std::filesystem::path eboot_name;
+    if (from_archive) {
+        game_folder = archive_path;
+        file = archive_path / archive_inner;
+        eboot_name = archive_inner;
+        rebase_to_base_game(game_folder);
+    } else {
         if (p_game_folder.has_value()) {
             game_folder = p_game_folder.value();
-            eboot_name = resolve_relative_path(file, game_folder);
+            // For executables launched from an update, we need to use the update path as the root
+            std::filesystem::path relative_root = game_folder;
+            for (auto dir = file.parent_path(); dir.has_relative_path(); dir = dir.parent_path()) {
+                const auto overlay_base = FileSys::BaseGameFromOverlay(dir);
+                if (overlay_base &&
+                    overlay_base->lexically_normal() == game_folder.lexically_normal()) {
+                    // Found the update/mod root dir
+                    relative_root = dir;
+                    break;
+                }
+            }
+            eboot_name = resolve_relative_path(file, relative_root);
         } else {
             game_folder = file.parent_path();
             eboot_name = resolve_relative_path(file, game_folder);
@@ -710,6 +719,8 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
             EmulatorSettings.IsDeviceDiscoveryEnabled()) {
             Libraries::Net::DiscoveryResponder::Instance().Start();
         }
+
+        Libraries::Http::SetHostOverridesTitleId(id);
 
         if (!id.empty()) {
             start_time = std::chrono::steady_clock::now();

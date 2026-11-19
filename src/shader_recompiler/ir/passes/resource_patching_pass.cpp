@@ -116,7 +116,8 @@ public:
             return desc.sharp_fetch == existing.sharp_fetch && desc.is_array == existing.is_array &&
                    desc.mip_fallback_mode == existing.mip_fallback_mode &&
                    desc.constant_mip_index == existing.constant_mip_index &&
-                   desc.post_op == existing.post_op;
+                   desc.post_op == existing.post_op &&
+                   desc.post_op_dw1_mask == existing.post_op_dw1_mask;
         })};
         auto& image = image_resources[index];
         image.is_atomic |= desc.is_atomic;
@@ -247,6 +248,9 @@ void PatchImageSharp(const ResourceDiscovery& resource, Info& info, Descriptors&
         .is_written = is_written,
         .is_r128 = bool(inst_info.is_r128),
         .post_op = resource.sharps[0].post_op,
+        .post_op_dw1_mask = resource.sharps[0].post_op == SharpFetchPostOp::BitwiseAndDw1WithImm
+                                ? resource.sharps[0].post_op_data.dw1_mask
+                                : 0u,
     };
 
     auto image = image_res.GetSharp(info);
@@ -337,15 +341,15 @@ void PatchImageSharp(const ResourceDiscovery& resource, Info& info, Descriptors&
     }
 }
 
-static IR::Value IsMbcntWithExec(IR::Value value, bool is_hi, IR::U1 exec) {
+static std::pair<IR::Value, bool> IsMbcntWithExec(IR::Value value, IR::U1 exec) {
     if (value.IsImmediate()) {
         return {};
     }
     const IR::Inst* inst = value.Inst();
-    if (inst->GetOpcode() != IR::Opcode::MaskedBitCount32 || inst->Arg(0).IsImmediate() ||
-        inst->Arg(2).U1() != is_hi) {
+    if (inst->GetOpcode() != IR::Opcode::MaskedBitCount32 || inst->Arg(0).IsImmediate()) {
         return {};
     }
+    const bool is_hi = inst->Arg(2).U1();
     IR::Inst* prod = inst->Arg(0).Inst();
     if (prod->GetOpcode() != IR::Opcode::CompositeExtractU32x2 || prod->Arg(0).IsImmediate() ||
         prod->Arg(1).U32() != is_hi) {
@@ -359,7 +363,7 @@ static IR::Value IsMbcntWithExec(IR::Value value, bool is_hi, IR::U1 exec) {
     if (prod->GetOpcode() != IR::Opcode::Ballot || (prod->Arg(0) != exec && !is_hi)) {
         return {};
     }
-    return inst->Arg(1);
+    return std::make_pair(inst->Arg(1), is_hi);
 }
 
 static IR::Use FindUniqueUser(IR::Inst* inst, auto&& pred) {
@@ -407,13 +411,14 @@ static void RemoveAppendBufferLaneOffset(IR::Inst& vx) {
             // First pattern
             ASSERT(vx.GetOpcode() == IR::Opcode::DataAppend);
             IR::Inst* vy = user;
-            auto vx_2 = IsMbcntWithExec(IR::Value{vy}, true, exec);
+            auto [vx_2, is_hi_1] = IsMbcntWithExec(IR::Value{vy}, exec);
             ASSERT(!vx_2.IsEmpty() && vx_2 == IR::Value{&vx});
             const auto [idx, operand] = FindUniqueUser(vy, [](const IR::Inst* inst) {
                 return inst->GetOpcode() == IR::Opcode::MaskedBitCount32;
             });
-            auto vy_2 = IsMbcntWithExec(IR::Value{idx}, false, exec);
+            auto [vy_2, is_hi_2] = IsMbcntWithExec(IR::Value{idx}, exec);
             ASSERT(!vy_2.IsEmpty() && vy_2 == IR::Value{vy});
+            ASSERT(is_hi_1 != is_hi_2);
             idx->ReplaceUsesWithAndRemove(IR::Value{&vx});
             continue;
         }
@@ -433,10 +438,11 @@ static void RemoveAppendBufferLaneOffset(IR::Inst& vx) {
 
         // Other patterns
         auto vz = user->Arg(1 - operand);
-        auto vy = IsMbcntWithExec(vz, false, exec);
+        auto [vy, is_hi_1] = IsMbcntWithExec(vz, exec);
         ASSERT(!vy.IsEmpty() && !vy.IsImmediate());
-        auto zero_const = IsMbcntWithExec(vy, true, exec);
+        auto [zero_const, is_hi_2] = IsMbcntWithExec(vy, exec);
         ASSERT(!zero_const.IsEmpty() && zero_const.IsImmediate() && zero_const.U32() == 0u);
+        ASSERT(is_hi_1 != is_hi_2);
         user->SetArg(1 - operand, IR::Value{u32{0u}});
     }
 }
@@ -907,14 +913,14 @@ void PatchImageArgs(IR::Inst& inst, Info& info) {
     const auto ms = has_ms ? IR::U32{arg} : IR::U32{};
 
     const auto is_storage = image_res.is_written;
+    const bool is_integer = AmdGpu::IsInteger(image.GetNumberFmt());
     if (inst.GetOpcode() == IR::Opcode::ImageRead) {
-        auto texel = ir.ImageRead(image_handle, coords, lod, ms, inst_info);
+        const auto texel = ir.ImageRead(image_handle, coords, lod, ms, inst_info);
+        auto converted = ApplyReadNumberConversionVec4(ir, texel, image.GetNumberConversion());
         if (is_storage) {
             // Storage image requires shader swizzle.
-            texel = ApplySwizzle(ir, texel, image.DstSelect());
+            converted = ApplySwizzle(ir, converted, image.LoadSwizzle(), is_integer);
         }
-        const auto converted =
-            ApplyReadNumberConversionVec4(ir, texel, image.GetNumberConversion());
         inst.ReplaceUsesWith(converted);
     } else {
         inst.SetArg(1, coords);
@@ -925,7 +931,7 @@ void PatchImageArgs(IR::Inst& inst, Info& info) {
             auto texel = inst.Arg(4);
             if (is_storage) {
                 // Storage image requires shader swizzle.
-                texel = ApplySwizzle(ir, texel, image.DstSelect().Inverse());
+                texel = ApplySwizzle(ir, texel, image.StoreSwizzle(), is_integer);
             }
             const auto converted =
                 ApplyWriteNumberConversionVec4(ir, texel, image.GetNumberConversion());
