@@ -39,7 +39,7 @@ s32 NormalizeNpCommonResult(int rc) {
 u32 NormalizeNpTryLockResult(int rc) {
     const s32 sce_rc = NormalizeNpCommonResult(rc);
     if (sce_rc == ORBIS_KERNEL_ERROR_EBUSY) {
-        return ORBIS_NP_LW_MUTEX_ERROR_BUSY;
+        return ORBIS_NP_ARCH_ERROR_MUTEX_BUSY;
     }
     return static_cast<u32>(sce_rc);
 }
@@ -268,7 +268,7 @@ s32 PS4_SYSV_ABI sceNpCondTimedwait(Libraries::Kernel::PthreadCondT* cond,
     const s32 rc = NormalizeNpCommonResult(
         Libraries::Kernel::posix_pthread_cond_reltimedwait_np(cond, mutex, usec));
     if (rc == ORBIS_KERNEL_ERROR_ETIMEDOUT) {
-        return ORBIS_NP_LW_COND_ERROR_TIMEDOUT;
+        return ORBIS_NP_ARCH_ERROR_TIMEOUT;
     }
     return rc;
 }
@@ -359,7 +359,7 @@ s32 PS4_SYSV_ABI sceNpGetPlatformType(const OrbisNpId* npid) {
     case kTagPs4:
         return OrbisNpPlatformType::PS4;
     default:
-        return ORBIS_NP_ERROR_INVALID_PLATFORM_TYPE;
+        return ORBIS_NP_ERROR_UNKNOWN_PLATFORM_TYPE;
     }
 }
 
@@ -407,7 +407,7 @@ s32 PS4_SYSV_ABI sceNpCalloutInitCtx(OrbisNpCalloutContext* callout_ctx, const c
     LOG_DEBUG(Lib_NpCommon, "ctx={:p} name={:p} stack={:#x} priority={} affinity={:#x}",
               fmt::ptr(callout_ctx), fmt::ptr(name), stack_size, priority, affinity_mask);
 
-    s32 rc = ORBIS_NP_CALLOUT_ERROR_ALREADY_INITIALIZED;
+    s32 rc = ORBIS_NP_ARCH_CALLOUT_ERROR_NOT_TERMINATED;
     if (callout_ctx->active < 1) {
         callout_ctx->stop_requested = 0;
         callout_ctx->head = nullptr;
@@ -437,7 +437,7 @@ s32 PS4_SYSV_ABI sceNpCalloutStartOnCtx(OrbisNpCalloutContext* callout_ctx,
               fmt::ptr(reinterpret_cast<void*>(static_cast<uintptr_t>(handler))), arg);
 
     if (callout_ctx->active == 0) {
-        return ORBIS_NP_CALLOUT_ERROR_NOT_INITIALIZED;
+        return ORBIS_NP_ARCH_CALLOUT_ERROR_NOT_INITIALIZED;
     }
 
     entry->next = nullptr;
@@ -451,7 +451,7 @@ s32 PS4_SYSV_ABI sceNpCalloutStartOnCtx(OrbisNpCalloutContext* callout_ctx,
     for (auto* cur = callout_ctx->head; cur != nullptr; cur = cur->next) {
         if (cur == entry) {
             sceNpMutexUnlock(&callout_ctx->mutex);
-            return ORBIS_NP_CALLOUT_ERROR_DUPLICATE_ENTRY;
+            return ORBIS_NP_ARCH_ERROR_CALLOUT_DUPLICATED;
         }
     }
 
@@ -478,7 +478,7 @@ s32 PS4_SYSV_ABI sceNpCalloutStartOnCtx64(OrbisNpCalloutContext* callout_ctx,
               fmt::ptr(reinterpret_cast<void*>(static_cast<uintptr_t>(handler))), arg);
 
     if (callout_ctx->active == 0) {
-        return ORBIS_NP_CALLOUT_ERROR_NOT_INITIALIZED;
+        return ORBIS_NP_ARCH_CALLOUT_ERROR_NOT_INITIALIZED;
     }
 
     entry->next = nullptr;
@@ -492,7 +492,7 @@ s32 PS4_SYSV_ABI sceNpCalloutStartOnCtx64(OrbisNpCalloutContext* callout_ctx,
     for (auto* cur = callout_ctx->head; cur != nullptr; cur = cur->next) {
         if (cur == entry) {
             sceNpMutexUnlock(&callout_ctx->mutex);
-            return ORBIS_NP_CALLOUT_ERROR_DUPLICATE_ENTRY;
+            return ORBIS_NP_ARCH_ERROR_CALLOUT_DUPLICATED;
         }
     }
 
@@ -517,7 +517,7 @@ s32 PS4_SYSV_ABI sceNpCalloutStopOnCtx(OrbisNpCalloutContext* callout_ctx,
               fmt::ptr(entry), fmt::ptr(removed));
 
     if (callout_ctx->active == 0) {
-        return ORBIS_NP_CALLOUT_ERROR_NOT_INITIALIZED;
+        return ORBIS_NP_ARCH_CALLOUT_ERROR_NOT_INITIALIZED;
     }
 
     sceNpMutexLock(&callout_ctx->mutex);

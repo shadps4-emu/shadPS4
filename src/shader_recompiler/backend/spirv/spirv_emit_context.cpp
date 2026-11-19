@@ -8,6 +8,7 @@
 #include "shader_recompiler/ir/attribute.h"
 #include "shader_recompiler/ir/microinstruction.h"
 #include "shader_recompiler/runtime_info.h"
+#include "video_core/amdgpu/pixel_format.h"
 
 #include <boost/container/static_vector.hpp>
 #include <fmt/format.h>
@@ -184,34 +185,28 @@ void EmitContext::DefineInterfaces() {
     DefineOutputs();
 }
 
-const VectorIds& GetAttributeType(EmitContext& ctx, AmdGpu::NumberFormat fmt) {
-    switch (GetNumberClass(fmt)) {
+const VectorIds& GetAttributeType(EmitContext& ctx, AmdGpu::NumberClass num_class) {
+    switch (num_class) {
     case AmdGpu::NumberClass::Float:
         return ctx.F32;
     case AmdGpu::NumberClass::Sint:
         return ctx.S32;
     case AmdGpu::NumberClass::Uint:
         return ctx.U32;
-    default:
-        break;
     }
-    UNREACHABLE_MSG("Invalid attribute type {}", fmt);
 }
 
-EmitContext::SpirvAttribute EmitContext::GetAttributeInfo(AmdGpu::NumberFormat fmt, Id id,
+EmitContext::SpirvAttribute EmitContext::GetAttributeInfo(AmdGpu::NumberClass num_class, Id id,
                                                           u32 num_components, bool output,
                                                           bool loaded, bool array) {
-    switch (GetNumberClass(fmt)) {
+    switch (num_class) {
     case AmdGpu::NumberClass::Float:
         return {id, output ? output_f32 : input_f32, F32[1], num_components, false, loaded, array};
     case AmdGpu::NumberClass::Uint:
         return {id, output ? output_u32 : input_u32, U32[1], num_components, true, loaded, array};
     case AmdGpu::NumberClass::Sint:
         return {id, output ? output_s32 : input_s32, S32[1], num_components, true, loaded, array};
-    default:
-        break;
     }
-    UNREACHABLE_MSG("Invalid attribute type {}", fmt);
 }
 
 Id EmitContext::GetBufferSize(const u32 sharp_idx) {
@@ -317,6 +312,9 @@ void EmitContext::DefineInputs() {
             Decorate(subgroup_local_invocation_id, spv::Decoration::Flat);
         }
     }
+    if (info.uses_subgroup_id) {
+        subgroup_id = DefineVariable(U32[1], spv::BuiltIn::SubgroupId, spv::StorageClass::Input);
+    }
     if (info.loads.GetAny(IR::Attribute::SubgroupLtMask)) {
         subgroup_lt_mask =
             DefineVariable(U32[4], spv::BuiltIn::SubgroupLtMask, spv::StorageClass::Input);
@@ -343,14 +341,15 @@ void EmitContext::DefineInputs() {
         for (u32 semantic = 0; semantic < fetch_shader.attributes.size(); ++semantic) {
             const auto& attrib = fetch_shader.attributes[semantic];
             const auto sharp = attrib.GetSharp(info);
-            const Id type{GetAttributeType(*this, sharp.GetNumberFmt())[4]};
+            const auto num_class = AmdGpu::GetNumberClass(sharp.GetNumberFmt());
+            const Id type{GetAttributeType(*this, num_class)[4]};
             Id id{DefineInput(type, semantic)};
             if (attrib.GetStepRate() != Gcn::VertexAttribute::InstanceIdType::None) {
                 Name(id, fmt::format("vs_instance_attr{}", semantic));
             } else {
                 Name(id, fmt::format("vs_in_attr{}", semantic));
             }
-            input_params[semantic] = GetAttributeInfo(sharp.GetNumberFmt(), id, 4, false);
+            input_params[semantic] = GetAttributeInfo(num_class, id, 4, false);
         }
         break;
     }
@@ -478,14 +477,14 @@ void EmitContext::DefineInputs() {
                 Decorate(attr_id, auxiliary == Qualifier::Centroid ? spv::Decoration::Centroid
                                                                    : spv::Decoration::Sample);
             }
-            input_params[i] = GetAttributeInfo(AmdGpu::NumberFormat::Float, attr_id, num_components,
+            input_params[i] = GetAttributeInfo(AmdGpu::NumberClass::Float, attr_id, num_components,
                                                false, false, primary == Qualifier::PerVertex);
         }
 
         if (has_clip_distance_inputs) {
             const auto type = F32[MaxEmulatedClipDistances];
             const auto attr_id = Name(DefineInput(type, 0), fmt::format("cldist_attr{}", 0));
-            input_params[num_inputs] = GetAttributeInfo(AmdGpu::NumberFormat::Float, attr_id,
+            input_params[num_inputs] = GetAttributeInfo(AmdGpu::NumberClass::Float, attr_id,
                                                         MaxEmulatedClipDistances, false);
         }
         break;
@@ -534,7 +533,7 @@ void EmitContext::DefineInputs() {
             const Id id{DefineInput(type, param_id)};
             Name(id, fmt::format("gs_in_attr{}", param_id));
             input_params[param_id] =
-                GetAttributeInfo(AmdGpu::NumberFormat::Float, id, 4, false, false, true);
+                GetAttributeInfo(AmdGpu::NumberClass::Float, id, 4, false, false, true);
         }
         break;
     }
@@ -646,14 +645,14 @@ void EmitContext::DefineOutputs() {
                     DefineOutput(F32[num_components], i + (needs_clip_distance_emulation ? 1 : 0))};
                 Name(id, fmt::format("out_attr{}", i));
                 output_params[i] =
-                    GetAttributeInfo(AmdGpu::NumberFormat::Float, id, num_components, true);
+                    GetAttributeInfo(AmdGpu::NumberClass::Float, id, num_components, true);
                 ++num_attrs;
             }
 
             if (needs_clip_distance_emulation) {
                 clip_distances = Id{DefineOutput(F32[MaxEmulatedClipDistances], 0)};
                 output_params[num_attrs] = GetAttributeInfo(
-                    AmdGpu::NumberFormat::Float, clip_distances, MaxEmulatedClipDistances, true);
+                    AmdGpu::NumberClass::Float, clip_distances, MaxEmulatedClipDistances, true);
                 Name(clip_distances, fmt::format("cldist_attr{}", 0));
             }
         }
@@ -707,7 +706,7 @@ void EmitContext::DefineOutputs() {
             const Id id{DefineOutput(F32[num_components], i)};
             Name(id, fmt::format("out_attr{}", i));
             output_params[i] =
-                GetAttributeInfo(AmdGpu::NumberFormat::Float, id, num_components, true);
+                GetAttributeInfo(AmdGpu::NumberClass::Float, id, num_components, true);
         }
         break;
     }
@@ -730,8 +729,9 @@ void EmitContext::DefineOutputs() {
                 continue;
             }
             const u32 num_components = info.stores.NumComponents(mrt);
-            const AmdGpu::NumberFormat num_format{runtime_info.hw.fs.color_buffers[i].num_format};
-            const Id type{GetAttributeType(*this, num_format)[num_components]};
+            const auto num_class =
+                AmdGpu::NumberClass(runtime_info.hw.fs.color_buffers[i].num_class);
+            const Id type{GetAttributeType(*this, num_class)[num_components]};
             Id id;
             if (runtime_info.hw.fs.dual_source_blending) {
                 id = DefineOutput(type, 0);
@@ -740,7 +740,7 @@ void EmitContext::DefineOutputs() {
                 id = DefineOutput(type, i);
             }
             Name(id, fmt::format("frag_color{}", i));
-            frag_outputs[i] = GetAttributeInfo(num_format, id, num_components, true);
+            frag_outputs[i] = GetAttributeInfo(num_class, id, num_components, true);
             ++num_render_targets;
         }
         // Dual source blending allows at most 2 render targets, one for each source.
@@ -755,7 +755,7 @@ void EmitContext::DefineOutputs() {
         for (u32 attr_id = 0; attr_id < info.gs_copy_data.num_attrs; attr_id++) {
             const Id id{DefineOutput(F32[4], attr_id)};
             Name(id, fmt::format("out_attr{}", attr_id));
-            output_params[attr_id] = GetAttributeInfo(AmdGpu::NumberFormat::Float, id, 4, true);
+            output_params[attr_id] = GetAttributeInfo(AmdGpu::NumberClass::Float, id, 4, true);
         }
         break;
     }
@@ -994,8 +994,8 @@ void EmitContext::DefineImagesAndSamplers() {
         const auto nfmt = sharp.GetNumberFmt();
         const bool is_integer = AmdGpu::IsInteger(nfmt);
         const bool is_storage = image_desc.is_written;
-        const MipStorageFallbackMode mip_fallback_mode = image_desc.mip_fallback_mode;
-        const VectorIds& data_types = GetAttributeType(*this, nfmt);
+        const auto mip_fallback_mode = image_desc.mip_fallback_mode;
+        const auto& data_types = GetAttributeType(*this, AmdGpu::GetNumberClass(nfmt));
         const Id sampled_type = data_types[1];
         const Id image_type{ImageType(*this, image_desc, sampled_type)};
 
@@ -1044,29 +1044,22 @@ void EmitContext::DefineImagesAndSamplers() {
 }
 
 void EmitContext::DefineSharedMemory() {
-    const auto num_types = std::popcount(static_cast<u32>(info.shared_types));
-    if (num_types == 0) {
+    if (info.hw_stage != HwStage::Compute) {
         return;
     }
-    ASSERT(info.hw_stage == HwStage::Compute);
-    const u32 shared_memory_size =
-        runtime_info.hw.cs.shared_memory_size + info.shared_memory_scratch_size;
+
+    info.shared_guest_segment.size = runtime_info.hw.cs.shared_memory_size;
 
     const auto make_type = [&](IR::Type type, Id element_type, u32 element_size,
-                               std::string_view name) {
-        if (False(info.shared_types & type)) {
-            // Skip unused shared memory types.
-            return std::make_tuple(Id{}, Id{}, Id{});
-        }
-
-        const u32 num_elements{Common::DivCeil(shared_memory_size, element_size)};
+                               std::string_view name, u32 offset, u32 segment_size) -> SharedSpv {
+        const u32 num_elements{Common::DivCeil(segment_size, element_size)};
         const Id array_type{TypeArray(element_type, ConstU32(num_elements))};
 
         const auto mem_type = [&] {
-            if (num_types > 1) {
+            if (info.uses_aliased_shared_memory) {
                 const Id struct_type{TypeStruct(array_type)};
                 Decorate(struct_type, spv::Decoration::Block);
-                MemberDecorate(struct_type, 0u, spv::Decoration::Offset, 0u);
+                MemberDecorate(struct_type, 0u, spv::Decoration::Offset, offset);
                 return struct_type;
             } else {
                 return array_type;
@@ -1079,19 +1072,53 @@ void EmitContext::DefineSharedMemory() {
         Name(variable, name);
         interfaces.push_back(variable);
 
-        if (num_types > 1) {
+        if (info.uses_aliased_shared_memory) {
             Decorate(array_type, spv::Decoration::ArrayStride, element_size);
             Decorate(variable, spv::Decoration::Aliased);
         }
 
-        return std::make_tuple(variable, element_pointer, pointer);
+        return SharedSpv{variable, element_pointer};
     };
-    std::tie(shared_memory_u16, shared_u16, shared_memory_u16_type) =
-        make_type(IR::Type::U16, U16, 2u, "shared_mem_u16");
-    std::tie(shared_memory_u32, shared_u32, shared_memory_u32_type) =
-        make_type(IR::Type::U32, U32[1], 4u, "shared_mem_u32");
-    std::tie(shared_memory_u64, shared_u64, shared_memory_u64_type) =
-        make_type(IR::Type::U64, U64, 8u, "shared_mem_u64");
+
+    const std::array<std::tuple<IR::Type, PointerType, Id, u32, const char*>,
+                     static_cast<size_t>(PointerType::NumAlias)>
+        type_table{{
+            {IR::Type::U8, PointerType::U8, U8, 1u, "u8"},
+            {IR::Type::U16, PointerType::U16, U16, 2u, "u16"},
+            {IR::Type::U32, PointerType::U32, U32[1], 4u, "u32"},
+            {IR::Type::F32, PointerType::F32, F32[1], 4u, "f32"},
+            {IR::Type::U64, PointerType::U64, U64, 8u, "u64"},
+            {IR::Type::F64, PointerType::F64, F64[1], 8u, "f64"},
+        }};
+
+    u32 offset = 0;
+
+    auto define_segment = [&](const Info::SharedMemorySegment& segment_info, SharedDefinition& def,
+                              std::string_view segment_name) {
+        if (segment_info.size == 0 || segment_info.used_types == IR::Type::Void) {
+            return;
+        }
+        ASSERT(segment_info.alignment != 0);
+
+        offset = Common::AlignUp(offset, segment_info.alignment);
+        IR::Type remaining_types = segment_info.used_types;
+        for (auto [ir_type, pointer_type, element_type, element_size, element_name] : type_table) {
+            if (!(static_cast<u64>(remaining_types) & static_cast<u64>(ir_type))) {
+                continue;
+            }
+            def.Alias(pointer_type) =
+                make_type(ir_type, element_type, element_size,
+                          std::string(segment_name) + element_name, offset, segment_info.size);
+            remaining_types &= ~ir_type;
+        }
+        ASSERT(static_cast<u64>(remaining_types) == 0);
+        offset += segment_info.size;
+    };
+
+    define_segment(info.shared_guest_segment, shared_guest_def, "shared_guest_");
+    define_segment(info.shared_scratch_segment, shared_scratch_def, "shared_scratch_");
+
+    ASSERT(offset <= profile.max_shared_memory_size);
 }
 
 Id EmitContext::DefineFloat32ToUfloatM5(u32 mantissa_bits, const std::string_view name) {

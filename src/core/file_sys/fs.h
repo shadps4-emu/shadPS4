@@ -125,6 +125,7 @@ public:
     }
 
 private:
+    std::vector<std::string> CollectChildMountSegments(std::string_view dir);
     std::vector<MntPair> m_mnt_pairs;
     std::vector<std::filesystem::path> path_parts;
     tsl::robin_map<std::filesystem::path, std::filesystem::path> path_cache;
@@ -132,11 +133,12 @@ private:
 };
 
 enum class FileType {
-    Regular, // standard file
+    Regular,
     Directory,
     Device,
     Socket,
-    Equeue
+    Equeue,
+    Blockpool,
 };
 
 struct File {
@@ -199,6 +201,7 @@ public:
 
     int CreateHandle();
     void DeleteHandle(int d);
+    File* UnrefHandle(int d);
     int DuplicateHandleFrom(int old_fd, int min_fd = 0, bool cloexec = false);
     int DuplicateHandleTo(int old_fd, int target_fd, bool cloexec = false);
     s32 GetFdFlags(int d);
