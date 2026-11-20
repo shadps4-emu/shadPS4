@@ -459,7 +459,38 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
         }
         set_writes.resize(set_writes.size() + stage->buffers.size() + stage->images.size() +
                           stage->samplers.size());
-        BindBuffers(*stage, binding, push_data);
+        sync_all_buffers |=
+            True(stage->readconst_types & Shader::InfoPersistent::ReadConstType::Checked);
+        if (stage->srt_info.touch_addr_bufsize_qw > 0) {
+            const auto addresses =
+                std::span{stage->touch_addrs}.first(stage->srt_info.touch_addr_bufsize_qw);
+            touch_addresses.insert(touch_addresses.end(), addresses.begin(), addresses.end());
+        }
+        boost::container::small_vector<u32, 64> bounded_read_flatbuf;
+        const bool has_bounded_read_consts =
+            True(stage->readconst_types & Shader::InfoPersistent::ReadConstType::Bounded);
+        if (has_bounded_read_consts) {
+            bounded_read_flatbuf.assign(stage->flattened_ud_buf.begin(),
+                                        stage->flattened_ud_buf.end());
+        }
+        for (const auto& loop : stage->srt_loop_touches) {
+            const u32 dw = loop.range_offset_dw;
+            const VAddr address =
+                VAddr(stage->flattened_ud_buf[dw]) | (VAddr(stage->flattened_ud_buf[dw + 1]) << 32);
+            const u32 size = loop.SizeInBytes(stage->user_data);
+            if (!size || !buffer_cache.IsDmaTouchRangeMapped(address, size)) {
+                sync_all_buffers |= has_bounded_read_consts;
+                continue;
+            }
+            loop_ranges.push_back({address, size});
+            if (has_bounded_read_consts) {
+                bounded_read_flatbuf[dw + 2] = size;
+            }
+        }
+        const std::span<const u32> flatbuf = has_bounded_read_consts
+                                                 ? std::span<const u32>{bounded_read_flatbuf}
+                                                 : stage->flattened_ud_buf;
+        BindBuffers(*stage, binding, push_data, flatbuf);
         PrepareTextures(*stage, binding, num_images);
     }
     BindTextures(num_images);
