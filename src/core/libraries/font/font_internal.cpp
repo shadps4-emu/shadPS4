@@ -117,7 +117,10 @@ void DestroyFreeTypeFace(FT_Face& face) {
 namespace {
 
 constexpr std::string_view kBuiltinFontPrefix = "@builtin/";
+constexpr std::string_view kBuiltinFontLatinLight = "@builtin/NotoSans-Light.ttf";
 constexpr std::string_view kBuiltinFontLatin = "@builtin/NotoSans-Regular.ttf";
+constexpr std::string_view kBuiltinFontLatinMedium = "@builtin/NotoSans-Medium.ttf";
+constexpr std::string_view kBuiltinFontLatinBold = "@builtin/NotoSans-Bold.ttf";
 constexpr std::string_view kBuiltinFontArabic = "@builtin/NotoSansArabic-Regular.ttf";
 constexpr std::string_view kBuiltinFontThai = "@builtin/NotoSansThai-Regular.ttf";
 constexpr std::string_view kBuiltinFontSymbols = "@builtin/NotoSansSymbols2-Regular.ttf";
@@ -133,9 +136,15 @@ struct BuiltinFontBlob {
     u32 face_index = 0;
 };
 
-static const std::array<BuiltinFontBlob, 8> kBuiltinFontBlobs{{
+static const std::array<BuiltinFontBlob, 11> kBuiltinFontBlobs{{
+    BuiltinFontBlob{kBuiltinFontLatinLight, imgui_font_notosans_light_compressed_data,
+                    imgui_font_notosans_light_compressed_size, 0},
     BuiltinFontBlob{kBuiltinFontLatin, imgui_font_notosans_regular_compressed_data,
                     imgui_font_notosans_regular_compressed_size, 0},
+    BuiltinFontBlob{kBuiltinFontLatinMedium, imgui_font_notosans_medium_compressed_data,
+                    imgui_font_notosans_medium_compressed_size, 0},
+    BuiltinFontBlob{kBuiltinFontLatinBold, imgui_font_notosans_bold_compressed_data,
+                    imgui_font_notosans_bold_compressed_size, 0},
     BuiltinFontBlob{kBuiltinFontArabic, imgui_font_notosansarabic_regular_compressed_data,
                     imgui_font_notosansarabic_regular_compressed_size, 0},
     BuiltinFontBlob{kBuiltinFontThai, imgui_font_notosansthai_regular_compressed_data,
@@ -415,7 +424,7 @@ static std::optional<std::filesystem::path> ResolveKnownSysFontAliasImpl(
         return std::nullopt;
     };
 
-    static constexpr std::array<std::pair<std::string_view, std::string_view>, 41> kAliases = {{
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 42> kAliases = {{
         {"SST-EU-ROMAN-L.OTF", "SST-Light.otf"},
         {"SST-EU-ROMAN.OTF", "SST-Roman.otf"},
         {"SST-EU-ROMAN-M.OTF", "SST-Medium.otf"},
@@ -432,6 +441,7 @@ static std::optional<std::filesystem::path> ResolveKnownSysFontAliasImpl(
         {"SST-JPPRO-R.OTF", "SSTJpPro-Regular.otf"},
         {"SST-JPPRO-B.OTF", "SSTJpPro-Bold.otf"},
         {"SST-CNGB-HEI-R.TTF", "DFHEI5-SONY.ttf"},
+        {"DFHEI5-SONY2022.ttf", "DFHEI5-SONY.ttf"},
         {"SST-ARIB-STD-B24-R.TTF", "SSTAribStdB24-Regular.ttf"},
         {"SST-ARABIC-R.OTF", "SSTArabic-Roman.otf"},
         {"SST-ARABIC-L.OTF", "SSTArabic-Light.otf"},
@@ -1823,6 +1833,73 @@ constexpr SystemFontDefinition kSystemFontDefinitions[] = {
     {0x18370047, "FONTSET_SST_TYPEWRITER_EUROPEAN_BOLD", "SSTTypewriter-Bd.otf"},
     {0x18370444, "FONTSET_SST_TYPEWRITER_EUROPEAN_JP", "SSTJpPro-Regular.otf"},
     {0x18370447, "FONTSET_SST_TYPEWRITER_EUROPEAN_JP_BOLD", "SSTJpPro-Bold.otf"},
+    {0x0C030014, "FONTSET_SONY_CC_SERIF", "e046323ts.ttf"},
+    {0x0C430014, "FONTSET_SONY_CC_SERIF_MONO", "e046323ms.ttf"},
+    {0x1C030014, "FONTSET_SONY_CC_SANSSERIF", "n023055ts.ttf"},
+    {0x1C430014, "FONTSET_SONY_CC_SANSSERIF_MONO", "n023055ms.ttf"},
+    {0x1C830014, "FONTSET_SONY_CC_SMALLCAPITAL", "c041056ts.ttf"},
+    {0x4C030014, "FONTSET_SONY_CC_CASUAL", "d013013ds.ttf"},
+    {0x5C030014, "FONTSET_SONY_CC_CURSIVE", "k006004ds.ttf"},
+    {0x11002003, "FONTSET_SCE_EXT_HANGUL_WON_LIGHT", "SCEPS4Yoongd-Light.otf"},
+    {0x11002004, "FONTSET_SCE_EXT_HANGUL_WON", "SCEPS4Yoongd-Medium.otf"},
+    {0x11002007, "FONTSET_SCE_EXT_HANGUL_WON_BOLD", "SCEPS4Yoongd-Bold.otf"},
+    {0x11080403, "FONTSET_PSVITA_SANSSERIF_LIGHT", "SSTJpPro-Regular.otf"},
+    {0x11080407, "FONTSET_PSVITA_SANSSERIF_BOLD", "SSTJpPro-Bold.otf"},
+    {0x18078444, "FONTSET_SST_STD_EUROPEAN_JP_GB", "SSTJpPro-Regular.otf"},
+    {0x18088444, "FONTSET_SST_STD_JAPANESE_JP_GB", "SSTJpPro-Regular.otf"},
+    {0x180C8444, "FONTSET_SST_STD_SCHINESE_JP_GB", "SSTJpPro-Regular.otf"},
+    {0x18080104, "FONTSET_SST_ARIB_STD_B24", "SSTAribStdB24-Regular.ttf"},
+    {0x18080404, "FONTSET_SST_STD_JPPRO", "SSTJpPro-Regular.otf"},
+    {0x18080407, "FONTSET_SST_STD_JPPRO_BOLD", "SSTJpPro-Bold.otf"},
+    {0x180A0083, "FONTSET_SST_ARABIC_LIGHT", "SSTArabic-Light.otf"},
+    {0x180A0084, "FONTSET_SST_ARABIC", "SSTArabic-Roman.otf"},
+    {0x180A0085, "FONTSET_SST_ARABIC_MEDIUM", "SSTArabic-Medium.otf"},
+    {0x180A0087, "FONTSET_SST_ARABIC_BOLD", "SSTArabic-Bold.otf"},
+    {0x180A0093, "FONTSET_SST_ARABIC_PERSIAN_LIGHT", "SSTArabic-Light.otf"},
+    {0x180A0094, "FONTSET_SST_ARABIC_PERSIAN", "SSTArabic-Roman.otf"},
+    {0x180A0095, "FONTSET_SST_ARABIC_PERSIAN_MEDIUM", "SSTArabic-Medium.otf"},
+    {0x180A0097, "FONTSET_SST_ARABIC_PERSIAN_BOLD", "SSTArabic-Bold.otf"},
+    {0x180A1003, "FONTSET_SST_THAI_ONLY_LIGHT", "SSTThai-Light.otf"},
+    {0x180A1004, "FONTSET_SST_THAI_ONLY", "SSTThai-Roman.otf"},
+    {0x180A1005, "FONTSET_SST_THAI_ONLY_MEDIUM", "SSTThai-Medium.otf"},
+    {0x180A1007, "FONTSET_SST_THAI_ONLY_BOLD", "SSTThai-Bold.otf"},
+    {0x180C8004, "FONTSET_DHEI_SONY_GB18030", "DFHEI5-SONY.ttf"},
+    {0x18180444, "FONTSET_SST_STD_JAPANESE_JP_ITALIC", "SSTJpPro-Regular.otf"},
+    {0x18180447, "FONTSET_SST_STD_JAPANESE_JP_BOLD_ITALIC", "SSTJpPro-Bold.otf"},
+    {0x18380444, "FONTSET_SST_TYPEWRITER_JAPANESE_JP", "SSTJpPro-Regular.otf"},
+    {0x18380447, "FONTSET_SST_TYPEWRITER_JAPANESE_JP_BOLD", "SSTJpPro-Bold.otf"},
+    {0x19070443, "FONTSET_SST_STD_EUROPEAN_JPGOTHIC1_LIGHT", "SCE-RDC-R-JPN.otf"},
+    {0x19070447, "FONTSET_SST_STD_EUROPEAN_JPGOTHIC1_BOLD", "SCE-RDC-B-JPN.otf"},
+    {0x19080444, "FONTSET_SST_STD_JAPANESE_JPGOTHIC1_LIGHT", "SCE-RDC-R-JPN.otf"},
+    {0x19080447, "FONTSET_SST_STD_JAPANESE_JPGOTHIC1_BOLD", "SCE-RDC-B-JPN.otf"},
+    {0x19070453, "FONTSET_SST_STD_VIETNAMESE_JPGOTHIC1_LIGHT", "SCE-RDC-R-JPN.otf"},
+    {0x19070457, "FONTSET_SST_STD_VIETNAMESE_JPGOTHIC1_BOLD", "SCE-RDC-B-JPN.otf"},
+    {0x19080453, "FONTSET_SST_STD_VIETNAMESE_JPGOTHIC1_JP_LIGHT", "SCE-RDC-R-JPN.otf"},
+    {0x19080457, "FONTSET_SST_STD_VIETNAMESE_JPGOTHIC1_JP_BOLD", "SCE-RDC-B-JPN.otf"},
+    {0x19072443, "FONTSET_SST_STD_EUROPEAN_JPGOTHIC1_HANGUL_LIGHT", "SCE-RDC-R-JPN.otf"},
+    {0x19072447, "FONTSET_SST_STD_EUROPEAN_JPGOTHIC1_HANGUL_BOLD", "SCE-RDC-B-JPN.otf"},
+    {0x19082444, "FONTSET_SST_STD_JAPANESE_JPGOTHIC1_HANGUL_LIGHT", "SCE-RDC-R-JPN.otf"},
+    {0x19082447, "FONTSET_SST_STD_JAPANESE_JPGOTHIC1_HANGUL_BOLD", "SCE-RDC-B-JPN.otf"},
+    {0x190704C3, "FONTSET_SST_STD_EUROPEAN_JPGOTHIC1_AR_LIGHT", "SCE-RDC-R-JPN.otf"},
+    {0x190704C7, "FONTSET_SST_STD_EUROPEAN_JPGOTHIC1_AR_BOLD", "SCE-RDC-B-JPN.otf"},
+    {0x190804C4, "FONTSET_SST_STD_JAPANESE_JPGOTHIC1_AR_LIGHT", "SCE-RDC-R-JPN.otf"},
+    {0x190804C7, "FONTSET_SST_STD_JAPANESE_JPGOTHIC1_AR_BOLD", "SCE-RDC-B-JPN.otf"},
+    {0x19071453, "FONTSET_SST_STD_ASIAN_JPGOTHIC1_TH_LIGHT", "SCE-RDC-R-JPN.otf"},
+    {0x19071457, "FONTSET_SST_STD_ASIAN_JPGOTHIC1_TH_BOLD", "SCE-RDC-B-JPN.otf"},
+    {0x19081453, "FONTSET_SST_STD_ASIAN_JPGOTHIC1_TH_JP_LIGHT", "SCE-RDC-R-JPN.otf"},
+    {0x19081457, "FONTSET_SST_STD_ASIAN_JPGOTHIC1_TH_JP_BOLD", "SCE-RDC-B-JPN.otf"},
+    {0x190724C3, "FONTSET_SST_STD_EUROPEAN_JPGOTHIC1_HANGUL_AR_LIGHT", "SCE-RDC-R-JPN.otf"},
+    {0x190724C7, "FONTSET_SST_STD_EUROPEAN_JPGOTHIC1_HANGUL_AR_BOLD", "SCE-RDC-B-JPN.otf"},
+    {0x190824C4, "FONTSET_SST_STD_JAPANESE_JPGOTHIC1_HANGUL_AR_LIGHT", "SCE-RDC-R-JPN.otf"},
+    {0x190824C7, "FONTSET_SST_STD_JAPANESE_JPGOTHIC1_HANGUL_AR_BOLD", "SCE-RDC-B-JPN.otf"},
+    {0x19073453, "FONTSET_SST_STD_ASIAN_JPGOTHIC1_HANGUL_TH_LIGHT", "SCE-RDC-R-JPN.otf"},
+    {0x19073457, "FONTSET_SST_STD_ASIAN_JPGOTHIC1_HANGUL_TH_BOLD", "SCE-RDC-B-JPN.otf"},
+    {0x19083453, "FONTSET_SST_STD_ASIAN_JPGOTHIC1_HANGUL_TH_JP_LIGHT", "SCE-RDC-R-JPN.otf"},
+    {0x19083457, "FONTSET_SST_STD_ASIAN_JPGOTHIC1_HANGUL_TH_JP_BOLD", "SCE-RDC-B-JPN.otf"},
+    {0x190734D3, "FONTSET_SST_STD_ASIAN_JPGOTHIC1_HANGUL_TH_AR_LIGHT", "SCE-RDC-R-JPN.otf"},
+    {0x190734D7, "FONTSET_SST_STD_ASIAN_JPGOTHIC1_HANGUL_TH_AR_BOLD", "SCE-RDC-B-JPN.otf"},
+    {0x190834D3, "FONTSET_SST_STD_ASIAN_JPGOTHIC1_HANGUL_TH_AR_JP_LIGHT", "SCE-RDC-R-JPN.otf"},
+    {0x190834D7, "FONTSET_SST_STD_ASIAN_JPGOTHIC1_HANGUL_TH_AR_JP_BOLD", "SCE-RDC-B-JPN.otf"},
 };
 
 std::mutex g_fontset_cache_mutex;
@@ -1835,6 +1912,14 @@ const SystemFontDefinition* FindSystemFontDefinition(u32 font_set_type) {
         }
     }
     return nullptr;
+}
+
+u32 GetSystemFontStyleSuffix(u32 font_set_type) {
+    const u32 style_suffix = font_set_type & 0xFFu;
+    if ((font_set_type >> 24) == 0x19u && (style_suffix & 0x0Fu) == 0x04u) {
+        return (style_suffix & 0xF0u) | 0x03u;
+    }
+    return style_suffix;
 }
 
 float ComputeSysfontScaleFactor(FT_Face face, int units_per_em) {
@@ -1917,6 +2002,19 @@ bool IsBuiltinFontPath(const std::filesystem::path& path) {
     return normalized.rfind(kBuiltinFontPrefix, 0) == 0;
 }
 
+static std::string_view BuiltinLatinFontForFontSet(u32 font_set_type) {
+    switch (GetSystemFontStyleSuffix(font_set_type) & 0x0Fu) {
+    case 0x3:
+        return kBuiltinFontLatinLight;
+    case 0x5:
+        return kBuiltinFontLatinMedium;
+    case 0x7:
+        return kBuiltinFontLatinBold;
+    default:
+        return kBuiltinFontLatin;
+    }
+}
+
 BuiltinSystemFontSelection BuildBuiltinSystemFontSelection(u32 font_set_type) {
     BuiltinSystemFontSelection selection{};
     const auto* def = FindSystemFontDefinition(font_set_type);
@@ -1925,6 +2023,7 @@ BuiltinSystemFontSelection BuildBuiltinSystemFontSelection(u32 font_set_type) {
     }
 
     const std::string_view default_file(def->default_file);
+    const std::string_view latin_font = BuiltinLatinFontForFontSet(font_set_type);
     const u32 tag = (font_set_type >> 8) & 0xFFu;
     const u32 style_suffix = font_set_type & 0xFFu;
     const bool needs_arabic = (style_suffix == 0xC3u) || (style_suffix == 0xC4u) ||
@@ -1956,21 +2055,27 @@ BuiltinSystemFontSelection BuildBuiltinSystemFontSelection(u32 font_set_type) {
         paths.emplace_back(std::string(path_string));
     };
 
-    enum class PrimaryKind { Latin, Thai, Jp, Kr, Sc };
+    enum class PrimaryKind { Latin, Arabic, Thai, Jp, Kr, Sc };
     PrimaryKind primary_kind = PrimaryKind::Latin;
     if (EqualsAsciiInsensitive(default_file, "DFHEI5-SONY.ttf")) {
         primary_kind = PrimaryKind::Sc;
     } else if (StartsWithAsciiInsensitive(default_file, "SCEPS4Yoongd-")) {
         primary_kind = PrimaryKind::Kr;
     } else if (StartsWithAsciiInsensitive(default_file, "SSTJpPro-") ||
-               StartsWithAsciiInsensitive(default_file, "SCE-RDC-")) {
+               StartsWithAsciiInsensitive(default_file, "SCE-RDC-") ||
+               StartsWithAsciiInsensitive(default_file, "SSTAribStdB24-")) {
         primary_kind = PrimaryKind::Jp;
+    } else if (StartsWithAsciiInsensitive(default_file, "SSTArabic-")) {
+        primary_kind = PrimaryKind::Arabic;
     } else if (StartsWithAsciiInsensitive(default_file, "SSTThai-") ||
                (needs_thai && !needs_jppro && !needs_cngb && !needs_hangul)) {
         primary_kind = PrimaryKind::Thai;
     }
 
     switch (primary_kind) {
+    case PrimaryKind::Arabic:
+        selection.primary_path = std::filesystem::path(std::string(kBuiltinFontArabic));
+        break;
     case PrimaryKind::Thai:
         selection.primary_path = std::filesystem::path(std::string(kBuiltinFontThai));
         break;
@@ -1985,15 +2090,15 @@ BuiltinSystemFontSelection BuildBuiltinSystemFontSelection(u32 font_set_type) {
         break;
     case PrimaryKind::Latin:
     default:
-        selection.primary_path = std::filesystem::path(std::string(kBuiltinFontLatin));
+        selection.primary_path = std::filesystem::path(std::string(latin_font));
         break;
     }
 
     selection.preferred_latin_name_lower =
-        LowerAsciiString(std::filesystem::path(std::string(kBuiltinFontLatin)).filename().string());
+        LowerAsciiString(std::filesystem::path(std::string(latin_font)).filename().string());
 
     if (primary_kind != PrimaryKind::Latin) {
-        push_unique(selection.fallback_paths, kBuiltinFontLatin);
+        push_unique(selection.fallback_paths, latin_font);
     }
     if (needs_arabic) {
         push_unique(selection.fallback_paths, kBuiltinFontArabic);
@@ -2123,7 +2228,16 @@ std::filesystem::path ResolveSystemFontPath(u32 font_set_type) {
             return {};
         }
         if (def->default_file && *def->default_file) {
-            return ResolveSystemFontPathCandidate(base_dir, def->default_file);
+            auto path = ResolveSystemFontPathCandidate(base_dir, def->default_file);
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(path, ec) &&
+                EqualsAsciiInsensitive(def->default_file, "DFHEI5-SONY.ttf")) {
+                auto alternate = ResolveSystemFontPathCandidate(base_dir, "DFHEI5-SONY2022.ttf");
+                if (std::filesystem::is_regular_file(alternate, ec)) {
+                    return alternate;
+                }
+            }
+            return path;
         }
     }
     LOG_ERROR(Lib_Font, "SystemFonts: unknown font set type=0x{:08X}", font_set_type);
