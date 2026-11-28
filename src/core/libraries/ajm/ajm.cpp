@@ -9,6 +9,7 @@
 #include "core/libraries/error_codes.h"
 #include "core/libraries/libs.h"
 
+#include <memory>
 #include <mutex>
 #include <magic_enum/magic_enum.hpp>
 
@@ -21,12 +22,14 @@ constexpr int ORBIS_AJM_CHANNELMASK_5POINT1 = 0x060F;
 constexpr int ORBIS_AJM_CHANNELMASK_7POINT1 = 0x063F;
 
 static std::mutex s_contexts_mutex;
-static std::unordered_map<u32, std::unique_ptr<AjmContext>> contexts{};
+static std::unordered_map<u32, std::shared_ptr<AjmContext>> contexts{};
 
-static AjmContext* GetContext(u32 context_id) {
+// Returns a shared reference so a concurrent sceAjmFinalize cannot destroy the context while
+// another thread is still using it.
+static std::shared_ptr<AjmContext> GetContext(u32 context_id) {
     std::lock_guard lock(s_contexts_mutex);
     auto it = contexts.find(context_id);
-    return it != contexts.end() ? it->second.get() : nullptr;
+    return it != contexts.end() ? it->second : nullptr;
 }
 
 u32 GetChannelMask(u32 num_channels) {
@@ -49,7 +52,7 @@ u32 GetChannelMask(u32 num_channels) {
 int PS4_SYSV_ABI sceAjmBatchCancel(const u32 context_id, const u32 batch_id) {
     LOG_INFO(Lib_Ajm, "called context_id = {} batch_id = {}", context_id, batch_id);
 
-    auto* context = GetContext(context_id);
+    auto context = GetContext(context_id);
     if (!context) {
         return ORBIS_AJM_ERROR_INVALID_CONTEXT;
     }
@@ -137,7 +140,7 @@ int PS4_SYSV_ABI sceAjmBatchStartBuffer(u32 context_id, u8* p_batch, u32 batch_s
         return ORBIS_AJM_ERROR_INVALID_PARAMETER;
     }
 
-    auto* context = GetContext(context_id);
+    auto context = GetContext(context_id);
     if (!context) {
         return ORBIS_AJM_ERROR_INVALID_CONTEXT;
     }
@@ -150,7 +153,7 @@ int PS4_SYSV_ABI sceAjmBatchWait(const u32 context_id, const u32 batch_id, const
     LOG_TRACE(Lib_Ajm, "called context = {}, batch_id = {}, timeout = {}", context_id, batch_id,
               timeout);
 
-    auto* context = GetContext(context_id);
+    auto context = GetContext(context_id);
     if (!context) {
         return ORBIS_AJM_ERROR_INVALID_CONTEXT;
     }
@@ -227,12 +230,17 @@ int PS4_SYSV_ABI sceAjmDecMp3ParseFrame(const u8* buf, u32 stream_size, int pars
 
 int PS4_SYSV_ABI sceAjmFinalize(u32 context_id) {
     LOG_INFO(Lib_Ajm, "called context = {}", context_id);
-    std::lock_guard lock(s_contexts_mutex);
-    auto it = contexts.find(context_id);
-    if (it == contexts.end()) {
-        return ORBIS_AJM_ERROR_INVALID_CONTEXT;
+    std::shared_ptr<AjmContext> context;
+    {
+        std::lock_guard lock(s_contexts_mutex);
+        auto it = contexts.find(context_id);
+        if (it == contexts.end()) {
+            return ORBIS_AJM_ERROR_INVALID_CONTEXT;
+        }
+        context = std::move(it->second);
+        contexts.erase(it);
     }
-    contexts.erase(it);
+    // The context is destroyed here, outside of the lock, once no other thread references it.
     return ORBIS_OK;
 }
 
@@ -243,9 +251,14 @@ int PS4_SYSV_ABI sceAjmInitialize(s64 reserved, u32* p_context_id) {
     }
     *p_context_id = 0xffffffff;
     std::lock_guard lock(s_contexts_mutex);
-    u32 id = contexts.size() + 1;
+    // Contexts can be finalized, so the id must be the lowest one not in use (like a file
+    // descriptor); contexts.size() + 1 could collide with a live context.
+    u32 id = 1;
+    while (contexts.contains(id)) {
+        ++id;
+    }
     *p_context_id = id;
-    contexts.emplace(id, std::make_unique<AjmContext>());
+    contexts.emplace(id, std::make_shared<AjmContext>());
     return ORBIS_OK;
 }
 
@@ -268,7 +281,7 @@ int PS4_SYSV_ABI sceAjmInstanceCreate(u32 context_id, AjmCodecType codec_type,
         return ORBIS_AJM_ERROR_FLAG_NOT_SUPPORTED;
     }
 
-    auto* context = GetContext(context_id);
+    auto context = GetContext(context_id);
     if (!context) {
         return ORBIS_AJM_ERROR_INVALID_CONTEXT;
     }
@@ -279,7 +292,7 @@ int PS4_SYSV_ABI sceAjmInstanceCreate(u32 context_id, AjmCodecType codec_type,
 int PS4_SYSV_ABI sceAjmInstanceDestroy(u32 context_id, u32 instance_id) {
     LOG_INFO(Lib_Ajm, "called context = {}, instance = {}", context_id, instance_id);
 
-    auto* context = GetContext(context_id);
+    auto context = GetContext(context_id);
     if (!context) {
         return ORBIS_AJM_ERROR_INVALID_CONTEXT;
     }
@@ -298,7 +311,7 @@ int PS4_SYSV_ABI sceAjmInstanceExtend(u32 context_id, AjmCodecType codec_type,
         return ORBIS_AJM_ERROR_FLAG_NOT_SUPPORTED;
     }
 
-    auto* context = GetContext(context_id);
+    auto context = GetContext(context_id);
     if (!context) {
         return ORBIS_AJM_ERROR_INVALID_CONTEXT;
     }
@@ -317,7 +330,7 @@ int PS4_SYSV_ABI sceAjmInstanceSwitch(u32 context_id, AjmCodecType codec_type,
         return ORBIS_AJM_ERROR_FLAG_NOT_SUPPORTED;
     }
 
-    auto* context = GetContext(context_id);
+    auto context = GetContext(context_id);
     if (!context) {
         return ORBIS_AJM_ERROR_INVALID_CONTEXT;
     }
@@ -331,7 +344,7 @@ int PS4_SYSV_ABI sceAjmMemoryRegister(u32 context_id, void* ptr, size_t num_page
         return ORBIS_AJM_ERROR_INVALID_PARAMETER;
     }
 
-    auto* context = GetContext(context_id);
+    auto context = GetContext(context_id);
     if (!context) {
         return ORBIS_AJM_ERROR_INVALID_CONTEXT;
     }
@@ -345,7 +358,7 @@ int PS4_SYSV_ABI sceAjmMemoryUnregister(u32 context_id, void* ptr) {
         return ORBIS_AJM_ERROR_INVALID_PARAMETER;
     }
 
-    auto* context = GetContext(context_id);
+    auto context = GetContext(context_id);
     if (!context) {
         return ORBIS_AJM_ERROR_INVALID_CONTEXT;
     }
@@ -360,7 +373,7 @@ int PS4_SYSV_ABI sceAjmModuleRegister(u32 context_id, AjmCodecType codec_type, s
         return ORBIS_AJM_ERROR_INVALID_PARAMETER;
     }
 
-    auto* context = GetContext(context_id);
+    auto context = GetContext(context_id);
     if (!context) {
         return ORBIS_AJM_ERROR_INVALID_CONTEXT;
     }
@@ -375,7 +388,7 @@ int PS4_SYSV_ABI sceAjmModuleUnregister(u32 context_id, AjmCodecType codec_type)
         return ORBIS_AJM_ERROR_INVALID_PARAMETER;
     }
 
-    auto* context = GetContext(context_id);
+    auto context = GetContext(context_id);
     if (!context) {
         return ORBIS_AJM_ERROR_INVALID_CONTEXT;
     }
