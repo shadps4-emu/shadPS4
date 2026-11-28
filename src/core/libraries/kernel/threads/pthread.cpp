@@ -71,6 +71,8 @@ static void ExitThread() {
     curthread->refcount--;
     thread_state->TryCollect(curthread); /* thread lock released */
 
+    Core::NativeThread* native_thr = curthread->native_thr.get();
+
     /*
      * Kernel will do wakeup at the address, so joiner thread
      * will be resumed if it is sleeping at the address.
@@ -78,11 +80,11 @@ static void ExitThread() {
     {
         std::scoped_lock wait_lock{curthread->join_wait_mutex};
         curthread->tid.store(TidTerminated, std::memory_order_release);
+        curthread->join_wait_cv.notify_all();
     }
     curthread->tid.notify_all();
-    curthread->join_wait_cv.notify_all();
 
-    curthread->native_thr->Exit();
+    native_thr->Exit();
     UNREACHABLE();
     /* Never reach! */
 }

@@ -41,6 +41,7 @@ void ThreadState::Collect(Pthread* curthread) {
                 ++it;
                 continue;
             }
+            std::scoped_lock wait_lock{td->join_wait_mutex};
             FreeStack(&td->attr);
             work_list.push_back(td);
             it = gc_list.erase(it);
