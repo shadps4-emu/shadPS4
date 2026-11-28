@@ -205,6 +205,8 @@ private:
 
     void SimplifyDmemEntry(Tree::iterator entry);
 
+    void UnmapPhysical(PAddr start, PAddr end);
+
     void FreeEntry(Tree::iterator entry);
 
     DmemRmap* FindRmap(VmMap* vmspace);

@@ -80,12 +80,9 @@ s32 DmemManager::Free(PAddr start, u64 size, bool is_checked) {
         return ORBIS_OK;
     }
 
-    std::scoped_lock lock{m_mutex};
-
-    auto [entry, found] = m_tree.LookupEntry(start);
-
     if (is_checked) {
-        auto temp = entry;
+        std::scoped_lock lock{m_mutex};
+        auto [temp, found] = m_tree.LookupEntry(start);
         PAddr cursor = start;
         while (temp != m_tree.end() && cursor < end) {
             if (temp->start > cursor || temp->end <= cursor || !temp->IsAllocated()) {
@@ -95,6 +92,11 @@ s32 DmemManager::Free(PAddr start, u64 size, bool is_checked) {
             ++temp;
         }
     }
+
+    UnmapPhysical(start, end);
+
+    std::scoped_lock lock{m_mutex};
+    auto [entry, found] = m_tree.LookupEntry(start);
 
     if (entry->IsAllocated() && start > entry->start && entry->end > start) {
         Split(entry, start);
@@ -719,9 +721,9 @@ void DmemManager::SimplifyDmemEntry(Tree::iterator entry) {
     delete std::addressof(*prev);
 }
 
-void DmemManager::FreeEntry(Tree::iterator entry) {
-    const s32 start_page = entry->start >> PAGE_SHIFT;
-    const s32 end_page = entry->end >> PAGE_SHIFT;
+void DmemManager::UnmapPhysical(PAddr start, PAddr end) {
+    const s32 start_page = start >> PAGE_SHIFT;
+    const s32 end_page = end >> PAGE_SHIFT;
 
     std::unique_lock rmap_lock{m_rmap_mutex};
     for (auto* rmap = m_rmap_head; rmap; rmap = rmap->next) {
@@ -733,7 +735,6 @@ void DmemManager::FreeEntry(Tree::iterator entry) {
         m_rmap_mutex.unlock();
 
         {
-            m_mutex.unlock();
             std::scoped_lock map_lock{rmap->vmspace->lock};
             for (;;) {
                 VAddr unmap_start;
@@ -760,12 +761,13 @@ void DmemManager::FreeEntry(Tree::iterator entry) {
                     break;
                 }
             }
-            m_mutex.lock();
         }
 
         m_rmap_mutex.lock();
     }
+}
 
+void DmemManager::FreeEntry(Tree::iterator entry) {
     m_tree.Unlink(entry);
     delete std::addressof(*entry);
     m_entry_count--;
