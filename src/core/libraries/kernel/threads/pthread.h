@@ -20,7 +20,7 @@
 #include "core/thread.h"
 #include "core/tls.h"
 
-#define GLOBAL_PID 0xBAD1
+#define GLOBAL_PID 100
 
 namespace Core::Loader {
 class SymbolsResolver;
