@@ -260,6 +260,7 @@ void Blockpool::Flush() {
         flushed.bits_l1[i] |= std::exchange(cached.bits_l1[i], u64{0});
     }
     flushed.bits_l2 |= std::exchange(cached.bits_l2, u64{0});
+    flushed.available_blocks += std::exchange(cached.available_blocks, 0u);
 }
 
 void Blockpool::Query(VAddr addr, VAddr base, u64 size, const DmemBlock* blocks,
