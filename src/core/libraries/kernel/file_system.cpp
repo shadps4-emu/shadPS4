@@ -41,6 +41,7 @@
 #include "core/file_sys/fs.h"
 #include "core/libraries/kernel/equeue.h"
 #include "core/libraries/kernel/file_system.h"
+#include "core/libraries/kernel/ipc.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/posix_error.h"
 #include "core/libraries/libs.h"
@@ -490,6 +491,9 @@ s32 PS4_SYSV_ABI close(s32 fd) {
             to_delete->handle.reset();
         } else if (to_delete->type == Core::FileSys::FileType::Equeue) {
             CloseEqueue(fd);
+        }
+        if (to_delete->is_shm) {
+            OnShmFileClosed(to_delete->m_host_name);
         }
         to_delete->is_opened = false;
         delete to_delete;
