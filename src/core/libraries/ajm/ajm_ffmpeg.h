@@ -17,8 +17,7 @@ namespace Libraries::Ajm {
 
 class AjmFFmpegDecoder : public AjmCodec {
 public:
-    explicit AjmFFmpegDecoder(AjmCodecType codec_type, AjmFormatEncoding format, u64 flags,
-                              u32 channels);
+    explicit AjmFFmpegDecoder(AjmCodecType codec_type, AjmFormatEncoding format, u32 channels);
     ~AjmFFmpegDecoder() override;
 
     void Reset() override;
@@ -41,12 +40,15 @@ private:
         return output.Write(pcm_data.subspan(0, std::min<size_t>(pcm_data.size(), max_pcm)));
     }
 
+    // Takes ownership of the frame. Returns the converted frame, or nullptr (frame freed) on error.
     AVFrame* ConvertAudioFrame(AVFrame* frame);
+    // (Re)creates and opens the codec context, optionally with extradata (e.g. an AAC
+    // AudioSpecificConfig), which libavcodec only reads while opening the decoder.
+    bool OpenCodec(const u8* extradata, u32 extradata_size);
     AVCodecID CodecTypeToAVCodecID(AjmCodecType codec_type) const;
 
     const AjmCodecType m_codec_type;
     const AjmFormatEncoding m_format;
-    const u64 m_flags;
     const u32 m_target_channels;
     const AVCodec* m_codec = nullptr;
     AVCodecContext* m_codec_context = nullptr;

@@ -51,12 +51,11 @@ AjmInstance::AjmInstance(AjmCodecType codec_type, AjmInstanceFlags flags) : m_fl
     case AjmCodecType::OpusCeltDec:
     case AjmCodecType::OpusSilkDec: {
         m_codec = std::make_unique<AjmFFmpegDecoder>(codec_type, AjmFormatEncoding(flags.format),
-                                                     flags.raw, u32(flags.channels));
+                                                     u32(flags.channels));
         break;
     }
     default:
-        LOG_ERROR(Lib_Ajm, "Unimplemented codec type {}", magic_enum::enum_name(codec_type));
-        break;
+        UNREACHABLE_MSG("Unimplemented codec type {}", magic_enum::enum_name(codec_type));
     }
 }
 

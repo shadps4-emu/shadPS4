@@ -9,6 +9,7 @@
 #include "common/logging/log.h"
 #include "core/libraries/error_codes.h"
 
+#include <cstring>
 #include <magic_enum/magic_enum.hpp>
 
 extern "C" {
@@ -62,9 +63,8 @@ AVCodecID AjmFFmpegDecoder::CodecTypeToAVCodecID(AjmCodecType codec_type) const 
     }
 }
 
-AjmFFmpegDecoder::AjmFFmpegDecoder(AjmCodecType codec_type, AjmFormatEncoding format, u64 flags,
-                                   u32 channels)
-    : m_codec_type(codec_type), m_format(format), m_flags(flags), m_target_channels(channels) {
+AjmFFmpegDecoder::AjmFFmpegDecoder(AjmCodecType codec_type, AjmFormatEncoding format, u32 channels)
+    : m_codec_type(codec_type), m_format(format), m_target_channels(channels) {
     const AVCodecID codec_id = CodecTypeToAVCodecID(codec_type);
     if (codec_id == AV_CODEC_ID_NONE) {
         LOG_ERROR(Lib_Ajm, "Unsupported codec type {}", magic_enum::enum_name(codec_type));
@@ -75,16 +75,6 @@ AjmFFmpegDecoder::AjmFFmpegDecoder(AjmCodecType codec_type, AjmFormatEncoding fo
     if (!m_codec) {
         LOG_ERROR(Lib_Ajm, "Decoder not found for AVCodecID {}", static_cast<int>(codec_id));
         return;
-    }
-
-    m_codec_context = avcodec_alloc_context3(m_codec);
-    if (!m_codec_context) {
-        LOG_ERROR(Lib_Ajm, "Failed to allocate AVCodecContext");
-        return;
-    }
-
-    if (m_target_channels > 0) {
-        av_channel_layout_default(&m_codec_context->ch_layout, m_target_channels);
     }
 
     switch (codec_type) {
@@ -99,11 +89,46 @@ AjmFFmpegDecoder::AjmFFmpegDecoder(AjmCodecType codec_type, AjmFormatEncoding fo
         break;
     }
 
-    int ret = avcodec_open2(m_codec_context, m_codec, nullptr);
+    OpenCodec(nullptr, 0);
+}
+
+bool AjmFFmpegDecoder::OpenCodec(const u8* extradata, u32 extradata_size) {
+    if (!m_codec) {
+        return false;
+    }
+    if (m_codec_context) {
+        avcodec_free_context(&m_codec_context);
+    }
+
+    m_codec_context = avcodec_alloc_context3(m_codec);
+    if (!m_codec_context) {
+        LOG_ERROR(Lib_Ajm, "Failed to allocate AVCodecContext");
+        return false;
+    }
+
+    if (m_target_channels > 0) {
+        av_channel_layout_default(&m_codec_context->ch_layout, m_target_channels);
+    }
+
+    if (extradata && extradata_size > 0) {
+        m_codec_context->extradata =
+            static_cast<u8*>(av_mallocz(extradata_size + AV_INPUT_BUFFER_PADDING_SIZE));
+        if (!m_codec_context->extradata) {
+            LOG_ERROR(Lib_Ajm, "Failed to allocate codec extradata");
+            avcodec_free_context(&m_codec_context);
+            return false;
+        }
+        std::memcpy(m_codec_context->extradata, extradata, extradata_size);
+        m_codec_context->extradata_size = static_cast<int>(extradata_size);
+    }
+
+    const int ret = avcodec_open2(m_codec_context, m_codec, nullptr);
     if (ret < 0) {
         LOG_ERROR(Lib_Ajm, "Could not open codec: {}", av_err2str(ret));
         avcodec_free_context(&m_codec_context);
+        return false;
     }
+    return true;
 }
 
 AjmFFmpegDecoder::~AjmFFmpegDecoder() {
@@ -130,35 +155,42 @@ void AjmFFmpegDecoder::Reset() {
 }
 
 void AjmFFmpegDecoder::Initialize(const void* buffer, u32 buffer_size) {
-    if (buffer && buffer_size > 0 && m_codec_context) {
-        if (m_codec_type == AjmCodecType::M4aacDec ||
-            m_codec_type == AjmCodecType::M4aacDecNoGame) {
-            if (buffer_size == 8) {
-                // SceAjm sideband init parameters: config_type (1 = ADTS, 2 = RAW),
-                // sampling_freq_idx
-                const u32* params = static_cast<const u32*>(buffer);
-                const u32 config_type = params[0];
-                const u32 freq_idx = params[1];
-                if (config_type == 2 && freq_idx <= 11) { // RAW AAC requires AudioSpecificConfig
-                    const u32 channels = m_target_channels > 0 ? m_target_channels : 2;
-                    m_codec_context->extradata =
-                        static_cast<uint8_t*>(av_mallocz(2 + AV_INPUT_BUFFER_PADDING_SIZE));
-                    if (m_codec_context->extradata) {
-                        m_codec_context->extradata[0] =
-                            static_cast<uint8_t>((2 << 3) | ((freq_idx >> 1) & 0x7));
-                        m_codec_context->extradata[1] =
-                            static_cast<uint8_t>(((freq_idx & 1) << 7) | ((channels & 0xF) << 3));
-                        m_codec_context->extradata_size = 2;
-                    }
-                }
-            } else if (buffer_size >= 2 && !m_codec_context->extradata) {
-                m_codec_context->extradata =
-                    static_cast<uint8_t*>(av_mallocz(buffer_size + AV_INPUT_BUFFER_PADDING_SIZE));
-                if (m_codec_context->extradata) {
-                    std::memcpy(m_codec_context->extradata, buffer, buffer_size);
-                    m_codec_context->extradata_size = buffer_size;
-                }
+    if (buffer && buffer_size >= 8 &&
+        (m_codec_type == AjmCodecType::M4aacDec || m_codec_type == AjmCodecType::M4aacDecNoGame)) {
+        // SceAjm M4AAC init parameters: config_type (1 = ADTS, 2 = RAW), sampling_freq_idx
+        const u32* params = static_cast<const u32*>(buffer);
+        const u32 config_type = params[0];
+        const u32 freq_idx = params[1];
+        if (config_type == 2 && freq_idx <= 11) {
+            // RAW AAC carries no in-band configuration, so an AudioSpecificConfig (AAC-LC) has to
+            // be provided as extradata when the decoder is opened.
+            u32 channel_config = 2;
+            switch (m_target_channels) {
+            case 1:
+            case 2:
+            case 3:
+            case 4:
+            case 5:
+            case 6:
+                channel_config = m_target_channels;
+                break;
+            case 7:
+                channel_config = 11;
+                break;
+            case 8:
+                channel_config = 7;
+                break;
+            default:
+                break;
             }
+            const u8 asc[2] = {
+                static_cast<u8>((2 << 3) | (freq_idx >> 1)),
+                static_cast<u8>(((freq_idx & 1) << 7) | (channel_config << 3)),
+            };
+            OpenCodec(asc, sizeof(asc));
+        } else {
+            // ADTS frames carry their own configuration, no extradata needed.
+            OpenCodec(nullptr, 0);
         }
     }
     Reset();
@@ -168,8 +200,15 @@ void AjmFFmpegDecoder::GetInfo(void* out_info) const {
     if (!out_info) {
         return;
     }
-    // Generic sideband info fallback
-    std::memset(out_info, 0, 32);
+    // Only the M4AAC codec info layout is known (8 bytes). Other codecs are left untouched
+    // because the size of the guest sideband buffer is unknown and must not be overrun.
+    if (m_codec_type == AjmCodecType::M4aacDec || m_codec_type == AjmCodecType::M4aacDecNoGame) {
+        struct M4aacCodecInfo {
+            u32 heaac;
+            u32 reserved;
+        };
+        *static_cast<M4aacCodecInfo*>(out_info) = {};
+    }
 }
 
 AjmSidebandFormat AjmFFmpegDecoder::GetFormat() const {
@@ -197,6 +236,7 @@ AjmSidebandFormat AjmFFmpegDecoder::GetFormat() const {
         .sampl_freq = sample_rate,
         .sample_encoding = m_format,
         .bitrate = bitrate,
+        .reserved = 0,
     };
 }
 
@@ -242,6 +282,11 @@ AVFrame* AjmFFmpegDecoder::ConvertAudioFrame(AVFrame* frame) {
     }
 
     AVFrame* new_frame = av_frame_alloc();
+    if (!new_frame) {
+        av_channel_layout_uninit(&out_ch_layout);
+        av_frame_free(&frame);
+        return nullptr;
+    }
     new_frame->pts = frame->pts;
     new_frame->pkt_dts = frame->pkt_dts < 0 ? 0 : frame->pkt_dts;
     new_frame->format = target_format;
@@ -270,7 +315,8 @@ AVFrame* AjmFFmpegDecoder::ConvertAudioFrame(AVFrame* frame) {
             LOG_ERROR(Lib_Ajm, "Failed to initialize SwrContext");
             av_frame_free(&new_frame);
             av_channel_layout_uninit(&out_ch_layout);
-            return frame;
+            av_frame_free(&frame);
+            return nullptr;
         }
     }
 
@@ -279,7 +325,8 @@ AVFrame* AjmFFmpegDecoder::ConvertAudioFrame(AVFrame* frame) {
         LOG_ERROR(Lib_Ajm, "swr_convert_frame failed: {}", av_err2str(ret));
         av_frame_free(&new_frame);
         av_channel_layout_uninit(&out_ch_layout);
-        return frame;
+        av_frame_free(&frame);
+        return nullptr;
     }
 
     av_channel_layout_uninit(&out_ch_layout);
@@ -324,6 +371,10 @@ DecoderResult AjmFFmpegDecoder::ProcessData(std::span<u8>& in_buf, SparseOutputB
             }
 
             frame = ConvertAudioFrame(frame);
+            if (!frame) {
+                // Unconvertible frames are dropped: writing them as PCM would misread the data.
+                continue;
+            }
             result.frames_decoded += 1;
 
             u32 skip_samples = 0;
