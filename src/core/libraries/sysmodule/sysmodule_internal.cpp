@@ -52,6 +52,29 @@ s32 getModuleHandle(s32 id, s32* handle) {
     return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
 }
 
+bool isCalledFromSysModule(VAddr addr) {
+    auto* linker = Common::Singleton<Core::Linker>::Instance();
+    if (!linker) {
+        return false;
+    }
+    for (const OrbisSysmoduleModuleInternal& mod : g_modules_array) {
+        if (mod.is_loaded <= 0 || mod.handle <= 0) {
+            continue;
+        }
+        const auto* loaded = linker->GetModule(mod.handle);
+        if (loaded &&
+            (loaded->ContainsSegmentAddress(addr, 1) || loaded->ContainsSegmentAddress(addr, 2))) {
+            return true;
+        }
+    }
+    if (const auto* loaded = linker->FindByAddress(addr);
+        loaded && loaded->IsSystemLib() &&
+        (loaded->ContainsSegmentAddress(addr, 1) || loaded->ContainsSegmentAddress(addr, 2))) {
+        return true;
+    }
+    return false;
+}
+
 bool shouldHideName(const char* module_name) {
     for (u64 i = 0; i < g_num_modules; i++) {
         OrbisSysmoduleModuleInternal mod = g_modules_array[i];
@@ -140,7 +163,8 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
     if ((mod.flags & OrbisSysmoduleModuleInternalFlags::IsGame) != 0) {
         std::string guest_path = std::string("/app0/sce_module/").append(mod.name);
         guest_path.append(".prx");
-        s32 result = linker->LoadAndStartModule(guest_path, argc, argv, &start_result);
+        s32 result =
+            linker->LoadAndStartModule(guest_path, argc, argv, &start_result, nullptr, true);
         // If the module is missing, the library prints a very helpful message for developers.
         // We'll just log an error.
         if (result < 0) {
@@ -347,6 +371,54 @@ s32 loadModule(s32 id, s32 argc, const void* argv, s32* res_out) {
     return ORBIS_OK;
 }
 
+s32 loadModuleByNameInternal(const char* module_name, u64 args, const void* argp, const void* pOpt,
+                             s32* pRes) {
+    auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+    const char* sandbox_word = Kernel::sceKernelGetFsSandboxRandomWord();
+    const bool has_sandbox = sandbox_word != nullptr && sandbox_word[0] != '\0';
+
+    std::vector<std::string> candidates;
+    candidates.reserve(8);
+    for (const std::string_view ext : {".sprx", ".prx"}) {
+        if (has_sandbox) {
+            candidates.push_back(fmt::format("/{}/priv/lib/{}{}", sandbox_word, module_name, ext));
+            candidates.push_back(
+                fmt::format("/{}/common/lib/{}{}", sandbox_word, module_name, ext));
+        }
+        candidates.push_back(fmt::format("/system/priv/lib/{}{}", module_name, ext));
+        candidates.push_back(fmt::format("/system/common/lib/{}{}", module_name, ext));
+    }
+
+    const auto load_sysmodule_path = [&](const std::string& path) -> s32 {
+        if (pOpt != nullptr) {
+            return ORBIS_KERNEL_ERROR_EINVAL;
+        }
+        auto* linker = Common::Singleton<Core::Linker>::Instance();
+        if (linker == nullptr) {
+            return ORBIS_KERNEL_ERROR_ESRCH;
+        }
+        s32 err = ORBIS_OK;
+        const s32 handle = linker->LoadAndStartModule(path, args, argp, pRes, &err, true);
+        return handle != -1 ? handle : err;
+    };
+
+    const auto& sys_dir = EmulatorSettings.GetSysModulesDir();
+    for (size_t i = 0; i + 1 < candidates.size(); ++i) {
+        const std::string& path = candidates[i];
+        const bool exists =
+            (mnt && mnt->Exists(path)) ||
+            std::filesystem::exists(sys_dir / std::filesystem::path(path).filename());
+        if (!exists) {
+            continue;
+        }
+        const s32 handle = load_sysmodule_path(path);
+        if (handle > 0) {
+            return handle;
+        }
+    }
+    return load_sysmodule_path(candidates.back());
+}
+
 s32 unloadModule(s32 id, s32 argc, const void* argv, s32* res_out, bool is_internal) {
     OrbisSysmoduleModuleInternal mod{};
     for (s32 i = 0; i < g_modules_array.size(); i++) {
@@ -383,8 +455,9 @@ s32 unloadModule(s32 id, s32 argc, const void* argv, s32* res_out, bool is_inter
     }
 
     // Unload the module and it's dependencies
+    auto* linker = Common::Singleton<Core::Linker>::Instance();
     for (s64 i = 0; i < mod.num_to_load; i++) {
-        OrbisSysmoduleModuleInternal dep_mod = g_modules_array[mod.to_load[i]];
+        OrbisSysmoduleModuleInternal& dep_mod = g_modules_array[mod.to_load[i]];
         // If this is a debug module and we're not emulating a devkit, skip it.
         if ((dep_mod.flags & OrbisSysmoduleModuleInternalFlags::IsDebug) != 0 &&
             !EmulatorSettings.IsDevKit()) {
@@ -399,12 +472,13 @@ s32 unloadModule(s32 id, s32 argc, const void* argv, s32* res_out, bool is_inter
         // By this point, all necessary checks are performed, decrement the load count.
         dep_mod.is_loaded--;
 
-        // Normally, this is where the real library would actually unload the module,
-        // through a call to sceKernelStopUnloadModule.
-        // As we don't implement module unloading, this behavior is skipped.
-
-        // Stub success during requested module unload.
-        if (i == 0 && res_out != nullptr) {
+        if (dep_mod.is_loaded == 0 && dep_mod.handle > 0 &&
+            linker->GetModule(dep_mod.handle) != nullptr) {
+            Kernel::sceKernelStopUnloadModule(dep_mod.handle, i == 0 ? argc : 0,
+                                              i == 0 ? argv : nullptr, 0, nullptr,
+                                              i == 0 ? res_out : nullptr);
+            dep_mod.handle = -1;
+        } else if (i == 0 && res_out != nullptr) {
             *res_out = ORBIS_OK;
         }
     }
