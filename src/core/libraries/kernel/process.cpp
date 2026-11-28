@@ -1,13 +1,16 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstring>
 #include "common/elf_info.h"
 #include "common/logging/log.h"
 #include "core/cpu_patches.h"
 #include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
+#include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
+#include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/libs.h"
 #include "core/linker.h"
 
@@ -77,6 +80,45 @@ s32 PS4_SYSV_ABI sceKernelGetCompiledSdkVersion(s32* ver) {
     return ORBIS_OK;
 }
 
+s32 PS4_SYSV_ABI sceKernelGetCompiledSdkVersionByPid(s32 pid, u64* ver) {
+    if (pid != GLOBAL_PID) {
+        return ORBIS_KERNEL_ERROR_ESRCH;
+    }
+    if (ver != nullptr) {
+        *ver = static_cast<u64>(static_cast<u32>(Common::ElfInfo::Instance().CompiledSdkVer()));
+    }
+    return ORBIS_OK;
+}
+
+s32 PS4_SYSV_ABI sceKernelGetCompiledSdkVersionByPath(const char* path, s32* ver) {
+    if (ver == nullptr) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+    if (sceKernelIsInSandbox() == 1 && !EmulatorSettings.IsDevKit()) {
+        return ORBIS_KERNEL_ERROR_EPERM;
+    }
+    if (path == nullptr) {
+        return ORBIS_KERNEL_ERROR_EFAULT;
+    }
+    auto* linker = Common::Singleton<Core::Linker>::Instance();
+    const s32 handle = linker ? linker->FindByName(path) : -1;
+    if (handle >= 0) {
+        if (const auto* module = linker->GetModule(handle)) {
+            *ver = static_cast<s32>(module->sdk_version);
+            return ORBIS_OK;
+        }
+    }
+    return ORBIS_KERNEL_ERROR_ENOENT;
+}
+
+s32 PS4_SYSV_ABI sceKernelInternalMemoryGetModuleSegmentInfo(u64* seg_info) {
+    if (seg_info != nullptr) {
+        seg_info[0] = 0;
+        seg_info[1] = 0;
+    }
+    return ORBIS_OK;
+}
+
 s32 PS4_SYSV_ABI sceKernelGetCpumode() {
     LOG_DEBUG(Lib_Kernel, "called");
     auto& attrs = Common::ElfInfo::Instance().GetPSFAttributes();
@@ -103,70 +145,43 @@ void* PS4_SYSV_ABI sceKernelGetProcParam() {
 
 s32 PS4_SYSV_ABI sceKernelLoadStartModule(const char* moduleFileName, u64 args, const void* argp,
                                           u32 flags, const void* pOpt, s32* pRes) {
+    if (moduleFileName == nullptr || flags != 0 || pOpt != nullptr) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
     LOG_INFO(Lib_Kernel, "called filename = {}, args = {}", moduleFileName, args);
-    ASSERT(flags == 0);
 
     auto* linker = Common::Singleton<Core::Linker>::Instance();
-
-    std::string guest_path(moduleFileName);
-
-    s32 handle = -1;
-
-    if (guest_path[0] == '/') {
-        // try load /system/common/lib/ +path
-        // try load /system/priv/lib/   +path
-        handle = linker->LoadAndStartModule(guest_path, args, argp, pRes);
-        if (handle != -1)
-            return handle;
-    } else {
-        if (!guest_path.contains('/')) {
-            handle = linker->LoadAndStartModule("/app0/" + guest_path, args, argp, pRes);
-            if (handle != -1)
-                return handle;
-            // if ((flags & 0x10000) != 0)
-            //  try load /system/priv/lib/   +basename
-            //  try load /system/common/lib/ +basename
-        } else {
-            handle = linker->LoadAndStartModule(guest_path, args, argp, pRes);
-            if (handle != -1)
-                return handle;
-        }
-    }
-
-    return ORBIS_KERNEL_ERROR_ENOENT;
+    s32 err = ORBIS_OK;
+    const s32 handle = linker->LoadAndStartModule(moduleFileName, args, argp, pRes, &err);
+    return handle != -1 ? handle : err;
 }
 
 s32 PS4_SYSV_ABI sceKernelStopUnloadModule(s32 handle, u64 args, const void* argp, u32 flags,
                                            const void* pOpt, s32* pRes) {
-    LOG_ERROR(Lib_Kernel, "(STUBBED) handle = {:#x}", handle);
-    if (pRes) {
-        *pRes = 0;
+    if (handle == 0 || flags != 0 || pOpt != nullptr) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
     }
-    return ORBIS_OK;
+    auto* linker = Common::Singleton<Core::Linker>::Instance();
+    if (linker == nullptr) {
+        return ORBIS_KERNEL_ERROR_ESRCH;
+    }
+    return linker->StopUnloadModule(handle, args, argp, pRes);
 }
 
 s32 PS4_SYSV_ABI sceKernelDlsym(s32 handle, const char* symbol, void** addrp) {
     auto* linker = Common::Singleton<Core::Linker>::Instance();
-    auto* module = linker->GetModule(handle);
-    if (module == nullptr) {
+    if (linker == nullptr) {
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
-    *addrp = module->FindByName(symbol);
-    if (*addrp == nullptr) {
-        *addrp = module->FindByNid(symbol);
-    }
-    LOG_DEBUG(Lib_Kernel, "handle = {}, symbol = '{}', resolved = {}", handle,
-              symbol ? symbol : "null", fmt::ptr(*addrp));
-    if (*addrp == nullptr) {
-        return ORBIS_KERNEL_ERROR_ESRCH;
-    }
-    return ORBIS_OK;
+    return linker->Dlsym(handle, symbol, addrp);
 }
 
 s32 PS4_SYSV_ABI sceKernelGetModuleInfoForUnwind(VAddr addr, s32 flags,
                                                  OrbisModuleInfoForUnwind* info) {
-    if (flags >= 3) {
-        std::memset(info, 0, sizeof(OrbisModuleInfoForUnwind));
+    if (flags != 1 && flags != 2) {
+        if (info != nullptr) {
+            std::memset(info, 0, sizeof(OrbisModuleInfoForUnwind));
+        }
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
     if (!info) {
@@ -176,16 +191,15 @@ s32 PS4_SYSV_ABI sceKernelGetModuleInfoForUnwind(VAddr addr, s32 flags,
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
 
-    // Find module that contains specified address.
     LOG_INFO(Lib_Kernel, "called addr = {:#x}, flags = {:#x}", addr, flags);
     auto* linker = Common::Singleton<Core::Linker>::Instance();
-    auto* module = linker->FindByAddress(addr);
+    auto* module = linker->FindByAddress(addr, flags);
     if (!module) {
+        std::memset(info, 0, sizeof(OrbisModuleInfoForUnwind));
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
     const auto mod_info = module->GetModuleInfoEx();
 
-    // Fill in module info.
     std::memset(info, 0, sizeof(OrbisModuleInfoForUnwind));
     info->name = mod_info.name;
     info->eh_frame_hdr_addr = mod_info.eh_frame_hdr_addr;
@@ -196,14 +210,32 @@ s32 PS4_SYSV_ABI sceKernelGetModuleInfoForUnwind(VAddr addr, s32 flags,
     return ORBIS_OK;
 }
 
+static Core::OrbisKernelModuleInfo MakeSyntheticLibKernelInfo() {
+    Core::OrbisKernelModuleInfo info{};
+    constexpr std::string_view kName = "libkernel.sprx";
+    std::memcpy(info.name.data(), kName.data(), kName.size());
+    info.num_segments = 2;
+    return info;
+}
+
+static Core::OrbisKernelModuleInfoEx MakeSyntheticLibKernelInfoEx() {
+    Core::OrbisKernelModuleInfoEx info{};
+    constexpr std::string_view kName = "libkernel.sprx";
+    std::memcpy(info.name.data(), kName.data(), kName.size());
+    info.id = Core::Linker::LibKernelHandle;
+    info.segment_count = 2;
+    info.ref_count = 1;
+    return info;
+}
+
 s32 PS4_SYSV_ABI sceKernelGetModuleInfoFromAddr(VAddr addr, s32 flags,
                                                 Core::OrbisKernelModuleInfoEx* info) {
-    if (flags >= 3) {
-        std::memset(info, 0, sizeof(Core::OrbisKernelModuleInfoEx));
-        return ORBIS_KERNEL_ERROR_EINVAL;
-    }
     if (info == nullptr) {
         return ORBIS_KERNEL_ERROR_EFAULT;
+    }
+    if (flags != 1 && flags != 2) {
+        std::memset(info, 0, sizeof(Core::OrbisKernelModuleInfoEx));
+        return ORBIS_KERNEL_ERROR_EINVAL;
     }
 
     LOG_DEBUG(Lib_Kernel,
@@ -211,8 +243,18 @@ s32 PS4_SYSV_ABI sceKernelGetModuleInfoFromAddr(VAddr addr, s32 flags,
               addr, flags, reinterpret_cast<void*>(Core::g_guest_caller_address),
               static_cast<void*>(info), info->st_size);
     auto* linker = Common::Singleton<Core::Linker>::Instance();
-    auto* module = linker->FindByAddress(addr);
+    auto* module = linker->FindByAddress(addr, flags);
     if (!module) {
+        if (flags == 1) {
+            for (const auto& rec : linker->GetHLESymbols().GetSymbols()) {
+                if (rec.virtual_address == addr &&
+                    (rec.symbol.module == "libkernel" || rec.symbol.library == "libkernel")) {
+                    *info = MakeSyntheticLibKernelInfoEx();
+                    return ORBIS_OK;
+                }
+            }
+        }
+        std::memset(info, 0, sizeof(Core::OrbisKernelModuleInfoEx));
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
 
@@ -226,6 +268,10 @@ s32 PS4_SYSV_ABI sceKernelGetModuleInfo(s32 handle, Core::OrbisKernelModuleInfo*
     }
     if (info->st_size != sizeof(Core::OrbisKernelModuleInfo)) {
         return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+    if (handle == Core::Linker::LibKernelHandle) {
+        *info = MakeSyntheticLibKernelInfo();
+        return ORBIS_OK;
     }
 
     auto* linker = Common::Singleton<Core::Linker>::Instance();
@@ -243,6 +289,9 @@ s32 PS4_SYSV_ABI sceKernelGetModuleInfo2(s32 handle, Core::OrbisKernelModuleInfo
     }
     if (info->st_size != sizeof(Core::OrbisKernelModuleInfo)) {
         return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+    if (handle == Core::Linker::LibKernelHandle) {
+        return ORBIS_KERNEL_ERROR_EPERM;
     }
 
     auto* linker = Common::Singleton<Core::Linker>::Instance();
@@ -264,6 +313,10 @@ s32 PS4_SYSV_ABI sceKernelGetModuleInfoInternal(s32 handle, Core::OrbisKernelMod
     if (info->st_size != sizeof(Core::OrbisKernelModuleInfoEx)) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
+    if (handle == Core::Linker::LibKernelHandle) {
+        *info = MakeSyntheticLibKernelInfoEx();
+        return ORBIS_OK;
+    }
 
     auto* linker = Common::Singleton<Core::Linker>::Instance();
     auto* module = linker->GetModule(handle);
@@ -274,51 +327,75 @@ s32 PS4_SYSV_ABI sceKernelGetModuleInfoInternal(s32 handle, Core::OrbisKernelMod
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceKernelGetModuleList(s32* handles, u64 num_array, u64* out_count) {
-    if (handles == nullptr || out_count == nullptr) {
+s32 PS4_SYSV_ABI sceKernelGetModuleList2(s32* handles, u64 num_array, u64* out_count) {
+    if (out_count == nullptr || (handles == nullptr && num_array > 0)) {
         return ORBIS_KERNEL_ERROR_EFAULT;
     }
 
     auto* linker = Common::Singleton<Core::Linker>::Instance();
-    u64 count = 0;
-    auto* module = linker->GetModule(count);
-    while (module != nullptr && count < num_array) {
-        handles[count] = count;
-        count++;
-        module = linker->GetModule(count);
+    std::vector<s32> matched;
+    for (const s32 id : linker->GetModuleOrder()) {
+        auto* module = linker->GetModule(id);
+        if (module && !module->IsSystemLib()) {
+            matched.push_back(id);
+        }
     }
 
-    if (count == num_array && module != nullptr) {
+    if (matched.size() > num_array) {
         return ORBIS_KERNEL_ERROR_ENOMEM;
     }
-
-    *out_count = count;
+    for (size_t i = 0; i < matched.size(); ++i) {
+        handles[i] = matched[i];
+    }
+    *out_count = matched.size();
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceKernelGetModuleList2(s32* handles, u64 num_array, u64* out_count) {
-    if (handles == nullptr || out_count == nullptr) {
+s32 PS4_SYSV_ABI sceKernelGetModuleListInternal(s32* handles, u64 num_array, u64* out_count) {
+    if (out_count == nullptr || (handles == nullptr && num_array > 0)) {
         return ORBIS_KERNEL_ERROR_EFAULT;
     }
 
     auto* linker = Common::Singleton<Core::Linker>::Instance();
-    u64 id = 0;
-    u64 index = 0;
-    auto* module = linker->GetModule(id);
-    while (module != nullptr && index < num_array) {
-        if (!module->IsSystemLib()) {
-            handles[index++] = id;
+    std::vector<s32> matched;
+    const auto& order = linker->GetModuleOrder();
+    matched.reserve(order.size() + 1);
+    for (size_t i = 0; i < order.size(); ++i) {
+        matched.push_back(order[i]);
+        if (i == 0) {
+            matched.push_back(Core::Linker::LibKernelHandle);
         }
-        id++;
-        module = linker->GetModule(id);
     }
 
-    if (index == num_array && module != nullptr) {
+    if (matched.size() > num_array) {
         return ORBIS_KERNEL_ERROR_ENOMEM;
     }
-
-    *out_count = index;
+    for (size_t i = 0; i < matched.size(); ++i) {
+        handles[i] = matched[i];
+    }
+    *out_count = matched.size();
     return ORBIS_OK;
+}
+
+s32 PS4_SYSV_ABI sceKernelGetModuleList(s32* handles, u64 num_array, u64* out_count) {
+    s32 sdk_ver = 0;
+    if (sceKernelGetCompiledSdkVersion(&sdk_ver) == ORBIS_OK &&
+        sdk_ver >= static_cast<s32>(Common::ElfInfo::FW_500)) {
+        return sceKernelGetModuleList2(handles, num_array, out_count);
+    }
+    return sceKernelGetModuleListInternal(handles, num_array, out_count);
+}
+
+s32 PS4_SYSV_ABI sceKernelIsModuleLoaded(const char* name) {
+    if (name == nullptr) {
+        return ORBIS_KERNEL_ERROR_EFAULT;
+    }
+    auto* linker = Common::Singleton<Core::Linker>::Instance();
+    return linker->FindByGuestOrBaseName(name) != -1 ? ORBIS_OK : ORBIS_KERNEL_ERROR_ESRCH;
+}
+
+s32 PS4_SYSV_ABI sceKernelGetExecutableModuleHandle() {
+    return 0;
 }
 
 u32 PS4_SYSV_ABI posix_getuid() {
@@ -330,17 +407,55 @@ s32 PS4_SYSV_ABI exit(s32 status) {
     return 0;
 }
 
-s32 PS4_SYSV_ABI sceKernelSetProcessProperty(u32 prop_type, const void* prop_data, size_t prop_size,
-                                             u64 unk1, u64 unk2) {
-    LOG_ERROR(Lib_Kernel, "(STUBBED) type = {:#x}, size = {}", prop_type, prop_size);
+constexpr s32 ORBIS_KERNEL_ERROR_MDBG_UNAVAILABLE = static_cast<s32>(0x8001ffff);
+
+s32 PS4_SYSV_ABI sceKernelSetProcessName(const char* name) {
+    if (name == nullptr) {
+        return ORBIS_OK;
+    }
+    if (std::strlen(name) >= 32) {
+        return ORBIS_KERNEL_ERROR_ENAMETOOLONG;
+    }
     return ORBIS_OK;
 }
 
+s32 PS4_SYSV_ABI sceKernelGetProcessName(s32 pid, char* name) {
+    return ORBIS_KERNEL_ERROR_ESRCH;
+}
+
+s32 PS4_SYSV_ABI sceKernelGetThreadName(u32 tid, char* name) {
+    return ORBIS_KERNEL_ERROR_ESRCH;
+}
+
+s32 PS4_SYSV_ABI sceKernelSetProcessProperty(const char* prop_name, u64 prop_data, size_t prop_size,
+                                             u64 unk1, u64 unk2) {
+    if (prop_name == nullptr) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+    // Retail mdbg_service rejects process property updates with 0x8001ffff.
+    return ORBIS_KERNEL_ERROR_MDBG_UNAVAILABLE;
+}
+
+s32 PS4_SYSV_ABI sceKernelSetProcessPropertyString(const char* prop_name, const char* prop_value) {
+    if (prop_name == nullptr || prop_value == nullptr) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+    return ORBIS_KERNEL_ERROR_MDBG_UNAVAILABLE;
+}
+
 void RegisterProcess(Core::Loader::SymbolsResolver* sym) {
+    LIB_FUNCTION("8UVYwy0F2Hk", "libkernel", 1, "libkernel", sceKernelSetProcessName);
+    LIB_FUNCTION("fUJRLEbJOuQ", "libkernel", 1, "libkernel", sceKernelGetProcessName);
+    LIB_FUNCTION("4vkZwDJbMx0", "libkernel", 1, "libkernel", sceKernelGetThreadName);
     LIB_FUNCTION("-W4xI5aVI8w", "libkernel", 1, "libkernel", sceKernelSetProcessProperty);
     LIB_FUNCTION("-W4xI5aVI8w", "libkernel_psmkit", 1, "libkernel", sceKernelSetProcessProperty);
+    LIB_FUNCTION("U5HG6wD4smU", "libkernel", 1, "libkernel", sceKernelSetProcessPropertyString);
     LIB_FUNCTION("xeu-pV8wkKs", "libkernel", 1, "libkernel", sceKernelIsInSandbox);
     LIB_FUNCTION("WB66evu8bsU", "libkernel", 1, "libkernel", sceKernelGetCompiledSdkVersion);
+    LIB_FUNCTION("8BrtU9maWG4", "libkernel", 1, "libkernel", sceKernelGetCompiledSdkVersionByPid);
+    LIB_FUNCTION("jgYD8N1DILg", "libkernel", 1, "libkernel", sceKernelGetCompiledSdkVersionByPath);
+    LIB_FUNCTION("-YTW+qXc3CQ", "libkernel", 1, "libkernel",
+                 sceKernelInternalMemoryGetModuleSegmentInfo);
     LIB_FUNCTION("WslcK1FQcGI", "libkernel", 1, "libkernel", sceKernelIsNeoMode);
     LIB_FUNCTION("rNRtm1uioyY", "libkernel", 1, "libkernel", sceKernelHasNeoMode);
     LIB_FUNCTION("cbn9Di01j0k", "libkernel", 1, "libkernel", sceKernelIsAuthenticNeo);
@@ -360,12 +475,16 @@ void RegisterProcess(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("f7KBOafysXo", "libkernel", 1, "libkernel", sceKernelGetModuleInfoFromAddr);
     LIB_FUNCTION("f7KBOafysXo", "libkernel_psmkit", 1, "libkernel", sceKernelGetModuleInfoFromAddr);
     LIB_FUNCTION("kUpgrXIrz7Q", "libkernel", 1, "libkernel", sceKernelGetModuleInfo);
-    LIB_FUNCTION("QgsKEUfkqMA", "libkernel", 1, "libkernel", sceKernelGetModuleInfo2);
     LIB_FUNCTION("QgsKEUfkqMA", "libkernel_module_info", 1, "libkernel", sceKernelGetModuleInfo2);
     LIB_FUNCTION("HZO7xOos4xc", "libkernel", 1, "libkernel", sceKernelGetModuleInfoInternal);
     LIB_FUNCTION("IuxnUuXk6Bg", "libkernel", 1, "libkernel", sceKernelGetModuleList);
-    LIB_FUNCTION("ZzzC3ZGVAkc", "libkernel", 1, "libkernel", sceKernelGetModuleList2);
+    LIB_FUNCTION("u+mlUkWpU3Y", "libkernel", 1, "libkernel", sceKernelGetModuleListInternal);
     LIB_FUNCTION("ZzzC3ZGVAkc", "libkernel_module_info", 1, "libkernel", sceKernelGetModuleList2);
+    LIB_FUNCTION("21+rb7xOlJk", "libkernel_module_load_check", 1, "libkernel",
+                 sceKernelIsModuleLoaded);
+    LIB_FUNCTION("wJABa1X4+ec", "libkernel", 1, "libkernel", sceKernelGetExecutableModuleHandle);
+    LIB_FUNCTION("wJABa1X4+ec", "libkernel_jvm", 1, "libkernel",
+                 sceKernelGetExecutableModuleHandle);
     LIB_FUNCTION("kg4x8Prhfxw", "libkernel", 1, "libkernel", posix_getuid);
     LIB_FUNCTION("6Z83sYWFlA8", "libkernel", 1, "libkernel", exit);
 }
