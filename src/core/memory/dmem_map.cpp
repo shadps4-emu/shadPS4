@@ -131,6 +131,8 @@ s32 DmemManager::MapDirectMemory(VmMap& map, VAddr* out_addr, u64 length,
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
 
+    std::scoped_lock lk{map.lock};
+
     if (False(m_aliasing_mode & DmemAliasingMode::AllowAll)) {
         std::scoped_lock lock{m_rmap_mutex};
 
@@ -196,8 +198,6 @@ s32 DmemManager::MapDirectMemory(VmMap& map, VAddr* out_addr, u64 length,
     VmMap::Tree::iterator entry;
 
     {
-        std::scoped_lock lk{map.lock};
-
         if (True(flags & MemoryMapFlags::Fixed)) {
             if (vaddr == 0 || end < vaddr || end > map.MaxOffset()) {
                 return ORBIS_KERNEL_ERROR_EINVAL;
@@ -280,10 +280,7 @@ s32 DmemManager::MapDirectMemory(VmMap& map, VAddr* out_addr, u64 length,
     }
 
     // Simplify on success.
-    {
-        std::scoped_lock lk{map.lock};
-        map.SimplifyEntry(entry);
-    }
+    map.SimplifyEntry(entry);
 
     *out_addr = vaddr;
     return ORBIS_OK;

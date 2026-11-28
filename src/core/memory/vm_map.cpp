@@ -371,10 +371,10 @@ s32 VmMap::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryProt max_
         if (False(eflags & VmEntryFlags::NoCoalesce) && False(flags & MemoryMapFlags::Stack)) {
             SimplifyEntry(entry);
         }
-    }
 
-    if (entry->IsGpuMapping()) {
-        rasterizer->MapMemory(addr, size);
+        if (entry->IsGpuMapping()) {
+            rasterizer->MapMemory(addr, size);
+        }
     }
 
     *out_addr = addr;
