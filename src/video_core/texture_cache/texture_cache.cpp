@@ -155,14 +155,17 @@ void TextureCache::DownloadImageMemory(ImageId image_id, DownloadMemoryFlags fla
 
     const auto write_data = [this, image_id, image_addr, copy_size, download, discard_buffer_cache,
                              is_sync] {
+        download.Invalidate();
         Image& image = slot_images[image_id];
-        MarkDirtyIfEdgesModified(image);
-        if (False(image.flags & ImageFlagBits::Dirty)) {
-            download.Invalidate();
-            Core::Memory::Instance()->TryWriteBacking(std::bit_cast<u8*>(image_addr),
-                                                      download.mapped, copy_size);
-            if (discard_buffer_cache) {
-                buffer_cache.UnmarkRegionAsGpuModified(image_addr, copy_size, true);
+        {
+            std::scoped_lock lk{image.mutex};
+            MarkDirtyIfEdgesModified(image);
+            if (False(image.flags & ImageFlagBits::Dirty)) {
+                Core::Memory::Instance()->TryWriteBacking(std::bit_cast<u8*>(image_addr),
+                                                          download.mapped, copy_size);
+                if (discard_buffer_cache) {
+                    buffer_cache.UnmarkRegionAsGpuModified(image_addr, copy_size, true);
+                }
             }
         }
         if (!is_sync) {
