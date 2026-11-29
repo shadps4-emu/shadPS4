@@ -9,7 +9,6 @@
 #include "common/logging/log.h"
 #include "core/libraries/error_codes.h"
 
-#include <cstring>
 #include <magic_enum/magic_enum.hpp>
 
 extern "C" {
@@ -41,9 +40,6 @@ AVCodecID AjmFFmpegDecoder::CodecTypeToAVCodecID(AjmCodecType codec_type) const 
         return AV_CODEC_ID_MP3;
     case AjmCodecType::At9Dec:
         return AV_CODEC_ID_ATRAC9;
-    case AjmCodecType::M4aacDec:
-    case AjmCodecType::M4aacDecNoGame:
-        return AV_CODEC_ID_AAC;
     case AjmCodecType::Ac3Dec:
         return AV_CODEC_ID_AC3;
     case AjmCodecType::Mpeg2BcDec:
@@ -64,7 +60,7 @@ AVCodecID AjmFFmpegDecoder::CodecTypeToAVCodecID(AjmCodecType codec_type) const 
 }
 
 AjmFFmpegDecoder::AjmFFmpegDecoder(AjmCodecType codec_type, AjmFormatEncoding format, u32 channels)
-    : m_codec_type(codec_type), m_format(format), m_target_channels(channels) {
+    : m_format(format), m_target_channels(channels) {
     const AVCodecID codec_id = CodecTypeToAVCodecID(codec_type);
     if (codec_id == AV_CODEC_ID_NONE) {
         LOG_ERROR(Lib_Ajm, "Unsupported codec type {}", magic_enum::enum_name(codec_type));
@@ -89,10 +85,10 @@ AjmFFmpegDecoder::AjmFFmpegDecoder(AjmCodecType codec_type, AjmFormatEncoding fo
         break;
     }
 
-    OpenCodec(nullptr, 0);
+    OpenCodec();
 }
 
-bool AjmFFmpegDecoder::OpenCodec(const u8* extradata, u32 extradata_size) {
+bool AjmFFmpegDecoder::OpenCodec() {
     if (!m_codec) {
         return false;
     }
@@ -108,18 +104,6 @@ bool AjmFFmpegDecoder::OpenCodec(const u8* extradata, u32 extradata_size) {
 
     if (m_target_channels > 0) {
         av_channel_layout_default(&m_codec_context->ch_layout, m_target_channels);
-    }
-
-    if (extradata && extradata_size > 0) {
-        m_codec_context->extradata =
-            static_cast<u8*>(av_mallocz(extradata_size + AV_INPUT_BUFFER_PADDING_SIZE));
-        if (!m_codec_context->extradata) {
-            LOG_ERROR(Lib_Ajm, "Failed to allocate codec extradata");
-            avcodec_free_context(&m_codec_context);
-            return false;
-        }
-        std::memcpy(m_codec_context->extradata, extradata, extradata_size);
-        m_codec_context->extradata_size = static_cast<int>(extradata_size);
     }
 
     const int ret = avcodec_open2(m_codec_context, m_codec, nullptr);
@@ -155,60 +139,12 @@ void AjmFFmpegDecoder::Reset() {
 }
 
 void AjmFFmpegDecoder::Initialize(const void* buffer, u32 buffer_size) {
-    if (buffer && buffer_size >= 8 &&
-        (m_codec_type == AjmCodecType::M4aacDec || m_codec_type == AjmCodecType::M4aacDecNoGame)) {
-        // SceAjm M4AAC init parameters: config_type (1 = ADTS, 2 = RAW), sampling_freq_idx
-        const u32* params = static_cast<const u32*>(buffer);
-        const u32 config_type = params[0];
-        const u32 freq_idx = params[1];
-        if (config_type == 2 && freq_idx <= 11) {
-            // RAW AAC carries no in-band configuration, so an AudioSpecificConfig (AAC-LC) has to
-            // be provided as extradata when the decoder is opened.
-            u32 channel_config = 2;
-            switch (m_target_channels) {
-            case 1:
-            case 2:
-            case 3:
-            case 4:
-            case 5:
-            case 6:
-                channel_config = m_target_channels;
-                break;
-            case 7:
-                channel_config = 11;
-                break;
-            case 8:
-                channel_config = 7;
-                break;
-            default:
-                break;
-            }
-            const u8 asc[2] = {
-                static_cast<u8>((2 << 3) | (freq_idx >> 1)),
-                static_cast<u8>(((freq_idx & 1) << 7) | (channel_config << 3)),
-            };
-            OpenCodec(asc, sizeof(asc));
-        } else {
-            // ADTS frames carry their own configuration, no extradata needed.
-            OpenCodec(nullptr, 0);
-        }
-    }
     Reset();
 }
 
 void AjmFFmpegDecoder::GetInfo(void* out_info) const {
-    if (!out_info) {
-        return;
-    }
-    // Only the M4AAC codec info layout is known (8 bytes). Other codecs are left untouched
-    // because the size of the guest sideband buffer is unknown and must not be overrun.
-    if (m_codec_type == AjmCodecType::M4aacDec || m_codec_type == AjmCodecType::M4aacDecNoGame) {
-        struct M4aacCodecInfo {
-            u32 heaac;
-            u32 reserved;
-        };
-        *static_cast<M4aacCodecInfo*>(out_info) = {};
-    }
+    // The codec info sideband layout is not known for these codecs, and the size of the guest
+    // buffer is unknown, so nothing is written.
 }
 
 AjmSidebandFormat AjmFFmpegDecoder::GetFormat() const {

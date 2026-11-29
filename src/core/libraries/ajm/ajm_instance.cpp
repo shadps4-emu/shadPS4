@@ -37,12 +37,12 @@ AjmInstance::AjmInstance(AjmCodecType codec_type, AjmInstanceFlags flags) : m_fl
             AjmFormatEncoding(flags.format), AjmMp3CodecFlags(flags.codec), u32(flags.channels));
         break;
     }
-    case AjmCodecType::M4aacDec: {
+    case AjmCodecType::M4aacDec:
+    case AjmCodecType::M4aacDecNoGame: {
         m_codec = std::make_unique<AjmAacDecoder>(
             AjmFormatEncoding(flags.format), AjmAacCodecFlags(flags.codec), u32(flags.channels));
         break;
     }
-    case AjmCodecType::M4aacDecNoGame:
     case AjmCodecType::Ac3Dec:
     case AjmCodecType::Mpeg2BcDec:
     case AjmCodecType::VorbisDec:

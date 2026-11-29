@@ -22,6 +22,7 @@ constexpr int ORBIS_AJM_CHANNELMASK_5POINT1 = 0x060F;
 constexpr int ORBIS_AJM_CHANNELMASK_7POINT1 = 0x063F;
 
 static std::mutex s_contexts_mutex;
+static u32 s_next_context_id = 1;
 static std::unordered_map<u32, std::shared_ptr<AjmContext>> contexts{};
 
 // Returns a shared reference so a concurrent sceAjmFinalize cannot destroy the context while
@@ -251,12 +252,9 @@ int PS4_SYSV_ABI sceAjmInitialize(s64 reserved, u32* p_context_id) {
     }
     *p_context_id = 0xffffffff;
     std::lock_guard lock(s_contexts_mutex);
-    // Contexts can be finalized, so the id must be the lowest one not in use (like a file
-    // descriptor); contexts.size() + 1 could collide with a live context.
-    u32 id = 1;
-    while (contexts.contains(id)) {
-        ++id;
-    }
+    // On real hardware the context id is an ever increasing system-wide number, so ids are never
+    // reused, even after sceAjmFinalize.
+    const u32 id = s_next_context_id++;
     *p_context_id = id;
     contexts.emplace(id, std::make_shared<AjmContext>());
     return ORBIS_OK;
@@ -302,8 +300,9 @@ int PS4_SYSV_ABI sceAjmInstanceDestroy(u32 context_id, u32 instance_id) {
 
 int PS4_SYSV_ABI sceAjmInstanceExtend(u32 context_id, AjmCodecType codec_type,
                                       AjmInstanceFlags flags, u32 instance_id) {
-    LOG_INFO(Lib_Ajm, "called context = {}, codec_type = {}, flags = {:#x}, instance = {}",
-             context_id, magic_enum::enum_name(codec_type), flags.raw, instance_id);
+    LOG_ERROR(Lib_Ajm,
+              "(STUBBED) called context = {}, codec_type = {}, flags = {:#x}, instance = {}",
+              context_id, magic_enum::enum_name(codec_type), flags.raw, instance_id);
     if (std::to_underlying(codec_type) > 0x16) {
         return ORBIS_AJM_ERROR_INVALID_PARAMETER;
     }
@@ -321,8 +320,9 @@ int PS4_SYSV_ABI sceAjmInstanceExtend(u32 context_id, AjmCodecType codec_type,
 
 int PS4_SYSV_ABI sceAjmInstanceSwitch(u32 context_id, AjmCodecType codec_type,
                                       AjmInstanceFlags flags, u32 instance_id) {
-    LOG_INFO(Lib_Ajm, "called context = {}, codec_type = {}, flags = {:#x}, instance = {}",
-             context_id, magic_enum::enum_name(codec_type), flags.raw, instance_id);
+    LOG_ERROR(Lib_Ajm,
+              "(STUBBED) called context = {}, codec_type = {}, flags = {:#x}, instance = {}",
+              context_id, magic_enum::enum_name(codec_type), flags.raw, instance_id);
     if (std::to_underlying(codec_type) > 0x16) {
         return ORBIS_AJM_ERROR_INVALID_PARAMETER;
     }

@@ -42,12 +42,10 @@ private:
 
     // Takes ownership of the frame. Returns the converted frame, or nullptr (frame freed) on error.
     AVFrame* ConvertAudioFrame(AVFrame* frame);
-    // (Re)creates and opens the codec context, optionally with extradata (e.g. an AAC
-    // AudioSpecificConfig), which libavcodec only reads while opening the decoder.
-    bool OpenCodec(const u8* extradata, u32 extradata_size);
+    // (Re)creates and opens the codec context.
+    bool OpenCodec();
     AVCodecID CodecTypeToAVCodecID(AjmCodecType codec_type) const;
 
-    const AjmCodecType m_codec_type;
     const AjmFormatEncoding m_format;
     const u32 m_target_channels;
     const AVCodec* m_codec = nullptr;
