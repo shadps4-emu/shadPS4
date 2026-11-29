@@ -155,6 +155,7 @@ struct Sigaction {
 
 s32 NativeToOrbisSignal(s32 s);
 
+s32 PS4_SYSV_ABI posix_pthread_sigmask(s32 how, const Sigset* set, Sigset* oset);
 s32 PS4_SYSV_ABI posix_sigemptyset(Sigset* s);
 s32 PS4_SYSV_ABI posix_sigfillset(Sigset* s);
 s32 PS4_SYSV_ABI posix_sigaddset(Sigset* s, s32 sig);

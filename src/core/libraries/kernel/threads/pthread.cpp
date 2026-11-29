@@ -581,7 +581,10 @@ int PS4_SYSV_ABI posix_pthread_getschedparam(PthreadT pthread, SchedPolicy* poli
 
 int PS4_SYSV_ABI posix_pthread_setschedparam(PthreadT pthread, SchedPolicy policy,
                                              const SchedParam* param) {
-    if (pthread == nullptr || param == nullptr) {
+    if (pthread == nullptr || param == nullptr ||
+        (policy != SchedPolicy::Fifo && policy != SchedPolicy::RoundRobin) ||
+        param->sched_priority < ORBIS_KERNEL_PRIO_FIFO_LOWEST ||
+        param->sched_priority > ORBIS_KERNEL_PRIO_FIFO_HIGHEST) {
         return POSIX_EINVAL;
     }
 
@@ -619,6 +622,9 @@ int PS4_SYSV_ABI scePthreadGetprio(PthreadT thread, int* priority) {
 }
 
 int PS4_SYSV_ABI posix_pthread_setprio(PthreadT thread, int prio) {
+    if (thread == nullptr) {
+        return POSIX_ESRCH;
+    }
     SchedParam param;
     param.sched_priority = prio;
 
