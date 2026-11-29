@@ -94,6 +94,9 @@ public:
 
     void Unmap(VmMapEntry& entry, VAddr addr, u64 size);
 
+    s32 Move(VmMapEntry& dst_entry, VAddr dst_addr, VmMapEntry& src_entry, VAddr src_addr,
+             u64 size);
+
     s32 Protect(VmMapEntry& entry, u64 start_block, u64 end_block, MemoryProt prot);
 
     void TypeProtect(VmMapEntry& entry, u64 start_block, u64 end_block, DmemMemoryType mtype,

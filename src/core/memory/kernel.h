@@ -124,6 +124,12 @@ public:
 
     s32 PoolUnmap(VAddr virtual_addr, u64 size);
 
+    s32 PoolMove(VAddr dest_addr, VAddr src_addr, u64 size);
+
+    s32 Mincore(VAddr addr, u64 len, u8* vec);
+
+    s32 SyncMemory(VAddr addr, u64 len, s32 flags);
+
     s32 QueryProtection(VAddr addr, VAddr* start, VAddr* end, u32* prot,
                         VmEntryFlags* eflags = nullptr);
 

@@ -4,6 +4,7 @@
 #include "common/logging/log.h"
 #include "core/file_sys/devices/dmem_device.h"
 #include "core/libraries/kernel/memory.h"
+#include "core/libraries/kernel/threads/pthread.h"
 #include "core/memory/kernel.h"
 
 namespace Core::Devices {
@@ -48,6 +49,13 @@ s32 DmemDevice::ioctl(u32 cmd, void* args) {
         auto* data = reinterpret_cast<MemoryQueryArgs*>(args);
         auto* info = reinterpret_cast<::Libraries::Kernel::OrbisQueryInfo*>(data->query_info);
         return dmem.Query(data->addr, data->flags & 1, &info->start, &info->end, &info->memoryType);
+    }
+    case ProtectMemory: {
+        auto* data = reinterpret_cast<ProtectMemoryArgs*>(args);
+        if (data->pid != 0 && data->pid != GLOBAL_PID) {
+            return ORBIS_KERNEL_ERROR_ESRCH;
+        }
+        return dmem.Protect(data->start, data->size, data->prot);
     }
     default:
         LOG_WARNING(Kernel_Fs, "Unhandled ioctl {:#x}", cmd);

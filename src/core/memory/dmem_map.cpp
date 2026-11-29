@@ -554,6 +554,46 @@ s32 DmemManager::SetDirectMemoryType(PAddr addr, u64 size, s32 mtype) {
     return ORBIS_OK;
 }
 
+s32 DmemManager::Protect(PAddr start, u64 size, u32 prot) {
+    if (size == 0 || !Common::Is16KBAligned(start | size) ||
+        (prot & ~static_cast<u32>(MemoryProt::All)) != 0) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+    const PAddr end = start + size;
+    if (end < start || end > DMEM_MAX_ADDRESS) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+
+    std::scoped_lock lock{m_mutex};
+    auto [verify_it, found] = m_tree.LookupEntry(start);
+    PAddr cursor = start;
+    while (verify_it != m_tree.end() && cursor < end) {
+        if (!found || verify_it->start > cursor || verify_it->end <= cursor || verify_it->is_free ||
+            !verify_it->IsAllocated()) {
+            return ORBIS_KERNEL_ERROR_EINVAL;
+        }
+        cursor = verify_it->end;
+        ++verify_it;
+    }
+    if (cursor < end) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+
+    auto [entry, _] = m_tree.LookupEntry(start);
+    if (entry->start < start) {
+        Split(entry, start);
+        ++entry;
+    }
+    while (entry != m_tree.end() && entry->start < end) {
+        if (entry->end > end) {
+            Split(entry, end);
+        }
+        entry->allowed_prot = static_cast<u8>(prot);
+        ++entry;
+    }
+    return ORBIS_OK;
+}
+
 bool DmemManager::IsDmemBackingValid(PAddr addr, u64 size, DmemMemoryType mtype_override,
                                      MemoryProt prot, MemoryMapFlags flags, MemoryProt* max_prot) {
     std::scoped_lock lock{m_mutex};
@@ -575,8 +615,7 @@ bool DmemManager::IsDmemBackingValid(PAddr addr, u64 size, DmemMemoryType mtype_
             return false;
         }
 
-        // TODO: accumulate max_prot from ACL permissions.
-        *max_prot &= ~MemoryProt::CpuExec;
+        *max_prot &= static_cast<MemoryProt>(dentry->allowed_prot) & ~MemoryProt::CpuExec;
 
         cursor = dentry->end;
         ++dentry;
@@ -679,6 +718,7 @@ void DmemManager::Split(Tree::iterator entry, PAddr addr) {
     new_entry->mtype = entry->mtype;
     new_entry->budget_id = entry->budget_id;
     new_entry->control_count = entry->control_count;
+    new_entry->allowed_prot = entry->allowed_prot;
     new_entry->is_free = entry->is_free;
     entry->end = addr;
     m_tree.Link(entry, new_entry);
@@ -694,7 +734,7 @@ void DmemManager::SimplifyDmemEntry(Tree::iterator entry) {
         return;
     }
 
-    if (prev->mtype != entry->mtype) {
+    if (prev->mtype != entry->mtype || prev->allowed_prot != entry->allowed_prot) {
         return;
     }
     if (prev->end != entry->start) {
