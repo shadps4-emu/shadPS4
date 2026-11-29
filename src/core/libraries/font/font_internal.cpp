@@ -117,7 +117,10 @@ void DestroyFreeTypeFace(FT_Face& face) {
 namespace {
 
 constexpr std::string_view kBuiltinFontPrefix = "@builtin/";
+constexpr std::string_view kBuiltinFontLatinLight = "@builtin/NotoSans-Light.ttf";
 constexpr std::string_view kBuiltinFontLatin = "@builtin/NotoSans-Regular.ttf";
+constexpr std::string_view kBuiltinFontLatinMedium = "@builtin/NotoSans-Medium.ttf";
+constexpr std::string_view kBuiltinFontLatinBold = "@builtin/NotoSans-Bold.ttf";
 constexpr std::string_view kBuiltinFontArabic = "@builtin/NotoSansArabic-Regular.ttf";
 constexpr std::string_view kBuiltinFontThai = "@builtin/NotoSansThai-Regular.ttf";
 constexpr std::string_view kBuiltinFontSymbols = "@builtin/NotoSansSymbols2-Regular.ttf";
@@ -133,9 +136,15 @@ struct BuiltinFontBlob {
     u32 face_index = 0;
 };
 
-static const std::array<BuiltinFontBlob, 8> kBuiltinFontBlobs{{
+static const std::array<BuiltinFontBlob, 11> kBuiltinFontBlobs{{
+    BuiltinFontBlob{kBuiltinFontLatinLight, imgui_font_notosans_light_compressed_data,
+                    imgui_font_notosans_light_compressed_size, 0},
     BuiltinFontBlob{kBuiltinFontLatin, imgui_font_notosans_regular_compressed_data,
                     imgui_font_notosans_regular_compressed_size, 0},
+    BuiltinFontBlob{kBuiltinFontLatinMedium, imgui_font_notosans_medium_compressed_data,
+                    imgui_font_notosans_medium_compressed_size, 0},
+    BuiltinFontBlob{kBuiltinFontLatinBold, imgui_font_notosans_bold_compressed_data,
+                    imgui_font_notosans_bold_compressed_size, 0},
     BuiltinFontBlob{kBuiltinFontArabic, imgui_font_notosansarabic_regular_compressed_data,
                     imgui_font_notosansarabic_regular_compressed_size, 0},
     BuiltinFontBlob{kBuiltinFontThai, imgui_font_notosansthai_regular_compressed_data,
@@ -1993,6 +2002,19 @@ bool IsBuiltinFontPath(const std::filesystem::path& path) {
     return normalized.rfind(kBuiltinFontPrefix, 0) == 0;
 }
 
+static std::string_view BuiltinLatinFontForFontSet(u32 font_set_type) {
+    switch (GetSystemFontStyleSuffix(font_set_type) & 0x0Fu) {
+    case 0x3:
+        return kBuiltinFontLatinLight;
+    case 0x5:
+        return kBuiltinFontLatinMedium;
+    case 0x7:
+        return kBuiltinFontLatinBold;
+    default:
+        return kBuiltinFontLatin;
+    }
+}
+
 BuiltinSystemFontSelection BuildBuiltinSystemFontSelection(u32 font_set_type) {
     BuiltinSystemFontSelection selection{};
     const auto* def = FindSystemFontDefinition(font_set_type);
@@ -2001,6 +2023,7 @@ BuiltinSystemFontSelection BuildBuiltinSystemFontSelection(u32 font_set_type) {
     }
 
     const std::string_view default_file(def->default_file);
+    const std::string_view latin_font = BuiltinLatinFontForFontSet(font_set_type);
     const u32 tag = (font_set_type >> 8) & 0xFFu;
     const u32 style_suffix = font_set_type & 0xFFu;
     const bool needs_arabic = (style_suffix == 0xC3u) || (style_suffix == 0xC4u) ||
@@ -2067,15 +2090,15 @@ BuiltinSystemFontSelection BuildBuiltinSystemFontSelection(u32 font_set_type) {
         break;
     case PrimaryKind::Latin:
     default:
-        selection.primary_path = std::filesystem::path(std::string(kBuiltinFontLatin));
+        selection.primary_path = std::filesystem::path(std::string(latin_font));
         break;
     }
 
     selection.preferred_latin_name_lower =
-        LowerAsciiString(std::filesystem::path(std::string(kBuiltinFontLatin)).filename().string());
+        LowerAsciiString(std::filesystem::path(std::string(latin_font)).filename().string());
 
     if (primary_kind != PrimaryKind::Latin) {
-        push_unique(selection.fallback_paths, kBuiltinFontLatin);
+        push_unique(selection.fallback_paths, latin_font);
     }
     if (needs_arabic) {
         push_unique(selection.fallback_paths, kBuiltinFontArabic);
