@@ -172,7 +172,7 @@ s32 MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryM
     }
 
     if (size == 0) {
-        return ORBIS_OK;
+        return ORBIS_KERNEL_ERROR_EINVAL;
     }
 
     if (True(flags & (MemoryMapFlags::Anon | MemoryMapFlags::Void)) && (offset != 0 || fd != -1)) {

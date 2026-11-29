@@ -211,7 +211,7 @@ static s32 MapDirectMemoryImpl(s32 pool_id, VAddr* addr, u64 len, s32 prot, s32 
     }
 
     if (!HasOnlyFlags(flags, DIRECT_MAP_FLAGS) || (alignment & (alignment - 1)) != 0 ||
-        !HasOnlyProt(prot, MemoryProt::All) || len == 0 ||
+        !HasOnlyProt(prot, MemoryProt::All) ||
         !Common::Is16KBAligned(*addr | alignment | phys_addr | len)) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
