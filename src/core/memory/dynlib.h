@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -218,8 +218,15 @@ struct LibraryInfo {
         if (is_sysmodule) {
             return true;
         }
-        auto system_path = EmulatorSettings.GetSysModulesDir();
-        return lib_path.string().starts_with(system_path.string().c_str());
+        auto system_path = EmulatorSettings.GetSysModulesDir().lexically_normal();
+        if (!system_path.empty() && system_path.filename().empty()) {
+            system_path = system_path.parent_path();
+        }
+        const auto sys_str = system_path.generic_string();
+        const auto lib_str = lib_path.lexically_normal().generic_string();
+        return !sys_str.empty() && (lib_str == sys_str || (lib_str.starts_with(sys_str) &&
+                                                           lib_str.size() > sys_str.size() &&
+                                                           lib_str[sys_str.size()] == '/'));
     }
 
     [[nodiscard]] bool ContainsSegmentAddress(VAddr addr, u32 flags) const;

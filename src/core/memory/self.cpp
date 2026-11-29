@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -129,14 +129,12 @@ struct ModuleBudgetInfo {
     bool skip_2mb_precheck;
 };
 
-static ModuleBudgetInfo ClassifyModule(const std::filesystem::path& path,
-                                       BudgetPtype process_budget) {
+static ModuleBudgetInfo ClassifyModule(const LibraryInfo& obj, BudgetPtype process_budget) {
     ModuleBudgetInfo info{};
 
-    const auto filename = path.filename().string();
-    const bool is_libc_or_fios = (filename == "libc.sprx" || filename == "libSceFios2.sprx");
-    const bool is_system = path.string().contains("sys_modules");
-    if (is_system && !is_libc_or_fios) {
+    const auto filename = obj.lib_path.filename().string();
+    const bool is_libc_or_fios = (filename == "libc.prx" || filename == "libSceFios2.prx");
+    if (obj.IsSystemLib() && !is_libc_or_fios) {
         info.budget_ptype = BudgetPtype::System;
         info.vm_container = VmContainer::System;
         info.wire = false;
@@ -211,7 +209,7 @@ s32 SelfLoadSharedObject(LibraryInfo& obj, bool is_dynamic) {
     auto& vm_map = obj.memory->GetVmMap();
     auto& address_space = obj.memory->GetAddressSpace();
 
-    const auto mod_info = ClassifyModule(obj.lib_path, BudgetPtype::BigApp);
+    const auto mod_info = ClassifyModule(obj, BudgetPtype::BigApp);
     if (is_dynamic) {
         obj.relocbase =
             mod_info.budget_ptype == BudgetPtype::System ? 0x800000000ULL : 0x80000000ULL;
