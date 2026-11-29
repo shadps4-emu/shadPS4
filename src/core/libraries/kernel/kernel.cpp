@@ -39,6 +39,8 @@
 #endif
 #include <common/singleton.h>
 #include <core/linker.h>
+#include <core/memory/dynlib.h>
+#include <core/memory/kernel.h>
 #include "aio.h"
 
 namespace Libraries::Kernel {
@@ -83,8 +85,8 @@ static void KernelServiceThread(std::stop_token stoken) {
 
 static PS4_SYSV_ABI void stack_chk_fail() {
     void* caller = reinterpret_cast<void*>(Core::g_guest_caller_address);
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
-    auto* mod = linker ? linker->FindByAddress(reinterpret_cast<VAddr>(caller)) : nullptr;
+    auto* mem = Core::Memory::Instance();
+    auto* mod = mem ? mem->GetDynlib().FindByAddress(reinterpret_cast<VAddr>(caller)) : nullptr;
     if (mod) {
         LOG_CRITICAL(Lib_Kernel, "called from {:p} (module: {}, offset: {:#x})", caller, mod->name,
                      reinterpret_cast<VAddr>(caller) - mod->GetBaseAddress());

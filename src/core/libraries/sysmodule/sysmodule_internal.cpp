@@ -27,6 +27,8 @@
 #include "core/libraries/sysmodule/sysmodule_table.h"
 #include "core/libraries/system_gesture/system_gesture.h"
 #include "core/linker.h"
+#include "core/memory/dynlib.h"
+#include "core/memory/kernel.h"
 #include "emulator.h"
 
 namespace Libraries::SysModule {
@@ -53,21 +55,22 @@ s32 getModuleHandle(s32 id, s32* handle) {
 }
 
 bool isCalledFromSysModule(VAddr addr) {
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
-    if (!linker) {
+    auto* memory = Core::Memory::Instance();
+    if (!memory) {
         return false;
     }
+    auto& dynlib = memory->GetDynlib();
     for (const OrbisSysmoduleModuleInternal& mod : g_modules_array) {
         if (mod.is_loaded <= 0 || mod.handle <= 0) {
             continue;
         }
-        const auto* loaded = linker->GetModule(mod.handle);
+        const auto* loaded = dynlib.GetModule(mod.handle);
         if (loaded &&
             (loaded->ContainsSegmentAddress(addr, 1) || loaded->ContainsSegmentAddress(addr, 2))) {
             return true;
         }
     }
-    if (const auto* loaded = linker->FindByAddress(addr);
+    if (const auto* loaded = dynlib.FindByAddress(addr);
         loaded && loaded->IsSystemLib() &&
         (loaded->ContainsSegmentAddress(addr, 1) || loaded->ContainsSegmentAddress(addr, 2))) {
         return true;
@@ -147,6 +150,7 @@ u32 validateModuleId(s32 id) {
 }
 
 s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
+    auto& dynlib = Core::Memory::Instance()->GetDynlib();
     auto* linker = Common::Singleton<Core::Linker>::Instance();
     auto* game_info = Common::Singleton<Common::ElfInfo>::Instance();
 
@@ -164,7 +168,7 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
         std::string guest_path = std::string("/app0/sce_module/").append(mod.name);
         guest_path.append(".prx");
         s32 result =
-            linker->LoadAndStartModule(guest_path, argc, argv, &start_result, nullptr, true);
+            dynlib.LoadAndStartModule(guest_path, argc, argv, &start_result, nullptr, true);
         // If the module is missing, the library prints a very helpful message for developers.
         // We'll just log an error.
         if (result < 0) {
@@ -224,8 +228,8 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
                 // The requested module is present in the game-specific sys_modules, load it.
                 LOG_INFO(Loader, "Loading {} from game serial file {}", mod_name,
                          game_info->GameSerial());
-                s32 handle = linker->LoadAndStartModule(game_specific_module_path, argc, argv,
-                                                        &start_result);
+                s32 handle =
+                    dynlib.LoadAndStartModule(game_specific_module_path, argc, argv, &start_result);
                 ASSERT_MSG(handle >= 0, "Failed to load module {}", mod_name);
                 mod.handle = handle;
                 mod.is_loaded++;
@@ -294,7 +298,7 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
         const auto& module_path = sys_module_path / mod_name;
         if (std::filesystem::exists(module_path)) {
             LOG_INFO(Loader, "Loading {}", mod_name);
-            s32 handle = linker->LoadAndStartModule(module_path, argc, argv, &start_result);
+            s32 handle = dynlib.LoadAndStartModule(module_path, argc, argv, &start_result);
             ASSERT_MSG(handle >= 0, "Failed to load module {}", mod_name);
             mod.handle = handle;
         } else {
@@ -306,7 +310,7 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
 
                 // When loading HLEs, we need to relocate imports
                 // This ensures later module loads can see our HLE functions.
-                linker->RelocateAllImports();
+                dynlib.RelocateAllImports();
             } else {
                 LOG_INFO(Loader, "No HLE available for {} module", mod_name);
             }
@@ -393,12 +397,13 @@ s32 loadModuleByNameInternal(const char* module_name, u64 args, const void* argp
         if (pOpt != nullptr) {
             return ORBIS_KERNEL_ERROR_EINVAL;
         }
-        auto* linker = Common::Singleton<Core::Linker>::Instance();
-        if (linker == nullptr) {
+        auto* memory = Core::Memory::Instance();
+        if (memory == nullptr) {
             return ORBIS_KERNEL_ERROR_ESRCH;
         }
         s32 err = ORBIS_OK;
-        const s32 handle = linker->LoadAndStartModule(path, args, argp, pRes, &err, true);
+        const s32 handle =
+            memory->GetDynlib().LoadAndStartModule(path, args, argp, pRes, &err, true);
         return handle != -1 ? handle : err;
     };
 
@@ -455,7 +460,7 @@ s32 unloadModule(s32 id, s32 argc, const void* argv, s32* res_out, bool is_inter
     }
 
     // Unload the module and it's dependencies
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
+    auto& dynlib = Core::Memory::Instance()->GetDynlib();
     for (s64 i = 0; i < mod.num_to_load; i++) {
         OrbisSysmoduleModuleInternal& dep_mod = g_modules_array[mod.to_load[i]];
         // If this is a debug module and we're not emulating a devkit, skip it.
@@ -473,7 +478,7 @@ s32 unloadModule(s32 id, s32 argc, const void* argv, s32* res_out, bool is_inter
         dep_mod.is_loaded--;
 
         if (dep_mod.is_loaded == 0 && dep_mod.handle > 0 &&
-            linker->GetModule(dep_mod.handle) != nullptr) {
+            dynlib.GetModule(dep_mod.handle) != nullptr) {
             Kernel::sceKernelStopUnloadModule(dep_mod.handle, i == 0 ? argc : 0,
                                               i == 0 ? argv : nullptr, 0, nullptr,
                                               i == 0 ? res_out : nullptr);
