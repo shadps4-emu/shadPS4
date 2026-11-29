@@ -93,8 +93,9 @@ public:
     void ForEachMappedRangeInRange(VAddr addr, u64 size, Func&& func) {
         const auto range = decltype(mapped_ranges)::interval_type::right_open(addr, addr + size);
         Common::RecursiveSharedLock lock{mapped_ranges_mutex};
-        for (const auto& mapped_range : (mapped_ranges & range)) {
-            func(mapped_range);
+        const auto [begin, end] = mapped_ranges.equal_range(range);
+        for (auto it = begin; it != end; ++it) {
+            func(*it & range);
         }
     }
 
