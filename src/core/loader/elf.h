@@ -347,6 +347,7 @@ struct elf_program_id_header {
 
 constexpr s64 DT_NULL = 0;
 constexpr s64 DT_NEEDED = 0x00000001;
+constexpr s64 DT_SONAME = 0x0000000e;
 constexpr s64 DT_RELA = 0x00000007;
 constexpr s64 DT_INIT = 0x0000000c;
 constexpr s64 DT_FINI = 0x0000000d;
@@ -366,6 +367,7 @@ constexpr s64 DT_SCE_NEEDED_MODULE = 0x6100000f;
 constexpr s64 DT_SCE_MODULE_ATTR = 0x61000011;
 constexpr s64 DT_SCE_EXPORT_LIB = 0x61000013;
 constexpr s64 DT_SCE_IMPORT_LIB = 0x61000015;
+constexpr s64 DT_SCE_EXPORT_LIB_ATTR = 0x61000017;
 constexpr s64 DT_SCE_IMPORT_LIB_ATTR = 0x61000019;
 constexpr s64 DT_SCE_HASH = 0x61000025;
 constexpr s64 DT_SCE_PLTGOT = 0x61000027;
@@ -413,6 +415,8 @@ constexpr u8 STV_INTERNAL = 1;
 constexpr u8 STV_HIDDEN = 2;
 constexpr u8 STV_PROTECTED = 3;
 
+constexpr u16 SHN_ABS = 0xfff1;
+
 struct elf_symbol {
     u8 GetBind() const {
         return st_info >> 4u;
@@ -454,6 +458,8 @@ constexpr u32 R_X86_64_RELATIVE = 8;  // Adjust by program base
 constexpr u32 R_X86_64_DTPMOD64 = 16;
 constexpr u32 R_X86_64_DTPOFF64 = 17;
 constexpr u32 R_X86_64_TPOFF64 = 18;
+constexpr u32 R_X86_64_DTPOFF32 = 21;
+constexpr u32 R_X86_64_TPOFF32 = 23;
 
 struct eh_frame_hdr {
     uint8_t version;

@@ -43,7 +43,6 @@
 #include <uuid/uuid.h>
 #endif
 #include <common/singleton.h>
-#include <core/linker.h>
 #include <core/memory/dynlib.h>
 #include <core/memory/kernel.h>
 #include "aio.h"
@@ -90,11 +89,11 @@ static void KernelServiceThread(std::stop_token stoken) {
 
 static PS4_SYSV_ABI void stack_chk_fail() {
     void* caller = reinterpret_cast<void*>(Core::g_guest_caller_address);
-    auto* mem = Core::Memory::Instance();
-    auto* mod = mem ? mem->GetDynlib().FindByAddress(reinterpret_cast<VAddr>(caller)) : nullptr;
+    auto& dl = Core::CurProc().p_dynlib;
+    auto* mod = dl.GetLibByAddr(reinterpret_cast<VAddr>(caller));
     if (mod) {
         LOG_CRITICAL(Lib_Kernel, "called from {:p} (module: {}, offset: {:#x})", caller, mod->name,
-                     reinterpret_cast<VAddr>(caller) - mod->GetBaseAddress());
+                     reinterpret_cast<VAddr>(caller) - mod->GetRelocBase());
     } else {
         LOG_CRITICAL(Lib_Kernel, "called from {:p} (unknown module)", caller);
     }

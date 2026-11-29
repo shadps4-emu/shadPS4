@@ -44,8 +44,9 @@
 #include "core/libraries/np/np_trophy.h"
 #include "core/libraries/save_data/save_backup.h"
 #include "core/libraries/usbd/usbstorage.h"
-#include "core/linker.h"
+#include "core/memory/dynlib.h"
 #include "core/memory/kernel.h"
+#include "core/memory/self.h"
 #include "core/user_settings.h"
 #include "emulator.h"
 #include "video_core/cache_storage.h"
@@ -582,7 +583,8 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     // Initialize components
     memory = Core::Memory::Instance();
     controllers = Common::Singleton<Input::GameControllers>::Instance();
-    linker = Common::Singleton<Core::Linker>::Instance();
+    auto& process = Core::CurProc();
+    auto& dl = process.p_dynlib;
 
     // Load renderdoc module
     VideoCore::LoadRenderDoc();
@@ -695,11 +697,11 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     Libraries::Kernel::g_environment[env_max] = nullptr;
 
     // Initialize kernel and library facilities.
-    Libraries::InitHLELibs(&linker->GetHLESymbols());
+    Libraries::InitHLELibs(&dl.hle_symbols);
 
     std::jthread init_thread{[&, this]() {
         // Load the main executable via kernel dynlib.
-        if (memory->GetDynlib().LoadModule(guest_eboot_path) == -1) {
+        if (dl.ProcInitializeStep1(guest_eboot_path) != 0 || dl.ProcInitializeStep2() != 0) {
             LOG_CRITICAL(Loader, "Failed to load game's eboot.bin: {}", guest_eboot_path);
             std::quick_exit(0);
         }
@@ -732,7 +734,7 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
             });
         }
 
-        linker->Execute(args);
+        Core::ExecSelfImgact(process, args);
     }};
 
     window->InitTimers();
