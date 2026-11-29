@@ -377,7 +377,7 @@ s32 MemoryManager::QueryProtection(VAddr addr, VAddr* out_start, VAddr* out_end,
     VAddr start, end;
     u32 prot;
 
-    if (!entry->IsBlockpool() || sdk_version < Common::ElfInfo::FW_100) {
+    if (!entry->IsBlockpool() || sdk_version < Common::ElfInfo::FW_1000) {
         start = entry->start;
         end = entry->end;
         prot = static_cast<u32>(entry->max_protection & entry->protection);
