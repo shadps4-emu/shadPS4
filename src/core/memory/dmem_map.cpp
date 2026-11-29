@@ -6,6 +6,7 @@
 #include "common/assert.h"
 #include "common/elf_info.h"
 #include "core/libraries/kernel/orbis_error.h"
+#include "core/libraries/kernel/threads/pthread.h"
 #include "core/memory/address_space.h"
 #include "core/memory/dmem_map.h"
 #include "core/memory/kernel.h"
@@ -554,21 +555,30 @@ s32 DmemManager::SetDirectMemoryType(PAddr addr, u64 size, s32 mtype) {
     return ORBIS_OK;
 }
 
-s32 DmemManager::Protect(PAddr start, u64 size, u32 prot) {
-    if (size == 0 || !Common::Is16KBAligned(start | size) ||
-        (prot & ~static_cast<u32>(MemoryProt::All)) != 0) {
+s32 DmemManager::Protect(PAddr start, u64 size, s32 pid, u32 prot) {
+    if ((start & 0x8000000000003fffULL) != 0 || static_cast<s64>(size) < 0 ||
+        static_cast<s64>(DMEM_MAX_ADDRESS - start) <= static_cast<s64>(size) ||
+        static_cast<s64>(start) >= static_cast<s64>(DMEM_MAX_ADDRESS) || (size & 0x3fffULL) != 0) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
+    if (size == 0) {
+        return ORBIS_OK;
+    }
+    if (pid != 0 && pid != GLOBAL_PID) {
+        return ORBIS_KERNEL_ERROR_ESRCH;
+    }
+
     const PAddr end = start + size;
-    if (end < start || end > DMEM_MAX_ADDRESS) {
+    std::scoped_lock lock{m_mutex};
+    auto [verify_it, found] = m_tree.LookupEntry(start);
+    if (!found || verify_it == m_tree.end() || verify_it->start > start ||
+        verify_it->end <= start || verify_it->is_free || !verify_it->IsAllocated()) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
 
-    std::scoped_lock lock{m_mutex};
-    auto [verify_it, found] = m_tree.LookupEntry(start);
     PAddr cursor = start;
     while (verify_it != m_tree.end() && cursor < end) {
-        if (!found || verify_it->start > cursor || verify_it->end <= cursor || verify_it->is_free ||
+        if (verify_it->start > cursor || verify_it->end <= cursor || verify_it->is_free ||
             !verify_it->IsAllocated()) {
             return ORBIS_KERNEL_ERROR_EINVAL;
         }
@@ -584,12 +594,17 @@ s32 DmemManager::Protect(PAddr start, u64 size, u32 prot) {
         Split(entry, start);
         ++entry;
     }
+    auto first = entry;
     while (entry != m_tree.end() && entry->start < end) {
         if (entry->end > end) {
             Split(entry, end);
         }
-        entry->allowed_prot = static_cast<u8>(prot);
+        entry->allowed_prot = prot;
         ++entry;
+    }
+    SimplifyDmemEntry(first);
+    if (entry != m_tree.end()) {
+        SimplifyDmemEntry(entry);
     }
     return ORBIS_OK;
 }
@@ -615,7 +630,9 @@ bool DmemManager::IsDmemBackingValid(PAddr addr, u64 size, DmemMemoryType mtype_
             return false;
         }
 
-        *max_prot &= static_cast<MemoryProt>(dentry->allowed_prot) & ~MemoryProt::CpuExec;
+        *max_prot &=
+            static_cast<MemoryProt>(dentry->allowed_prot & static_cast<u32>(MemoryProt::All)) &
+            ~MemoryProt::CpuExec;
 
         cursor = dentry->end;
         ++dentry;
