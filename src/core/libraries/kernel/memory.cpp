@@ -25,7 +25,7 @@
 #include "core/libraries/kernel/posix_error.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
-#include "core/linker.h"
+#include "core/memory/dynlib.h"
 #include "core/memory/kernel.h"
 
 namespace Libraries::Kernel {
@@ -489,8 +489,7 @@ s32 PS4_SYSV_ABI sceKernelAvailableFlexibleMemorySize(u64* out_size) {
 }
 
 void PS4_SYSV_ABI _sceKernelRtldSetApplicationHeapAPI(void* func[]) {
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
-    linker->SetHeapAPI(func);
+    Core::CurProc().p_dynlib.SetHeapApi(func);
 }
 
 s32 PS4_SYSV_ABI sceKernelGetDirectMemoryType(u64 addr, s32* out_memory_type, VAddr* out_start,

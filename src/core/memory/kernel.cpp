@@ -9,7 +9,6 @@
 #include "core/libraries/kernel/memory.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
-#include "core/memory/dynlib.h"
 #include "core/memory/kernel.h"
 #include "core/tls.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
@@ -22,8 +21,7 @@ static s32 ResourceShortageError(u32 sdk_version) {
 }
 
 MemoryManager::MemoryManager()
-    : blockpool{impl}, dmem{impl}, vm_map{impl, dmem, blockpool, budget, flex_pool},
-      dynlib{std::make_unique<Dynlib>(*this)} {
+    : blockpool{impl}, dmem{impl}, vm_map{impl, dmem, blockpool, budget, flex_pool} {
     ASSERT_MSG(Libraries::Kernel::sceKernelGetCompiledSdkVersion(&sdk_version) == 0,
                "Failed to get compiled SDK version");
 

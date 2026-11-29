@@ -34,8 +34,6 @@ class MemoryMapViewer;
 
 namespace Core {
 
-class Dynlib;
-
 constexpr u64 DEFAULT_MAPPING_BASE = 0x200000000;
 constexpr u64 GUEST_PAGE_BITS = 14;
 constexpr u64 GUEST_PAGE_SIZE = 1ULL << GUEST_PAGE_BITS;
@@ -77,14 +75,6 @@ public:
 
     BudgetState& GetBudget() {
         return budget;
-    }
-
-    Dynlib& GetDynlib() {
-        return *dynlib;
-    }
-
-    const Dynlib& GetDynlib() const {
-        return *dynlib;
     }
 
     u64 GetTotalDirectSize() const {
@@ -167,7 +157,6 @@ private:
     u64 total_direct_size{};
     u64 total_flexible_size{};
     s32 sdk_version{};
-    std::unique_ptr<Dynlib> dynlib;
 
     friend class ::Core::Devtools::Widget::MemoryMapViewer;
 };
