@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <bit>
@@ -172,9 +172,17 @@ s32 PS4_SYSV_ABI sceKernelReserveVirtualRange(VAddr* addr, u64 len, s32 flags, u
         alignment = 16_KB;
     }
 
-    const auto map_flags = static_cast<MemoryMapFlags>(flags) |
-                           Core::MapAlignment(std::countr_zero(alignment)) | MemoryMapFlags::Void |
-                           MemoryMapFlags::Shared;
+    auto reserve_flags = static_cast<MemoryMapFlags>(flags);
+    if (True(reserve_flags & MemoryMapFlags::Fixed) && *addr == 0) {
+        if (Common::ElfInfo::FW_170 <= g_sdk_version) {
+            return ORBIS_KERNEL_ERROR_EINVAL;
+        }
+        reserve_flags &= ~MemoryMapFlags::Fixed;
+        LOG_WARNING(Kernel_Vmm, "Map fixed with addr = 0");
+    }
+
+    const auto map_flags = reserve_flags | Core::MapAlignment(std::countr_zero(alignment)) |
+                           MemoryMapFlags::Void | MemoryMapFlags::Shared;
     const s32 result =
         g_memory->MapMemory(addr, len, MemoryProt::NoAccess, map_flags, -1, 0, "anon");
     LOG_INFO(Kernel_Vmm, "out_addr = {:#x}, ret = {:#x}", *addr, result);
@@ -390,8 +398,17 @@ s32 PS4_SYSV_ABI sceKernelMapNamedFlexibleMemory(VAddr* addr, u64 len, s32 prot,
         return ORBIS_KERNEL_ERROR_ENAMETOOLONG;
     }
 
+    auto flexible_flags = static_cast<MemoryMapFlags>(flags);
+    if (True(flexible_flags & MemoryMapFlags::Fixed) && *addr == 0) {
+        if (Common::ElfInfo::FW_170 <= g_sdk_version) {
+            return ORBIS_KERNEL_ERROR_EINVAL;
+        }
+        flexible_flags &= ~MemoryMapFlags::Fixed;
+        LOG_WARNING(Kernel_Vmm, "Map fixed with addr = 0");
+    }
+
     const auto mem_prot = static_cast<MemoryProt>(prot);
-    const auto map_flags = static_cast<MemoryMapFlags>(flags) | MemoryMapFlags::Anon;
+    const auto map_flags = flexible_flags | MemoryMapFlags::Anon;
     const u32 ret = g_memory->MapMemory(addr, len, mem_prot, map_flags, -1, 0, name);
     LOG_INFO(Kernel_Vmm, "out_addr = {:#x}, ret = {:#x}", *addr, ret);
     return ret;
