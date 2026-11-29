@@ -372,7 +372,7 @@ s32 VmMap::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryProt max_
             SimplifyEntry(entry);
         }
 
-        if (entry->IsGpuMapping()) {
+        if (entry->IsGpuMapping() && !entry->IsBlockpool()) {
             rasterizer->MapMemory(addr, size);
         }
     }
