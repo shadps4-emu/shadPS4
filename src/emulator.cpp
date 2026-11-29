@@ -698,8 +698,8 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     Libraries::InitHLELibs(&linker->GetHLESymbols());
 
     std::jthread init_thread{[&, this]() {
-        // Load the module with the linker.
-        if (linker->LoadModule(guest_eboot_path) == -1) {
+        // Load the main executable via kernel dynlib.
+        if (memory->GetDynlib().LoadModule(guest_eboot_path) == -1) {
             LOG_CRITICAL(Loader, "Failed to load game's eboot.bin: {}", guest_eboot_path);
             std::quick_exit(0);
         }

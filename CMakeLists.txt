@@ -1056,6 +1056,10 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/memory/budget.h
          src/core/memory/dmem_map.cpp
          src/core/memory/dmem_map.h
+         src/core/memory/dynlib.cpp
+         src/core/memory/dynlib.h
+         src/core/memory/imgact_self.cpp
+         src/core/memory/imgact_self.h
          src/core/memory/kernel.cpp
          src/core/memory/kernel.h
          src/core/memory/flexible_pool.h
@@ -1070,8 +1074,6 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/debugger.h
          src/core/linker.cpp
          src/core/linker.h
-         src/core/module.cpp
-         src/core/module.h
          src/core/platform.h
          src/core/signals.cpp
          src/core/signals.h

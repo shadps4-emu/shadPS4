@@ -13,6 +13,8 @@
 #include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/libs.h"
 #include "core/linker.h"
+#include "core/memory/dynlib.h"
+#include "core/memory/kernel.h"
 
 namespace Libraries::Kernel {
 
@@ -100,10 +102,10 @@ s32 PS4_SYSV_ABI sceKernelGetCompiledSdkVersionByPath(const char* path, s32* ver
     if (path == nullptr) {
         return ORBIS_KERNEL_ERROR_EFAULT;
     }
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
-    const s32 handle = linker ? linker->FindByName(path) : -1;
+    auto* memory = Core::Memory::Instance();
+    const s32 handle = memory ? memory->GetDynlib().FindByName(path) : -1;
     if (handle >= 0) {
-        if (const auto* module = linker->GetModule(handle)) {
+        if (const auto* module = memory->GetDynlib().GetModule(handle)) {
             *ver = static_cast<s32>(module->sdk_version);
             return ORBIS_OK;
         }
@@ -139,8 +141,7 @@ s32 PS4_SYSV_ABI sceKernelGetCurrentCpu() {
 }
 
 void* PS4_SYSV_ABI sceKernelGetProcParam() {
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
-    return linker->GetProcParam();
+    return Core::Memory::Instance()->GetDynlib().GetProcParam();
 }
 
 s32 PS4_SYSV_ABI sceKernelLoadStartModule(const char* moduleFileName, u64 args, const void* argp,
@@ -150,9 +151,9 @@ s32 PS4_SYSV_ABI sceKernelLoadStartModule(const char* moduleFileName, u64 args, 
     }
     LOG_INFO(Lib_Kernel, "called filename = {}, args = {}", moduleFileName, args);
 
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
     s32 err = ORBIS_OK;
-    const s32 handle = linker->LoadAndStartModule(moduleFileName, args, argp, pRes, &err);
+    const s32 handle = Core::Memory::Instance()->GetDynlib().LoadAndStartModule(
+        moduleFileName, args, argp, pRes, &err);
     return handle != -1 ? handle : err;
 }
 
@@ -161,19 +162,19 @@ s32 PS4_SYSV_ABI sceKernelStopUnloadModule(s32 handle, u64 args, const void* arg
     if (handle == 0 || flags != 0 || pOpt != nullptr) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
-    if (linker == nullptr) {
+    auto* memory = Core::Memory::Instance();
+    if (memory == nullptr) {
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
-    return linker->StopUnloadModule(handle, args, argp, pRes);
+    return memory->GetDynlib().StopUnloadModule(handle, args, argp, pRes);
 }
 
 s32 PS4_SYSV_ABI sceKernelDlsym(s32 handle, const char* symbol, void** addrp) {
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
-    if (linker == nullptr) {
+    auto* memory = Core::Memory::Instance();
+    if (memory == nullptr) {
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
-    return linker->Dlsym(handle, symbol, addrp);
+    return memory->GetDynlib().Dlsym(handle, symbol, addrp);
 }
 
 s32 PS4_SYSV_ABI sceKernelGetModuleInfoForUnwind(VAddr addr, s32 flags,
@@ -192,8 +193,7 @@ s32 PS4_SYSV_ABI sceKernelGetModuleInfoForUnwind(VAddr addr, s32 flags,
     }
 
     LOG_INFO(Lib_Kernel, "called addr = {:#x}, flags = {:#x}", addr, flags);
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
-    auto* module = linker->FindByAddress(addr, flags);
+    auto* module = Core::Memory::Instance()->GetDynlib().FindByAddress(addr, flags);
     if (!module) {
         std::memset(info, 0, sizeof(OrbisModuleInfoForUnwind));
         return ORBIS_KERNEL_ERROR_ESRCH;
@@ -222,7 +222,7 @@ static Core::OrbisKernelModuleInfoEx MakeSyntheticLibKernelInfoEx() {
     Core::OrbisKernelModuleInfoEx info{};
     constexpr std::string_view kName = "libkernel.sprx";
     std::memcpy(info.name.data(), kName.data(), kName.size());
-    info.id = Core::Linker::LibKernelHandle;
+    info.id = Core::Dynlib::LibKernelHandle;
     info.segment_count = 2;
     info.ref_count = 1;
     return info;
@@ -242,10 +242,10 @@ s32 PS4_SYSV_ABI sceKernelGetModuleInfoFromAddr(VAddr addr, s32 flags,
               "called addr = {:#x}, flags = {:#x}, caller = {:p}, info = {:p}, st_size = {:#x}",
               addr, flags, reinterpret_cast<void*>(Core::g_guest_caller_address),
               static_cast<void*>(info), info->st_size);
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
-    auto* module = linker->FindByAddress(addr, flags);
+    auto* module = Core::Memory::Instance()->GetDynlib().FindByAddress(addr, flags);
     if (!module) {
         if (flags == 1) {
+            auto* linker = Common::Singleton<Core::Linker>::Instance();
             for (const auto& rec : linker->GetHLESymbols().GetSymbols()) {
                 if (rec.virtual_address == addr &&
                     (rec.symbol.module == "libkernel" || rec.symbol.library == "libkernel")) {
@@ -269,13 +269,12 @@ s32 PS4_SYSV_ABI sceKernelGetModuleInfo(s32 handle, Core::OrbisKernelModuleInfo*
     if (info->st_size != sizeof(Core::OrbisKernelModuleInfo)) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
-    if (handle == Core::Linker::LibKernelHandle) {
+    if (handle == Core::Dynlib::LibKernelHandle) {
         *info = MakeSyntheticLibKernelInfo();
         return ORBIS_OK;
     }
 
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
-    auto* module = linker->GetModule(handle);
+    auto* module = Core::Memory::Instance()->GetDynlib().GetModule(handle);
     if (module == nullptr) {
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
@@ -290,12 +289,11 @@ s32 PS4_SYSV_ABI sceKernelGetModuleInfo2(s32 handle, Core::OrbisKernelModuleInfo
     if (info->st_size != sizeof(Core::OrbisKernelModuleInfo)) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
-    if (handle == Core::Linker::LibKernelHandle) {
+    if (handle == Core::Dynlib::LibKernelHandle) {
         return ORBIS_KERNEL_ERROR_EPERM;
     }
 
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
-    auto* module = linker->GetModule(handle);
+    auto* module = Core::Memory::Instance()->GetDynlib().GetModule(handle);
     if (module == nullptr) {
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
@@ -313,13 +311,12 @@ s32 PS4_SYSV_ABI sceKernelGetModuleInfoInternal(s32 handle, Core::OrbisKernelMod
     if (info->st_size != sizeof(Core::OrbisKernelModuleInfoEx)) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
-    if (handle == Core::Linker::LibKernelHandle) {
+    if (handle == Core::Dynlib::LibKernelHandle) {
         *info = MakeSyntheticLibKernelInfoEx();
         return ORBIS_OK;
     }
 
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
-    auto* module = linker->GetModule(handle);
+    auto* module = Core::Memory::Instance()->GetDynlib().GetModule(handle);
     if (module == nullptr) {
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
@@ -332,10 +329,10 @@ s32 PS4_SYSV_ABI sceKernelGetModuleList2(s32* handles, u64 num_array, u64* out_c
         return ORBIS_KERNEL_ERROR_EFAULT;
     }
 
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
+    auto& dynlib = Core::Memory::Instance()->GetDynlib();
     std::vector<s32> matched;
-    for (const s32 id : linker->GetModuleOrder()) {
-        auto* module = linker->GetModule(id);
+    for (const s32 id : dynlib.GetModuleOrder()) {
+        auto* module = dynlib.GetModule(id);
         if (module && !module->IsSystemLib()) {
             matched.push_back(id);
         }
@@ -356,14 +353,14 @@ s32 PS4_SYSV_ABI sceKernelGetModuleListInternal(s32* handles, u64 num_array, u64
         return ORBIS_KERNEL_ERROR_EFAULT;
     }
 
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
+    auto& dynlib = Core::Memory::Instance()->GetDynlib();
     std::vector<s32> matched;
-    const auto& order = linker->GetModuleOrder();
+    const auto& order = dynlib.GetModuleOrder();
     matched.reserve(order.size() + 1);
     for (size_t i = 0; i < order.size(); ++i) {
         matched.push_back(order[i]);
         if (i == 0) {
-            matched.push_back(Core::Linker::LibKernelHandle);
+            matched.push_back(Core::Dynlib::LibKernelHandle);
         }
     }
 
@@ -390,8 +387,9 @@ s32 PS4_SYSV_ABI sceKernelIsModuleLoaded(const char* name) {
     if (name == nullptr) {
         return ORBIS_KERNEL_ERROR_EFAULT;
     }
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
-    return linker->FindByGuestOrBaseName(name) != -1 ? ORBIS_OK : ORBIS_KERNEL_ERROR_ESRCH;
+    return Core::Memory::Instance()->GetDynlib().FindByGuestOrBaseName(name) != -1
+               ? ORBIS_OK
+               : ORBIS_KERNEL_ERROR_ESRCH;
 }
 
 s32 PS4_SYSV_ABI sceKernelGetExecutableModuleHandle() {
