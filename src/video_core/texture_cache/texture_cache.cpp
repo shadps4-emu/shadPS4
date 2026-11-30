@@ -237,6 +237,10 @@ void TextureCache::InvalidateMemoryFromGPU(VAddr address, size_t max_size) {
             }
             // Ensure image is reuploaded when accessed again.
             image.flags |= ImageFlagBits::GpuDirty;
+            if (const ImageId depth_id = GetAssociatedDepth(image)) {
+                // The image is a stencil plane, its contents live in the depth image.
+                slot_images[depth_id].flags |= ImageFlagBits::StencilDirty;
+            }
             next_end = std::max<VAddr>(next_end, next + image.info.guest_size);
         });
         next = next_end > next ? next_end : end;
@@ -928,6 +932,45 @@ void TextureCache::RefreshImage(Image& image) {
     }
 
     runtime.UploadImage(&image, buffer, image_copies);
+}
+
+void TextureCache::RefreshStencil(Image& image) {
+    if (False(image.flags & ImageFlagBits::StencilDirty)) {
+        return;
+    }
+    image.flags &= ~ImageFlagBits::StencilDirty;
+    if (image.info.num_samples > 1) {
+        return;
+    }
+
+    // Describe the stencil plane as an 8-bit image of the same dimensions.
+    ImageInfo info = image.info;
+    info.tile_mode = info.stencil_tile_mode;
+    info.array_mode = AmdGpu::GetArrayMode(info.tile_mode);
+    info.num_bits = 8;
+    info.guest_address = info.stencil_addr;
+    info.guest_size = info.stencil_size;
+    info.mips_layout[0].size = info.stencil_size;
+
+    const auto [in_buffer, in_offset] =
+        buffer_cache.ObtainBufferForImage(info.guest_address, info.guest_size);
+    const auto [buffer, offset] = tile_manager.DetileImage(in_buffer, in_offset, info);
+    const auto& mip = info.mips_layout[0];
+    const vk::BufferImageCopy copy = {
+        .bufferOffset = offset,
+        .bufferRowLength = mip.pitch,
+        .bufferImageHeight = mip.height,
+        .imageSubresource{
+            .aspectMask = vk::ImageAspectFlagBits::eStencil,
+            .mipLevel = 0,
+            .baseArrayLayer = 0,
+            .layerCount = info.resources.layers,
+        },
+        .imageOffset = {0, 0, 0},
+        .imageExtent = {std::min<u32>(mip.pitch, info.size.width),
+                        std::min<u32>(mip.height, info.size.height), 1},
+    };
+    runtime.UploadImage(&image, buffer, {&copy, 1});
 }
 
 vk::Sampler TextureCache::GetSampler(const AmdGpu::Sampler& sharp,
