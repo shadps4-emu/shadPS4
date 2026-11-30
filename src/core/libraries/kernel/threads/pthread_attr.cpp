@@ -284,7 +284,7 @@ int PS4_SYSV_ABI posix_pthread_attr_getaffinity_np(const PthreadAttrT* pattr, si
         u32 is_cpu6 = attrs.six_cpu_mode.Value();
 
         Cpuset default_set{};
-        default_set.bits = (u64{1} << is_cpu6 == 1 ? 6 : 7) - 1;
+        default_set.bits = (u64{1} << (is_cpu6 == 1 ? 6 : 7)) - 1;
         memcpy(cpusetp, &default_set, std::min(cpusetsize, sizeof(Cpuset)));
     }
     return 0;
