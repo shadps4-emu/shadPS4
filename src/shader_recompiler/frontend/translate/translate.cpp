@@ -86,6 +86,10 @@ void Translator::EmitPrologue(IR::Block* first_block) {
 
     ir.Prologue();
     ir.SetExec(ir.Imm1(true));
+    for (const auto& [offset, slot] : vgpr_map) {
+        ir.SetVectorReg(slot + 1, ir.Imm32(0));
+        ir.SetVectorReg(slot + 2, ir.Imm32(0));
+    }
 
     // Initialize user data.
     IR::ScalarReg dst_sreg = IR::ScalarReg::S0;
@@ -345,8 +349,9 @@ void Translator::EmitPrologue(IR::Block* first_block) {
 IR::VectorReg Translator::GetScratchVgpr(u32 offset) {
     const auto [it, is_new] = vgpr_map.try_emplace(offset);
     if (is_new) {
-        ASSERT_MSG(next_vgpr_num < 256, "Out of VGPRs");
-        const auto new_vgpr = static_cast<IR::VectorReg>(next_vgpr_num++);
+        ASSERT_MSG(next_vgpr_num + 3 <= 256, "Out of VGPRs");
+        const auto new_vgpr = static_cast<IR::VectorReg>(next_vgpr_num);
+        next_vgpr_num += 3;
         it->second = new_vgpr;
     }
     return it->second;
