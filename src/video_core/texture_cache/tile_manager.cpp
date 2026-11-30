@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "common/logging/log.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -27,6 +28,8 @@
 #include <vk_mem_alloc.h>
 
 namespace VideoCore {
+
+static constexpr u64 MAX_SANE_TILED_SIZE = 1024ULL * 1024 * 1024; // 1 GiB
 
 struct TilingInfo {
     u32 bank_swizzle;
@@ -198,6 +201,13 @@ std::pair<const Buffer*, u64> TileManager::DetileImage(const VideoCore::Buffer* 
     if (!info.props.is_tiled) {
         return {in_buffer, in_offset};
     }
+    // Workaround: some games (e.g. Surviving Mars) report bogus multi-GB texture sizes.
+    if (info.guest_size > MAX_SANE_TILED_SIZE) {
+        LOG_ERROR(Render_Vulkan,
+                  "DetileImage: skipping texture with implausible size {} bytes ({}x{}, bits {})",
+                  info.guest_size, info.size.width, info.size.height, info.num_bits);
+        return {in_buffer, in_offset};
+    }
 
     TilingInfo params{};
     params.bank_swizzle = info.bank_swizzle;
@@ -285,6 +295,11 @@ void TileManager::TileImage(Image& in_image, std::span<vk::BufferImageCopy> buff
             copy.bufferOffset += out_offset;
         }
         runtime.DownloadImage(&in_image, out_buffer, buffer_copies);
+        return;
+    }
+    if (info.guest_size > MAX_SANE_TILED_SIZE) {
+        LOG_ERROR(Render_Vulkan, "TileImage: skipping texture with implausible size {} bytes",
+                  info.guest_size);
         return;
     }
 
