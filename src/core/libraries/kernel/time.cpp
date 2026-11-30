@@ -619,23 +619,54 @@ s32 PS4_SYSV_ABI posix_getrusage(s32 who, OrbisKernelRusage* ru) {
     }
     std::memset(ru, 0, sizeof(*ru));
 #ifdef _WIN64
+    const auto to_tv = [](const FILETIME& ft) -> OrbisKernelTimeval {
+        ULARGE_INTEGER uli;
+        uli.LowPart = ft.dwLowDateTime;
+        uli.HighPart = ft.dwHighDateTime;
+        const u64 us = uli.QuadPart / 10;
+        return {static_cast<s64>(us / 1'000'000), static_cast<s64>(us % 1'000'000)};
+    };
     FILETIME ct{}, et{}, kt{}, ut{};
-    if (GetProcessTimes(GetCurrentProcess(), &ct, &et, &kt, &ut)) {
-        const auto to_tv = [](const FILETIME& ft) -> OrbisKernelTimeval {
-            ULARGE_INTEGER uli;
-            uli.LowPart = ft.dwLowDateTime;
-            uli.HighPart = ft.dwHighDateTime;
-            const u64 us = uli.QuadPart / 10;
-            return {static_cast<s64>(us / 1'000'000), static_cast<s64>(us % 1'000'000)};
-        };
-        ru->ru_utime = to_tv(ut);
-        ru->ru_stime = to_tv(kt);
-    }
-    PROCESS_MEMORY_COUNTERS pmc{};
-    if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) {
-        ru->ru_maxrss = static_cast<s64>(pmc.WorkingSetSize / 1024);
+    if (who == 1) {
+        if (GetThreadTimes(GetCurrentThread(), &ct, &et, &kt, &ut)) {
+            ru->ru_utime = to_tv(ut);
+            ru->ru_stime = to_tv(kt);
+        }
+    } else if (who == 0) {
+        if (GetProcessTimes(GetCurrentProcess(), &ct, &et, &kt, &ut)) {
+            ru->ru_utime = to_tv(ut);
+            ru->ru_stime = to_tv(kt);
+        }
+        PROCESS_MEMORY_COUNTERS pmc{};
+        if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) {
+            ru->ru_maxrss = static_cast<s64>(pmc.WorkingSetSize / 1024);
+        }
     }
 #else
+    if (who == 1) {
+#ifdef RUSAGE_THREAD
+        struct rusage host_ru{};
+        if (::getrusage(RUSAGE_THREAD, &host_ru) != 0) {
+            SetPosixErrno(errno);
+            return -1;
+        }
+        ru->ru_utime = {host_ru.ru_utime.tv_sec, host_ru.ru_utime.tv_usec};
+        ru->ru_stime = {host_ru.ru_stime.tv_sec, host_ru.ru_stime.tv_usec};
+        ru->ru_maxrss = static_cast<s64>(host_ru.ru_maxrss);
+        ru->ru_minflt = host_ru.ru_minflt;
+        ru->ru_majflt = host_ru.ru_majflt;
+        ru->ru_inblock = host_ru.ru_inblock;
+        ru->ru_oublock = host_ru.ru_oublock;
+        ru->ru_nvcsw = host_ru.ru_nvcsw;
+        ru->ru_nivcsw = host_ru.ru_nivcsw;
+#elif defined(CLOCK_THREAD_CPUTIME_ID)
+        struct timespec ts{};
+        if (::clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0) {
+            ru->ru_utime = {ts.tv_sec, ts.tv_nsec / 1'000};
+        }
+#endif
+        return 0;
+    }
     struct rusage host_ru{};
     const int host_who = (who == 0) ? RUSAGE_SELF : RUSAGE_CHILDREN;
     if (::getrusage(host_who, &host_ru) != 0) {

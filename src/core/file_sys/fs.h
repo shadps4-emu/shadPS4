@@ -148,6 +148,7 @@ enum class FileType {
 struct File {
     std::atomic_bool is_opened{};
     bool is_pipe{false};
+    bool is_pipe_read{false};
     bool is_shm{false};
     std::atomic<FileType> type{FileType::Regular};
     std::atomic<u32> ref_count{1};

@@ -455,6 +455,7 @@ s32 PS4_SYSV_ABI posix_pipe(s32 fildes[2]) {
         auto* h = Common::Singleton<Core::FileSys::HandleTable>::Instance();
         if (auto* r = h->GetFile(fildes[0])) {
             r->is_pipe = true;
+            r->is_pipe_read = true;
         }
         if (auto* w = h->GetFile(fildes[1])) {
             w->is_pipe = true;
@@ -1301,7 +1302,7 @@ s64 PS4_SYSV_ABI posix_readlink(const char* path, char* buf, size_t bufsiz) {
         *__Error() = POSIX_EINVAL;
         return -1;
     }
-    if (std::strlen(path) > 255) {
+    if (std::strlen(path) >= ORBIS_MAX_PATH) {
         *__Error() = POSIX_ENAMETOOLONG;
         return -1;
     }
@@ -2758,7 +2759,7 @@ s32 PS4_SYSV_ABI posix_select(s32 nfds, GuestFdSet* readfds, GuestFdSet* writefd
         if (file->type == Core::FileSys::FileType::Socket) {
             const u32 interest =
                 (want_read ? Core::Net::Host::EvIn : 0u) |
-                (want_write ? Core::Net::Host::EvOut : 0u) |
+                ((want_write && !file->is_pipe_read) ? Core::Net::Host::EvOut : 0u) |
                 (want_except ? (Core::Net::Host::EvErr | Core::Net::Host::EvHup) : 0u);
             if (interest != 0) {
                 sockets.push_back({i, interest, 0});
@@ -2855,6 +2856,10 @@ s32 PS4_SYSV_ABI posix_poll(OrbisPollFd* fds, u32 nfds, s32 timeout_ms) {
         *__Error() = POSIX_EFAULT;
         return -1;
     }
+    if (timeout_ms < -1) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
 
     constexpr s16 ORBIS_POLLIN = 0x0001;
     constexpr s16 ORBIS_POLLPRI = 0x0002;
@@ -2889,9 +2894,10 @@ s32 PS4_SYSV_ABI posix_poll(OrbisPollFd* fds, u32 nfds, s32 timeout_ms) {
             constexpr s16 in_mask =
                 ORBIS_POLLIN | ORBIS_POLLRDNORM | ORBIS_POLLPRI | ORBIS_POLLRDBAND;
             constexpr s16 out_mask = ORBIS_POLLOUT | ORBIS_POLLWRBAND;
-            const u32 interest = ((ev & in_mask) != 0 ? Core::Net::Host::EvIn : 0u) |
-                                 ((ev & out_mask) != 0 ? Core::Net::Host::EvOut : 0u) |
-                                 Core::Net::Host::EvErr | Core::Net::Host::EvHup;
+            const u32 interest =
+                ((ev & in_mask) != 0 ? Core::Net::Host::EvIn : 0u) |
+                ((ev & out_mask) != 0 && !file->is_pipe_read ? Core::Net::Host::EvOut : 0u) |
+                Core::Net::Host::EvErr | Core::Net::Host::EvHup;
             size_t slot = 0;
             while (slot < sockets.size() && sockets[slot].id != fd) {
                 ++slot;
@@ -2935,6 +2941,7 @@ s32 PS4_SYSV_ABI posix_poll(OrbisPollFd* fds, u32 nfds, s32 timeout_ms) {
             }
             if (entry.ready & Core::Net::Host::EvHup) {
                 rev |= ORBIS_POLLHUP;
+                rev &= ~ORBIS_POLLOUT;
             }
             if (rev != 0) {
                 fds[poll_idx].revents = rev;
