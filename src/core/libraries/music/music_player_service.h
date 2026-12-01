@@ -14,11 +14,10 @@ namespace Libraries::MusicPlayerService {
 // Error codes for module 0x12f (libSceMusicPlayerService)
 constexpr s32 ORBIS_MUSIC_PLAYER_SERVICE_ERROR_NOT_INITIALIZED = static_cast<s32>(0x812f0001);
 constexpr s32 ORBIS_MUSIC_PLAYER_SERVICE_ERROR_ALREADY_INITIALIZED = static_cast<s32>(0x812f0002);
-constexpr s32 ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_PARAMETER = static_cast<s32>(0x812f0004);
-constexpr s32 ORBIS_MUSIC_PLAYER_SERVICE_ERROR_ALREADY_IN_TRANSACTION =
-    static_cast<s32>(0x812f0101);
-constexpr s32 ORBIS_MUSIC_PLAYER_SERVICE_ERROR_NOT_IN_TRANSACTION = static_cast<s32>(0x812f0102);
-constexpr s32 ORBIS_MUSIC_PLAYER_SERVICE_ERROR_TIMED_OUT = static_cast<s32>(0x812f010a);
+constexpr s32 ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_ARGUMENT = static_cast<s32>(0x812f0004);
+constexpr s32 ORBIS_MUSIC_PLAYER_SERVICE_ERROR_TOO_MANY_ENTRY = static_cast<s32>(0x812f0101);
+constexpr s32 ORBIS_MUSIC_PLAYER_SERVICE_ERROR_NOT_EXIST = static_cast<s32>(0x812f0102);
+constexpr s32 ORBIS_MUSIC_PLAYER_SERVICE_ERROR_NO_EVENT = static_cast<s32>(0x812f010a);
 
 struct OrbisMusicPlayerPlayStatusExtension {
     u64 size;              // +0x00 (0x48)
