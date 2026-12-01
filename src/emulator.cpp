@@ -373,7 +373,8 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
             std::filesystem::path relative_root = game_folder;
             for (auto dir = file.parent_path(); dir.has_relative_path(); dir = dir.parent_path()) {
                 const auto overlay_base = FileSys::BaseGameFromOverlay(dir);
-                if (overlay_base && overlay_base->lexically_normal() == game_folder.lexically_normal()) {
+                if (overlay_base &&
+                    overlay_base->lexically_normal() == game_folder.lexically_normal()) {
                     // Found the update/mod root dir
                     relative_root = dir;
                     break;
