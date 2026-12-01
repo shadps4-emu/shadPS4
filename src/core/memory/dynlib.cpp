@@ -142,37 +142,50 @@ std::filesystem::path DynlibsInfo::ResolveModulePath(const std::filesystem::path
         return std::filesystem::exists(candidate);
     };
 
+    const char* sandbox_word = Libraries::Kernel::sceKernelGetFsSandboxRandomWord();
+    const std::string sandbox_prefix = (sandbox_word != nullptr && sandbox_word[0] != '\0')
+                                           ? fmt::format("/{}/", sandbox_word)
+                                           : std::string{};
+    const auto is_sysmodule_vfs_path = [&](std::string_view p) -> bool {
+        for (const std::string_view root :
+             {std::string_view{"/system/"}, std::string_view{sandbox_prefix}}) {
+            if (root.empty() || !p.starts_with(root)) {
+                continue;
+            }
+            const auto rel = p.substr(root.size());
+            for (const std::string_view subdir :
+                 {"common/lib/", "priv/lib/", "common_ex/lib/", "priv_ex/lib/"}) {
+                if (rel.starts_with(subdir)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
     if (raw.front() == '/') {
         if (exists_in_vfs_or_host(path)) {
             return path;
         }
-        if (raw.starts_with("/system/common/lib/") || raw.starts_with("/system/priv/lib/")) {
+        if (is_sysmodule_vfs_path(raw)) {
             const auto sys_candidate = EmulatorSettings.GetSysModulesDir() / path.filename();
             if (std::filesystem::exists(sys_candidate)) {
                 return sys_candidate;
-            }
-        }
-        if (raw.starts_with("/app0/lib/")) {
-            const std::filesystem::path alt =
-                std::filesystem::path{"/app0/sce_module"} / path.filename();
-            if (exists_in_vfs_or_host(alt)) {
-                return alt;
-            }
-        } else if (raw.starts_with("/app0/sce_module/")) {
-            const std::filesystem::path alt = std::filesystem::path{"/app0/lib"} / path.filename();
-            if (exists_in_vfs_or_host(alt)) {
-                return alt;
             }
         }
         return path;
     }
 
     if (!raw.contains('/')) {
-        for (const std::string_view dir : {"/app0/sce_module", "/app0/lib", "/app0"}) {
+        for (const std::string_view dir : {"/app0/sce_module", "/app0"}) {
             const std::filesystem::path candidate = std::filesystem::path{dir} / path;
             if (exists_in_vfs_or_host(candidate)) {
                 return candidate;
             }
+        }
+        const auto sys_candidate = EmulatorSettings.GetSysModulesDir() / path;
+        if (std::filesystem::exists(sys_candidate)) {
+            return sys_candidate;
         }
     }
     return path;
