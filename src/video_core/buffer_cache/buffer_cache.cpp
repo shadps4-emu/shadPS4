@@ -7,7 +7,7 @@
 
 #include "common/alignment.h"
 #include "core/debug_state.h"
-#include "core/memory.h"
+#include "core/memory/kernel.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/buffer_cache/buffer.h"
 #include "video_core/buffer_cache/buffer_cache.h"
@@ -79,7 +79,7 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
         .flags =
             vk::BufferCreateFlagBits::eSparseBinding | vk::BufferCreateFlagBits::eSparseResidency,
         .size = ARENA_PAGE_SIZE,
-        .usage = ARENA_USAGE,
+        .usage = SupportedUsage(instance, ARENA_USAGE),
         .sharingMode = vk::SharingMode::eExclusive,
     };
     const vk::DeviceBufferMemoryRequirements req_info = {
@@ -185,7 +185,10 @@ void BufferCache::ReadMemory(VAddr device_addr, u64 size, bool is_write, bool as
             std::max<VAddr>(Common::AlignDown(device_addr, WindowSize), arena->cpu_addr);
         const VAddr window_end = std::min<VAddr>(
             std::max<VAddr>(window_start + WindowSize, device_addr + size), arena_end);
-        DownloadMemory(arena, window_start, window_end - window_start, is_write, async);
+        DownloadMemory(arena, window_start, window_end - window_start, async);
+        if (is_write) {
+            memory_tracker->MarkRegionAsCpuModified(device_addr, size);
+        }
     };
     if (assume_locks) {
         flush_request();
@@ -194,8 +197,7 @@ void BufferCache::ReadMemory(VAddr device_addr, u64 size, bool is_write, bool as
     }
 }
 
-void BufferCache::DownloadMemory(const Buffer* arena, VAddr device_addr, u64 size, bool is_write,
-                                 bool async) {
+void BufferCache::DownloadMemory(const Buffer* arena, VAddr device_addr, u64 size, bool async) {
     boost::container::small_vector<vk::BufferCopy, 1> copies;
     u64 total_size_bytes = 0;
     const VAddr arena_base = arena->cpu_addr;
@@ -226,7 +228,7 @@ void BufferCache::DownloadMemory(const Buffer* arena, VAddr device_addr, u64 siz
     }
     runtime.CopyBuffer(arena, download.buffer, copies);
 
-    const auto write_data = [this, arena_base, device_addr, size, download, is_write, async,
+    const auto write_data = [this, arena_base, device_addr, size, download, async,
                              copies = std::move(copies)] {
         download.Invalidate();
         for (const auto& copy : copies) {
@@ -235,9 +237,6 @@ void BufferCache::DownloadMemory(const Buffer* arena, VAddr device_addr, u64 siz
                                     copy.size);
         }
         memory_tracker->UnmarkRegionAsGpuModified(device_addr, size, false);
-        if (is_write) {
-            memory_tracker->MarkRegionAsCpuModified(device_addr, size);
-        }
 
         if (async) {
             staging_pool.FreeDeferred(download);
@@ -474,6 +473,11 @@ void BufferCache::QueueResidentBlocks(Arena* arena, u64 first_block, u64 end_blo
     }
     pending_page_count += end_block - first_block;
 
+    // Without buffer device address there is no page table to keep up to date.
+    if (!instance.IsBufferDeviceAddressSupported()) {
+        return;
+    }
+
     const u64 bda_base = arena->BufferDeviceAddress() - arena->cpu_addr;
     if (!pending_table_writes.empty() && pending_table_writes.back().bda_base == bda_base &&
         pending_table_writes.back().end_block == first_block) {
@@ -626,6 +630,10 @@ bool BufferCache::SynchronizeMemoryFromImage(const Buffer* arena, VAddr device_a
             runtime.FillBuffer(arena, arena->Offset(device_addr), size, ZmaskUncompressed);
             return true;
         } else if (meta->type == TextureCache::MetaType::CMask) {
+            if (meta->clear_mask == -1) {
+                runtime.FillBuffer(arena, arena->Offset(device_addr), size, 0);
+                return true;
+            }
             const auto expanded_value = CmaskColorExpandedValue(meta->num_samples);
             if (!expanded_value) {
                 LOG_WARNING(Render_Vulkan,
