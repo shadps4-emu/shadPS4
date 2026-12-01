@@ -1166,7 +1166,7 @@ static std::string_view LookupSystemMessage(s32 msg_id, s32 lang) {
         case 23:
             return "Snímek obrazovky byl uložen.";
         case 24:
-            return "Mentett képernyő.";
+            return "Képernyőkép elmentve.";
         case 25:
             return "Το στιγμιότυπο αποθηκεύτηκε.";
         case 26:
@@ -2300,7 +2300,7 @@ static std::string_view LookupSystemMessage(s32 msg_id, s32 lang) {
         case 23:
             return "Služba PlayStation Network je v současné době zaneprázdněná.";
         case 24:
-            return "APlayStation Network jelenleg foglalt.";
+            return "A PlayStation Network jelenleg elfoglalt.";
         case 25:
             return "Το PlayStation Network είναι επί του παρόντος απασχολημένο.";
         case 26:
@@ -2364,7 +2364,7 @@ static std::string_view LookupSystemMessage(s32 msg_id, s32 lang) {
         case 23:
             return "Služba PlayStation Network v současné době prochází údržbou.";
         case 24:
-            return "APlayStation Network jelenleg karbantartás alatt van.";
+            return "A PlayStation Network jelenleg karbantartás alatt van.";
         case 25:
             return "Το PlayStation Network επί του παρόντος υποβάλλεται σε συντήρηση.";
         case 26:
@@ -2427,7 +2427,7 @@ static std::string_view LookupSystemMessage(s32 msg_id, s32 lang) {
         case 23:
             return "Chcete-li používat síťové funkce, přihlaste se do služby PSN.";
         case 24:
-            return "Jelentkezz be a PSN-re a hálózati funkciók használatához.";
+            return "Jelentkezz be a PSN-be a hálózati funkciók használatához.";
         case 25:
             return "Συνδεθείτε στο PSN για να χρησιμοποιήσετε τις δικτυακές δυνατότητες.";
         case 26:
@@ -2620,7 +2620,7 @@ static std::string_view LookupSystemMessage(s32 msg_id, s32 lang) {
         case 23:
             return "Váš účet je ve službě PlayStation Network pozastaven.";
         case 24:
-            return "A fiókod fel van függesztve a PlayStation Network hálózaton.";
+            return "A fiókod fel van függesztve a PlayStation Network hálózatban.";
         case 25:
             return "Ο λογαριασμός σας έχει ανασταλεί στο PlayStation Network.";
         case 26:

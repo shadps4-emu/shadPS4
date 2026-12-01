@@ -75,7 +75,7 @@ void NpHandler::OnFriendStatus(s32 user_id, const ShadNet::NotifyFriendStatus& n
               n.online ? "online" : "offline");
     if (n.online) {
         ImGui::ShadNetNotify::Push(ImGui::ShadNetNotify::Kind::Online, n.npid + " is online",
-                                   EmulatorSettings.IsTrophyPopupDisabled());
+                                   EmulatorSettings.IsNotificationPopupDisabled());
         Libraries::Kernel::OrbisNotificationRequest req{};
         req.type = 12;
         req.msg_id = 0x133;

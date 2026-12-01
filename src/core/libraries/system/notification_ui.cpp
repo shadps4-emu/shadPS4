@@ -523,8 +523,8 @@ SystemNotificationUI::SystemNotificationUI(const std::filesystem::path& iconPath
     : notif_title(title), notif_message(message), notif_user_name(userName),
       battery_status(batteryStatus), notif_user_id(userId), has_user_panel(!userName.empty()) {
 
-    side = EmulatorSettings.GetTrophyNotificationSide();
-    notif_timer = EmulatorSettings.GetTrophyNotificationDuration();
+    side = EmulatorSettings.GetNotificationSide();
+    notif_timer = EmulatorSettings.GetNotificationDuration();
 
     const auto CustomTrophy_Dir = Common::FS::GetUserPath(Common::FS::PathType::CustomTrophy);
 
@@ -1366,7 +1366,7 @@ void AddNotificationToQueue(const std::string& message, const std::string& title
                             const std::string& targetUser) {
     std::lock_guard<std::mutex> lock(queueMtx);
 
-    if (EmulatorSettings.IsTrophyPopupDisabled()) {
+    if (EmulatorSettings.IsNotificationPopupDisabled()) {
         return;
     }
 

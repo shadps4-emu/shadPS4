@@ -188,8 +188,8 @@ TrophyUI::TrophyUI(const std::filesystem::path& iconPath, const std::string& tit
                    const std::string& message, const std::string_view& rarity)
     : trophy_title(title), trophy_name(message), trophy_type(rarity) {
 
-    side = EmulatorSettings.GetTrophyNotificationSide();
-    trophy_timer = EmulatorSettings.GetTrophyNotificationDuration();
+    side = EmulatorSettings.GetNotificationSide();
+    trophy_timer = EmulatorSettings.GetNotificationDuration();
 
     const auto CustomTrophy_Dir = Common::FS::GetUserPath(Common::FS::PathType::CustomTrophy);
 
@@ -925,7 +925,7 @@ void AddTrophyToQueue(const std::filesystem::path& trophyIconPath, const std::st
                       const std::string_view& rarity) {
     std::lock_guard<std::mutex> lock(queueMtx);
 
-    if (EmulatorSettings.IsTrophyPopupDisabled()) {
+    if (EmulatorSettings.IsNotificationPopupDisabled()) {
         return;
     }
 
