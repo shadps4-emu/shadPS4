@@ -1,8 +1,9 @@
-// SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "ajm_aac.h"
 #include "ajm_at9.h"
+#include "ajm_ffmpeg.h"
 #include "ajm_instance.h"
 #include "ajm_mp3.h"
 #include "ajm_result.h"
@@ -36,9 +37,21 @@ AjmInstance::AjmInstance(AjmCodecType codec_type, AjmInstanceFlags flags) : m_fl
             AjmFormatEncoding(flags.format), AjmMp3CodecFlags(flags.codec), u32(flags.channels));
         break;
     }
-    case AjmCodecType::M4aacDec: {
+    case AjmCodecType::M4aacDec:
+    case AjmCodecType::M4aacDecNoGame: {
         m_codec = std::make_unique<AjmAacDecoder>(
             AjmFormatEncoding(flags.format), AjmAacCodecFlags(flags.codec), u32(flags.channels));
+        break;
+    }
+    case AjmCodecType::Ac3Dec:
+    case AjmCodecType::Mpeg2BcDec:
+    case AjmCodecType::VorbisDec:
+    case AjmCodecType::FlacDec:
+    case AjmCodecType::OpusDec:
+    case AjmCodecType::OpusCeltDec:
+    case AjmCodecType::OpusSilkDec: {
+        m_codec = std::make_unique<AjmFFmpegDecoder>(codec_type, AjmFormatEncoding(flags.format),
+                                                     u32(flags.channels));
         break;
     }
     default:
@@ -131,9 +144,8 @@ void AjmInstance::ExecuteJob(AjmJob& job) {
             const auto result = m_codec->ProcessData(in_buf, out_buf, m_gapless);
             if (result.is_reset) {
                 m_total_samples = 0;
-            } else {
-                m_total_samples += result.samples_written;
             }
+            m_total_samples += result.samples_written;
             frames_decoded += result.frames_decoded;
             if (result.result != 0) {
                 job.output.p_result->result |= result.result;

@@ -15,6 +15,11 @@
 #include "common/io_file.h"
 #include "common/types.h"
 
+namespace Core {
+enum class MemoryMapFlags : u32;
+enum class MemoryProt : u8;
+} // namespace Core
+
 namespace Core::FileSys {
 
 // Policy declared by an IFile backend for host mmap.
@@ -30,8 +35,21 @@ struct DirEntry {
     u64 size{0};
 };
 
+struct FileIdentity {
+    enum class Kind : u8 {
+        HostFile,
+        ArchiveEntry,
+    };
+    Kind kind{Kind::HostFile};
+    Common::FS::FileIdentity host{};
+    u32 node{0};
+
+    bool operator==(const FileIdentity&) const = default;
+};
+
 struct FileStat {
     u64 size{0};
+    u32 inode{0};
     s64 mtime_sec{0};
     s64 mtime_nsec{0};
     s64 atime_sec{0};
@@ -39,20 +57,6 @@ struct FileStat {
     s64 ctime_sec{0};
     s64 ctime_nsec{0};
     bool is_directory{false};
-};
-
-struct FileMapContext {
-    // Map the host file (identified by mapping_handle) natively at
-    // addr with the given raw guest protection bits.
-    std::function<void(u8* addr, u64 size, u64 offset, u32 prot, uintptr_t mapping_handle)>
-        map_native;
-    // Reserve size bytes of anonymous, writable memory at addr so
-    // the backend can populate it from Read().
-    std::function<void(u8* addr, u64 size)> map_anonymous;
-    // Apply final protection to a populated region.
-    std::function<void(u8* addr, u64 size, u32 prot)> protect;
-    // Native mapping handle for the host file (0 for non-host backends).
-    uintptr_t mapping_handle{0};
 };
 
 class IFile {
@@ -88,8 +92,7 @@ public:
         return MmapPolicy::Unsupported;
     }
 
-    virtual bool Map(u8* addr, u64 size, u64 offset, u32 raw_prot, const FileMapContext& ctx) {
-        ctx.map_native(addr, size, offset, raw_prot, ctx.mapping_handle);
+    virtual bool Map(VAddr addr, u64 size, u64 offset, MemoryMapFlags flags, MemoryProt raw_prot) {
         return true;
     }
 
@@ -196,6 +199,8 @@ public:
                                         Common::FS::FileAccessMode mode) = 0;
     virtual std::unique_ptr<IDirectory> OpenDir(std::string_view rel_path) = 0;
 
+    virtual bool Stat(std::string_view rel_path, FileStat& out) = 0;
+
     virtual bool IsReadOnly() const = 0;
     virtual std::optional<std::filesystem::path> RootHostPath() const {
         return std::nullopt;
@@ -203,7 +208,11 @@ public:
 
     virtual std::filesystem::path RootPath() const = 0;
     virtual std::optional<std::vector<u8>> ReadFile(std::string_view rel_path) const = 0;
+    virtual void InvalidateCache(std::string_view rel_path = "") {}
 };
+
+// Equal identities get the same guest inode for the lifetime of the process.
+[[nodiscard]] std::optional<u32> GetGuestInode(const FileIdentity& identity);
 
 // True if path is a regular file with a ".zar" extension
 [[nodiscard]] bool IsZArchiveFile(const std::filesystem::path& path);

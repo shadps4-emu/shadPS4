@@ -25,8 +25,9 @@ asm(R"(
   movq %gs:0x10, %r15 # teb->stack_top
 
   # disable stack checks
-  xorq %rcx, %rcx
-  movq %rcx, %gs:0x08 # teb->stack_bottom = 0
+  movq $-1, %rcx
+  movq %rcx, %gs:0x08 # teb->stack_bottom = -1
+  xorq %rcx, %rcx 
   movq %rcx, %gs:0x10 # teb->stack_top = 0
 )");
 
@@ -36,7 +37,13 @@ asm(R"(
   movq %rsp, %r12
   movq %rbp, %r13
   movq %rdx, %rsp
-  movq %rdx, %rbp
+
+  # setup initial stack frame
+  pushq $0
+  pushq $0
+  movq %rsp, %rbp
+  subq $32, %rsp
+
   callq *%rsi
   movq %r13, %rbp
   movq %r12, %rsp

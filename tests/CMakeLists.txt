@@ -49,6 +49,8 @@ set(SETTINGS_TEST_SOURCES
 set(NGS2_TEST_SOURCES
     # Under test
     ${CMAKE_SOURCE_DIR}/src/core/libraries/ngs2/ngs2_impl.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/libraries/ngs2/ngs2_mastering.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/libraries/ngs2/ngs2_sampler.cpp
 
     # Minimal common and kernel support
     ${CMAKE_SOURCE_DIR}/src/core/emulator_settings.cpp
@@ -204,6 +206,7 @@ target_link_libraries(shadps4_gcn_test PRIVATE
     nlohmann_json::nlohmann_json
     magic_enum::magic_enum
     toml11::toml11
+    tsl::robin_map
     Boost::headers
     Vulkan::Headers
     sirit
@@ -262,6 +265,7 @@ endforeach()
 set(HTTP_TEST_SOURCES
     # Under test
     ${CMAKE_SOURCE_DIR}/src/core/libraries/network/http.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/libraries/network/http_host_overrides.cpp
     # Required to link RegisterLib's LIB_FUNCTION calls and the logger's
     # access to EmulatorSettings.
     ${CMAKE_SOURCE_DIR}/src/core/emulator_settings.cpp

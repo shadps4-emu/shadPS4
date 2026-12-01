@@ -396,8 +396,7 @@ private:
     /// Returns the VMA allocation backing a block, or null if it has none (yet).
     [[nodiscard]] VmaAllocation BlockAllocation(u64 block) const;
 
-    void DownloadMemory(const Buffer* arena, VAddr device_addr, u64 size, bool is_write,
-                        bool async);
+    void DownloadMemory(const Buffer* arena, VAddr device_addr, u64 size, bool async);
 
     bool SynchronizeMemory(const Buffer* arena, VAddr device_addr, u32 size, bool is_written,
                            bool is_texel_buffer);

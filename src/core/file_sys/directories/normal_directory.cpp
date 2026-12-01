@@ -21,7 +21,9 @@ NormalDirectory::NormalDirectory(std::string_view guest_directory)
 }
 
 s64 NormalDirectory::read(void* buf, u64 nbytes) {
-    RebuildDirents();
+    if (!dirents_built) {
+        RebuildDirents();
+    }
 
     // data is contiguous. read goes like any regular file would: start at offset, read n bytes
     // output is always aligned up to 512 bytes with 0s
@@ -46,11 +48,19 @@ s32 NormalDirectory::fstat(Libraries::Kernel::OrbisKernelStat* stat) {
     stat->st_size = directory_size;
     stat->st_blksize = 0x8000;
     stat->st_blocks = 8;
+
+    auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+    Core::FileSys::FileStat fst{};
+    if (mnt->Stat(guest_directory, fst) && fst.inode != 0) {
+        stat->st_ino = fst.inode;
+    }
     return ORBIS_OK;
 }
 
 s64 NormalDirectory::getdents(void* buf, u64 nbytes, s64* basep) {
-    RebuildDirents();
+    if (!dirents_built) {
+        RebuildDirents();
+    }
 
     if (basep)
         *basep = file_offset;
@@ -97,12 +107,7 @@ s64 NormalDirectory::getdents(void* buf, u64 nbytes, s64* basep) {
 }
 
 void NormalDirectory::RebuildDirents() {
-    // regenerate only when target wants to read contents again
-    // no reason for testing - read is always raw and dirents get processed on the go
-    if (previous_file_offset == file_offset)
-        return;
-    previous_file_offset = file_offset;
-
+    dirents_built = true;
     constexpr u32 dirent_meta_size =
         sizeof(NormalDirectoryDirent::d_fileno) + sizeof(NormalDirectoryDirent::d_type) +
         sizeof(NormalDirectoryDirent::d_namlen) + sizeof(NormalDirectoryDirent::d_reclen);
@@ -149,8 +154,10 @@ void NormalDirectory::RebuildDirents() {
         });
 
     // last reclen, as before
-    *reinterpret_cast<u16*>(static_cast<u8*>(dirent_cache_bin.data()) + last_reclen_offset) +=
-        next_ceiling - dirent_offset;
+    if (!dirent_cache_bin.empty()) {
+        *reinterpret_cast<u16*>(static_cast<u8*>(dirent_cache_bin.data()) + last_reclen_offset) +=
+            next_ceiling - dirent_offset;
+    }
 
     // i have no idea if this is the case, but lseek returns size aligned to 512
     directory_size = next_ceiling;

@@ -8,6 +8,7 @@
 #include "common/assert.h"
 #include "common/bit_field.h"
 #include "video_core/amdgpu/pixel_format.h"
+#include "video_core/amdgpu/swizzle.h"
 #include "video_core/amdgpu/tiling.h"
 
 namespace AmdGpu {
@@ -59,13 +60,23 @@ struct Buffer {
     }
 
     CompMapping DstSelect() const {
-        const CompMapping dst_sel{
+        return CompMapping{
             .r = CompSwizzle(dst_sel_x),
             .g = CompSwizzle(dst_sel_y),
             .b = CompSwizzle(dst_sel_z),
             .a = CompSwizzle(dst_sel_w),
         };
-        return RemapSwizzle(DataFormat(data_format), dst_sel);
+    }
+
+    CompMapping LoadSwizzle() const {
+        const auto dfmt = DataFormat(data_format);
+        return RemapLoadSwizzle(dfmt, DstSelLoad(DstSelect(), NumComponents(dfmt)));
+    }
+
+    CompMapping StoreSwizzle(bool is_format_x_op = false) const {
+        const auto dfmt = DataFormat(data_format);
+        return RemapStoreSwizzle(dfmt,
+                                 DstSelStore(DstSelect(), NumComponents(dfmt), is_format_x_op));
     }
 
     NumberFormat GetNumberFmt() const noexcept {
@@ -210,13 +221,23 @@ struct Image {
     }
 
     CompMapping DstSelect() const {
-        const CompMapping dst_sel{
+        return CompMapping{
             .r = CompSwizzle(dst_sel_x),
             .g = CompSwizzle(dst_sel_y),
             .b = CompSwizzle(dst_sel_z),
             .a = CompSwizzle(dst_sel_w),
         };
-        return RemapSwizzle(DataFormat(data_format), dst_sel);
+    }
+
+    CompMapping LoadSwizzle() const {
+        const auto dfmt = DataFormat(data_format);
+        return RemapLoadSwizzle(dfmt, DstSelLoad(DstSelect(), NumComponents(dfmt)));
+    }
+
+    CompMapping StoreSwizzle(bool is_format_x_op = false) const {
+        const auto dfmt = DataFormat(data_format);
+        return RemapStoreSwizzle(dfmt,
+                                 DstSelStore(DstSelect(), NumComponents(dfmt), is_format_x_op));
     }
 
     u32 Pitch() const {
@@ -244,7 +265,13 @@ struct Image {
         if (GetType() == ImageType::Color2DMsaa || GetType() == ImageType::Color2DMsaaArray) {
             return 1;
         }
-        return last_level + 1;
+        // Guests may declare more levels than the extent's full mip chain has (the extra ones
+        // would be 1x1), which Vulkan does not allow and makes uploads run past the image.
+        const u32 mip_width = width + 1;
+        const u32 mip_height = height + 1;
+        const u32 mip_depth = GetType() == ImageType::Color3D ? depth + 1 : 1;
+        const u32 max_levels = std::bit_width(std::max(std::max(mip_width, mip_height), mip_depth));
+        return std::min<u32>(last_level + 1, max_levels);
     }
 
     u32 NumSamples() const {
@@ -346,7 +373,6 @@ struct Image {
 };
 static_assert(sizeof(Image) == 32); // 256bits
 
-// 8.2.7. Image Sampler [RDNA 2 Instruction Set Architecture]
 enum class ClampMode : u64 {
     Wrap = 0,
     Mirror = 1,
