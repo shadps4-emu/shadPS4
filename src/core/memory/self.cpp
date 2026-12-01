@@ -173,18 +173,31 @@ s32 SelfLoadSharedObject(LibraryInfo& obj, bool is_dynamic) {
         handle = mounts->Open(guest_path, false);
     }
     if (!handle) {
+        if (!std::filesystem::exists(path)) {
+            LOG_ERROR(Core_Linker, "Provided file {} does not exist", path.string());
+            return ORBIS_KERNEL_ERROR_ENOENT;
+        }
         auto host =
             std::make_unique<FileSys::HostFile>(path, Common::FS::FileAccessMode::Read, true);
         if (!host->IsOpen()) {
+            LOG_ERROR(Core_Linker, "Provided file {} could not be opened", path.string());
             return ORBIS_KERNEL_ERROR_ENOENT;
         }
         handle = std::move(host);
     }
     if (handle->Size() < 0x20) {
+        LOG_ERROR(
+            Core_Linker,
+            "Provided file {} is not valid ELF file. This usually indicates a corrupted dump.",
+            path.string());
         return ORBIS_KERNEL_ERROR_ENOEXEC;
     }
     obj.elf.Open(std::move(handle));
     if (!obj.elf.IsElfFile()) {
+        LOG_ERROR(
+            Core_Linker,
+            "Provided file {} is not valid ELF file. This usually indicates a corrupted dump.",
+            path.string());
         return ORBIS_KERNEL_ERROR_ENOEXEC;
     }
     static constexpr u64 TrampolineSize = 8_MB;
@@ -193,14 +206,18 @@ s32 SelfLoadSharedObject(LibraryInfo& obj, bool is_dynamic) {
     const auto type = elf_header.e_type;
     if ((is_dynamic && type != ET_SCE_DYNAMIC) ||
         (!is_dynamic && type != ET_SCE_DYNEXEC && type != ET_SCE_EXEC && type != ET_EXEC)) {
+        LOG_ERROR(Core_Linker, "Invalid ELF type {:#x} in {} (is_dynamic={})",
+                  static_cast<u16>(type), path.string(), is_dynamic);
         return ORBIS_KERNEL_ERROR_ENOEXEC;
     }
     const auto elf_pheader = obj.elf.GetProgramHeader();
     ImageParams imgp;
     if (const auto error = ScanPhdr(imgp, elf_pheader); error != 0) {
+        LOG_ERROR(Core_Linker, "Invalid program headers in {}: {:#x}", path.string(), error);
         return error;
     }
     if (type == ET_SCE_DYNEXEC && !imgp.dynamic) {
+        LOG_ERROR(Core_Linker, "Missing PT_DYNAMIC segment in {}", path.string());
         return ORBIS_KERNEL_ERROR_ENOEXEC;
     }
     const u64 base_size = imgp.max_addr;
@@ -218,6 +235,7 @@ s32 SelfLoadSharedObject(LibraryInfo& obj, bool is_dynamic) {
         vm_map.MapMemory(&obj.relocbase, obj.mapsize + TrampolineSize, MemoryProt::NoAccess,
                          MemoryProt::NoAccess, MemoryMapFlags::Void, nullptr, 0, obj.name);
     if (result != ORBIS_OK) {
+        LOG_ERROR(Core_Linker, "Failed to map module {}: {:#x}", obj.name, result);
         return result;
     }
     if (imgp.text) {
