@@ -9,7 +9,6 @@
 #include "common/elf_info.h"
 #include "common/logging/log.h"
 #include "common/slot_vector.h"
-#include "core/address_space.h"
 #include "core/debug_state.h"
 #include "core/emulator_settings.h"
 #include "core/libraries/gnmdriver/gnm_error.h"
@@ -18,7 +17,8 @@
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/videoout/video_out.h"
-#include "core/memory.h"
+#include "core/memory/address_space.h"
+#include "core/memory/kernel.h"
 #include "core/platform.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/amdgpu/pm4_cmds.h"
@@ -156,7 +156,7 @@ s32 PS4_SYSV_ABI sceGnmAddEqEvent(OrbisKernelEqueue eq, u64 id, void* udata) {
                                  OrbisKernelEvent::Filter::GraphicsCore,
                                  reinterpret_cast<void*>(id));
         },
-        equeue);
+        equeue.get());
     return ORBIS_OK;
 }
 
@@ -289,7 +289,7 @@ s32 PS4_SYSV_ABI sceGnmDeleteEqEvent(OrbisKernelEqueue eq, u64 id) {
 
     equeue->RemoveEvent(id, OrbisKernelEvent::Filter::GraphicsCore);
 
-    Platform::IrqC::Instance()->Unregister(static_cast<Platform::InterruptId>(id), equeue);
+    Platform::IrqC::Instance()->Unregister(static_cast<Platform::InterruptId>(id), equeue.get());
     return ORBIS_OK;
 }
 

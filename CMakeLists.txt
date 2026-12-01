@@ -290,6 +290,8 @@ set(AJM_LIB src/core/libraries/ajm/ajm.cpp
             src/core/libraries/ajm/ajm_instance.h
             src/core/libraries/ajm/ajm_mp3.cpp
             src/core/libraries/ajm/ajm_mp3.h
+            src/core/libraries/ajm/ajm_ffmpeg.cpp
+            src/core/libraries/ajm/ajm_ffmpeg.h
 )
 
 set(AUDIO_LIB src/core/libraries/audio/audioin.cpp
@@ -471,6 +473,7 @@ set(SYSTEM_LIBS src/core/libraries/system/commondialog.cpp
                 src/core/libraries/ngs2/ngs2_eq.h
                 src/core/libraries/ngs2/ngs2_mastering.cpp
                 src/core/libraries/ngs2/ngs2_mastering.h
+                src/core/libraries/ngs2/ngs2_runtime.h
                 src/core/libraries/ngs2/ngs2_sampler.cpp
                 src/core/libraries/ngs2/ngs2_sampler.h
                 src/core/libraries/ngs2/ngs2_submixer.cpp
@@ -479,6 +482,9 @@ set(SYSTEM_LIBS src/core/libraries/system/commondialog.cpp
                 src/core/libraries/audio3d/audio3d.cpp
                 src/core/libraries/audio3d/audio3d.h
                 src/core/libraries/audio3d/audio3d_error.h
+                src/core/libraries/audiodec/audiodec.cpp
+                src/core/libraries/audiodec/audiodec.h
+                src/core/libraries/audiodec/audiodec_error.h
                 src/core/libraries/game_live_streaming/gamelivestreaming.cpp
                 src/core/libraries/game_live_streaming/gamelivestreaming.h
                 src/core/libraries/remote_play/remoteplay.cpp
@@ -848,7 +854,8 @@ set(COMMON src/common/logging/classes.cpp
            src/common/scope_exit.h
            src/common/serdes.h
            src/common/sha1.h
-           src/common/shared_first_mutex.h
+           src/common/sx_lock.cpp
+           src/common/sx_lock.h
            src/common/signal_context.h
            src/common/signal_context.cpp
            src/common/singleton.h
@@ -928,10 +935,10 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/aerolib/stubs.h
          src/core/aerolib/aerolib.cpp
          src/core/aerolib/aerolib.h
-         src/core/address_space.cpp
-         src/core/address_space.h
          src/core/file_sys/devices/base_device.cpp
          src/core/file_sys/devices/base_device.h
+         src/core/file_sys/devices/blockpool_device.cpp
+         src/core/file_sys/devices/blockpool_device.h
          src/core/file_sys/devices/ioccom.h
          src/core/file_sys/devices/logger.cpp
          src/core/file_sys/devices/logger.h
@@ -940,6 +947,8 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/file_sys/devices/console_device.h
          src/core/file_sys/devices/deci_tty_device.cpp
          src/core/file_sys/devices/deci_tty_device.h
+         src/core/file_sys/devices/dmem_device.cpp
+         src/core/file_sys/devices/dmem_device.h
          src/core/file_sys/devices/random_device.cpp
          src/core/file_sys/devices/random_device.h
          src/core/file_sys/devices/rng_device.cpp
@@ -1011,14 +1020,27 @@ set(CORE src/core/aerolib/stubs.cpp
          ${CAMERA_LIBS}
          ${COMPANION_LIBS}
          ${DEV_TOOLS}
+         src/core/memory/address_space.cpp
+         src/core/memory/address_space.h
+         src/core/memory/blockpool.cpp
+         src/core/memory/blockpool.h
+         src/core/memory/budget.h
+         src/core/memory/dmem_map.cpp
+         src/core/memory/dmem_map.h
+         src/core/memory/kernel.cpp
+         src/core/memory/kernel.h
+         src/core/memory/flexible_pool.h
+         src/core/memory/rmap_splay_tree.h
+         src/core/memory/splay_tree.h
+         src/core/memory/vm_map.cpp
+         src/core/memory/vm_map.h
+         src/core/memory/vm_object.h
          src/core/debug_state.cpp
          src/core/debug_state.h
          src/core/debugger.cpp
          src/core/debugger.h
          src/core/linker.cpp
          src/core/linker.h
-         src/core/memory.cpp
-         src/core/memory.h
          src/core/module.cpp
          src/core/module.h
          src/core/platform.h
@@ -1182,6 +1204,7 @@ set(VIDEO_CORE src/video_core/amdgpu/cb_db_extent.h
                src/video_core/amdgpu/regs_texture.h
                src/video_core/amdgpu/regs_vertex.h
                src/video_core/amdgpu/resource.h
+               src/video_core/amdgpu/swizzle.h
                src/video_core/amdgpu/tiling.cpp
                src/video_core/amdgpu/tiling.h
                src/video_core/buffer_cache/buffer.cpp
@@ -1474,10 +1497,13 @@ if (WIN32)
     else()
         target_link_options(shadps4 PRIVATE -Wl,--image-base=0x700000000000)
     endif()
-endif()
 
-if (WIN32)
+    # Set resources
     target_sources(shadps4 PRIVATE src/dist/shadps4.rc)
+    if (MSVC)
+        # The resources provide a manifest, so exclude what the linker provides
+        target_link_options(shadps4 PRIVATE /MANIFEST:NO)
+    endif()
 endif()
 
 if (NOT MSVC)
