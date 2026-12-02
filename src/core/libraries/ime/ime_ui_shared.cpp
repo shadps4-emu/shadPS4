@@ -19,7 +19,7 @@
 #include "core/file_sys/fs.h"
 #include "core/libraries/ime/ime.h"
 #include "core/libraries/ime/ime_kb_language.h"
-#include "core/memory.h"
+#include "core/memory/kernel.h"
 #include "imgui/notifications_layer.h"
 #include "input/controller.h"
 
