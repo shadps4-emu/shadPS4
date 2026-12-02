@@ -609,6 +609,10 @@ ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId image_id) {
 }
 
 ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
+    // A guest may not back the levels that min_lod hides with memory.
+    if (desc.type == BindingType::Texture && instance.IsImageViewMinLodSupported()) {
+        desc.info.SetFirstLevel(desc.view_info.min_lod >> 8);
+    }
     const auto& info = desc.info;
 
     ASSERT(info.guest_address != 0);
