@@ -71,6 +71,15 @@ struct ImageInfo {
                alt_tile == info.alt_tile && mips_layout[0].pitch == info.mips_layout[0].pitch;
     }
     void UpdateSize() noexcept;
+    void UpdateLayout() noexcept;
+
+    /// Leaves the mip levels below the given one out of the guest range.
+    void SetFirstLevel(u32 level) noexcept;
+
+    /// Address of level 0, which lies before guest_address when the first levels are left out.
+    VAddr BaseAddress() const {
+        return guest_address - hidden_size;
+    }
 
     struct {
         VAddr cmask_addr;
@@ -93,6 +102,8 @@ struct ImageInfo {
     u32 micro_tiled_mips{};
     VAddr guest_address;
     u32 guest_size;
+    u32 first_level{};
+    u32 hidden_size{};
     u8 bank_swizzle{};
     bool alt_tile{};
     VAddr stencil_addr{};
