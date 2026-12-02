@@ -346,7 +346,7 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
         scheduler.CurrentTick() - cache_image.tick_accessed_last > NUM_FRAMES_BEFORE_REMOVAL;
 
     // Equal address
-    if (image_info.guest_address == cache_image.info.guest_address) {
+    if (image_info.BaseAddress() == cache_image.info.BaseAddress()) {
         const u32 lhs_block_size = image_info.num_bits * image_info.num_samples;
         const u32 rhs_block_size = cache_image.info.num_bits * cache_image.info.num_samples;
         if (image_info.BlockDim() != cache_image.info.BlockDim() ||
@@ -360,6 +360,18 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
 
         if (const auto depth_image_id = ResolveDepthOverlap(image_info, binding, cache_image_id)) {
             return {depth_image_id, -1, -1};
+        }
+
+        // The same mip chain from a lower level.
+        if (image_info.first_level < cache_image.info.first_level) {
+            if (!merged_image_id) {
+                return {ExpandImage(image_info, cache_image_id), -1, -1};
+            }
+            if (cache_image.HasGpuValidData()) {
+                runtime.CopyImage(&cache_image, &slot_images[merged_image_id]);
+            }
+            FreeImage(cache_image_id);
+            return {merged_image_id, -1, -1};
         }
 
         // Compressed view of uncompressed image with same block size.
@@ -524,7 +536,7 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
     }
 
     // Right overlap, the image requested is a possible subresource of the image from cache.
-    if (image_info.guest_address > cache_image.info.guest_address) {
+    if (image_info.BaseAddress() > cache_image.info.BaseAddress()) {
         if (auto mip = image_info.MipOf(cache_image.info); mip >= 0) {
             if (auto slice = image_info.SliceOf(cache_image.info, mip); slice >= 0) {
                 return {cache_image_id, mip, slice};
