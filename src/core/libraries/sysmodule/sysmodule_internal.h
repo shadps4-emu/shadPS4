@@ -17,7 +17,7 @@ bool isDebugModule(s32 id);
 u32 validateModuleId(s32 id);
 s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out);
 s32 loadModule(s32 id, s32 argc, const void* argv, s32* res_out);
-s32 loadModuleByNameInternal(const char* module_name, u64 args, const void* argp, const void* pOpt,
+s32 loadModuleByNameInternal(const char* module_name, u64 args, const void* argp, u32 flags,
                              s32* pRes);
 s32 unloadModule(s32 id, s32 argc, const void* argv, s32* res_out, bool is_internal);
 s32 preloadModulesForLibkernel();

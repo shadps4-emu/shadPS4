@@ -32,21 +32,48 @@
 
 namespace Libraries::SysModule {
 
+namespace {
+
+Core::SysmoduleState GetSysmoduleState(Core::Proc& proc, u32 index) {
+    std::scoped_lock lk{proc.sysmodules_mutex};
+    const auto it = proc.sysmodules.find(index);
+    return it != proc.sysmodules.end() ? it->second : Core::SysmoduleState{};
+}
+
+void UpdateSysmoduleState(Core::Proc& proc, u32 index, s32 delta, std::optional<s32> handle) {
+    std::scoped_lock lk{proc.sysmodules_mutex};
+    auto& state = proc.sysmodules[index];
+    state.is_loaded = std::max(0, state.is_loaded + delta);
+    if (handle.has_value()) {
+        state.handle = *handle;
+    }
+}
+
+s32 AllocStubHandle(Core::Proc& proc) {
+    std::scoped_lock lk{proc.sysmodules_mutex};
+    return proc.next_sysmodule_stub_handle++;
+}
+
+} // namespace
+
 bool g_need_scelibc = false, g_need_fios2 = false;
 
 s32 getModuleHandle(s32 id, s32* handle) {
     if (id == 0) {
         return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
-    for (OrbisSysmoduleModuleInternal mod : g_modules_array) {
+    auto& proc = Core::CurProc();
+    for (u32 i = 0; i < g_num_modules; i++) {
+        const OrbisSysmoduleModuleInternal& mod = g_modules_array[i];
         if (mod.id != id) {
             continue;
         }
-        if (mod.is_loaded < 1) {
+        const auto state = GetSysmoduleState(proc, i);
+        if (state.is_loaded < 1) {
             return ORBIS_SYSMODULE_ERROR_UNLOADED;
         }
         if (handle != nullptr) {
-            *handle = mod.handle;
+            *handle = state.handle;
         }
         return ORBIS_OK;
     }
@@ -54,12 +81,14 @@ s32 getModuleHandle(s32 id, s32* handle) {
 }
 
 bool isCalledFromSysModule(VAddr addr) {
-    auto& dl = Core::CurProc().p_dynlib;
-    for (const OrbisSysmoduleModuleInternal& mod : g_modules_array) {
-        if (mod.is_loaded <= 0 || mod.handle <= 0) {
+    auto& proc = Core::CurProc();
+    auto& dl = proc.p_dynlib;
+    for (u32 i = 0; i < g_num_modules; i++) {
+        const auto state = GetSysmoduleState(proc, i);
+        if (state.is_loaded <= 0 || state.handle <= 0) {
             continue;
         }
-        const auto* loaded = dl.FindObjByHandle(mod.handle);
+        const auto* loaded = dl.FindObjByHandle(state.handle);
         if (loaded &&
             (loaded->ContainsSegmentAddress(addr, 1) || loaded->ContainsSegmentAddress(addr, 2))) {
             return true;
@@ -145,13 +174,14 @@ u32 validateModuleId(s32 id) {
 }
 
 s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
-    auto& dl = Core::CurProc().p_dynlib;
+    auto& proc = Core::CurProc();
+    auto& dl = proc.p_dynlib;
     auto* game_info = Common::Singleton<Common::ElfInfo>::Instance();
 
     // If the module is already loaded, increment is_loaded and return ORBIS_OK.
-    OrbisSysmoduleModuleInternal& mod = g_modules_array[index];
-    if (mod.is_loaded > 0) {
-        mod.is_loaded++;
+    const OrbisSysmoduleModuleInternal& mod = g_modules_array[index];
+    if (GetSysmoduleState(proc, index).is_loaded > 0) {
+        UpdateSysmoduleState(proc, index, 1, std::nullopt);
         return ORBIS_OK;
     }
 
@@ -170,8 +200,7 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
         } else {
             // On success, the library validates module params and the module SDK version.
             // We don't store the information this uses, so skip the proper checks.
-            mod.handle = result;
-            mod.is_loaded++;
+            UpdateSysmoduleState(proc, index, 1, result);
         }
     } else {
         // This is not a game library. We'll need to perform some checks,
@@ -224,8 +253,7 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
                 s32 handle =
                     dl.LoadStartModule(game_specific_module_path, argc, argv, &start_result);
                 ASSERT_MSG(handle >= 0, "Failed to load module {}", mod_name);
-                mod.handle = handle;
-                mod.is_loaded++;
+                UpdateSysmoduleState(proc, index, 1, handle);
                 if (res_out != nullptr) {
                     *res_out = start_result;
                 }
@@ -235,7 +263,6 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
 
         // We need to check a few things here.
         // First, check if this is a module we allow LLE for.
-        static s32 stub_handle = 100;
         constexpr auto ModulesToLoad = std::to_array<Core::SysModules>(
             {{"libSceNgs2.sprx", &Libraries::Ngs2::RegisterLib},
              {"libSceUlt.sprx", nullptr},
@@ -271,16 +298,29 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
              {"libScePadTracker.sprx", nullptr},
              {"libSceMoveTracker.sprx", nullptr},
              {"libSceSystemGesture.sprx", &Libraries::SystemGesture::RegisterLib},
-             {"libSceXml.sprx", nullptr}});
+             {"libSceXml.sprx", nullptr},
+             {"libSceIpmi.sprx", nullptr},
+             {"libSceMbus.sprx", nullptr},
+             {"libSceRegMgr.sprx", nullptr},
+             {"libScePsm.sprx", nullptr},
+             {"libSceSysCore.sprx", nullptr},
+             {"libSceGifParser.sprx", nullptr},
+             {"libScePngParser.sprx", nullptr},
+             {"libSceJpegParser.sprx", nullptr},
+             {"libSceGvMp4Parser.sprx", nullptr},
+             {"libSceCdlgUtilServer.sprx", nullptr},
+             {"libSceMetadataReaderWriter.sprx", nullptr},
+             {"libSceAsyncStorageInternal.sprx", nullptr},
+             {"libScePigletv2VSH.sprx", nullptr},
+             {"libSceGLSlimClientVSH.sprx", nullptr}});
 
         // Iterate through the allowed array
         const auto it = std::ranges::find_if(
             ModulesToLoad, [&](Core::SysModules module) { return mod_name == module.module_name; });
         if (it == ModulesToLoad.end()) {
             // Not an allowed LLE, stub success without warning.
-            mod.is_loaded++;
             // Some internal checks rely on a handle, stub a valid one.
-            mod.handle = stub_handle++;
+            UpdateSysmoduleState(proc, index, 1, AllocStubHandle(proc));
             if (res_out != nullptr) {
                 *res_out = ORBIS_OK;
             }
@@ -289,11 +329,11 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
 
         // Allowed module, check if it exists
         const auto& module_path = sys_module_path / mod_name;
+        s32 handle = -1;
         if (std::filesystem::exists(module_path)) {
             LOG_INFO(Loader, "Loading {}", mod_name);
-            s32 handle = dl.LoadStartModule(module_path, argc, argv, &start_result);
+            handle = dl.LoadStartModule(module_path, argc, argv, &start_result);
             ASSERT_MSG(handle >= 0, "Failed to load module {}", mod_name);
-            mod.handle = handle;
         } else {
             // Allowed LLE that isn't present, log message
             auto& [name, init_func] = *it;
@@ -307,11 +347,11 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
             } else {
                 LOG_INFO(Loader, "No HLE available for {} module", mod_name);
             }
-            mod.handle = stub_handle++;
+            handle = AllocStubHandle(proc);
         }
 
         // Mark module as loaded.
-        mod.is_loaded++;
+        UpdateSysmoduleState(proc, index, 1, handle);
     }
 
     // Only successful loads will reach here
@@ -368,7 +408,7 @@ s32 loadModule(s32 id, s32 argc, const void* argv, s32* res_out) {
     return ORBIS_OK;
 }
 
-s32 loadModuleByNameInternal(const char* module_name, u64 args, const void* argp, const void* pOpt,
+s32 loadModuleByNameInternal(const char* module_name, u64 args, const void* argp, u32 flags,
                              s32* pRes) {
     auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
     const char* sandbox_word = Kernel::sceKernelGetFsSandboxRandomWord();
@@ -387,12 +427,9 @@ s32 loadModuleByNameInternal(const char* module_name, u64 args, const void* argp
     }
 
     const auto load_sysmodule_path = [&](const std::string& path) -> s32 {
-        if (pOpt != nullptr) {
-            return ORBIS_KERNEL_ERROR_EINVAL;
-        }
         s32 err = ORBIS_OK;
         const s32 handle =
-            Core::CurProc().p_dynlib.LoadStartModule(path, args, argp, pRes, &err, true);
+            Core::CurProc().p_dynlib.LoadStartModule(path, args, argp, pRes, &err, true, flags);
         return handle != -1 ? handle : err;
     };
 
@@ -414,6 +451,7 @@ s32 loadModuleByNameInternal(const char* module_name, u64 args, const void* argp
 }
 
 s32 unloadModule(s32 id, s32 argc, const void* argv, s32* res_out, bool is_internal) {
+    auto& proc = Core::CurProc();
     OrbisSysmoduleModuleInternal mod{};
     for (s32 i = 0; i < g_modules_array.size(); i++) {
         mod = g_modules_array[i];
@@ -428,8 +466,9 @@ s32 unloadModule(s32 id, s32 argc, const void* argv, s32* res_out, bool is_inter
 
         // If the module is loaded once, and is part of the second preload list,
         // then return OK and do nothing.
+        const auto state = GetSysmoduleState(proc, i);
         for (s32 index : g_preload_list_2) {
-            if (index == i && mod.is_loaded == 1) {
+            if (index == i && state.is_loaded == 1) {
                 return ORBIS_OK;
             }
         }
@@ -449,9 +488,10 @@ s32 unloadModule(s32 id, s32 argc, const void* argv, s32* res_out, bool is_inter
     }
 
     // Unload the module and it's dependencies
-    auto& dl = Core::CurProc().p_dynlib;
+    auto& dl = proc.p_dynlib;
     for (s64 i = 0; i < mod.num_to_load; i++) {
-        OrbisSysmoduleModuleInternal& dep_mod = g_modules_array[mod.to_load[i]];
+        const u16 dep_index = mod.to_load[i];
+        const OrbisSysmoduleModuleInternal& dep_mod = g_modules_array[dep_index];
         // If this is a debug module and we're not emulating a devkit, skip it.
         if ((dep_mod.flags & OrbisSysmoduleModuleInternalFlags::IsDebug) != 0 &&
             !EmulatorSettings.IsDevKit()) {
@@ -459,21 +499,24 @@ s32 unloadModule(s32 id, s32 argc, const void* argv, s32* res_out, bool is_inter
         }
 
         // If the module to unload is marked as unloaded, then return not loaded
-        if (dep_mod.is_loaded == 0) {
+        const auto dep_state = GetSysmoduleState(proc, dep_index);
+        if (dep_state.is_loaded == 0) {
             return ORBIS_SYSMODULE_ERROR_UNLOADED;
         }
 
         // By this point, all necessary checks are performed, decrement the load count.
-        dep_mod.is_loaded--;
-
-        if (dep_mod.is_loaded == 0 && dep_mod.handle > 0 &&
-            dl.FindObjByHandle(dep_mod.handle) != nullptr) {
-            Kernel::sceKernelStopUnloadModule(dep_mod.handle, i == 0 ? argc : 0,
+        const s32 remaining = dep_state.is_loaded - 1;
+        if (remaining == 0 && dep_state.handle > 0 &&
+            dl.FindObjByHandle(dep_state.handle) != nullptr) {
+            Kernel::sceKernelStopUnloadModule(dep_state.handle, i == 0 ? argc : 0,
                                               i == 0 ? argv : nullptr, 0, nullptr,
                                               i == 0 ? res_out : nullptr);
-            dep_mod.handle = -1;
-        } else if (i == 0 && res_out != nullptr) {
-            *res_out = ORBIS_OK;
+            UpdateSysmoduleState(proc, dep_index, -1, -1);
+        } else {
+            UpdateSysmoduleState(proc, dep_index, -1, std::nullopt);
+            if (i == 0 && res_out != nullptr) {
+                *res_out = ORBIS_OK;
+            }
         }
     }
     return ORBIS_OK;
@@ -526,7 +569,7 @@ s32 preloadModulesForLibkernel() {
         if (module_index == 1 || module_index == 2) {
             // libkernel and libSceLibcInternal aren't directly loaded here.
             // All we do for those is increment is_loaded
-            g_modules_array[module_index].is_loaded++;
+            UpdateSysmoduleState(Core::CurProc(), module_index, 1, std::nullopt);
             continue;
         }
 
