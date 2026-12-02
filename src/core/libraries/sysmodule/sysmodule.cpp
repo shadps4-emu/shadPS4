@@ -2,17 +2,22 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include <mutex>
+#include <string_view>
 
 #include "common/elf_info.h"
 #include "common/logging/log.h"
 #include "core/libraries/error_codes.h"
+#include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/sysmodule/sysmodule.h"
 #include "core/libraries/sysmodule/sysmodule_error.h"
 #include "core/libraries/sysmodule/sysmodule_internal.h"
+#include "core/memory/dynlib.h"
 
 namespace Libraries::SysModule {
 
@@ -50,7 +55,42 @@ s32 PS4_SYSV_ABI sceSysmoduleIsCalledFromSysModule(VAddr addr) {
 
 s32 PS4_SYSV_ABI sceSysmoduleIsCameraPreloaded() {
     LOG_TRACE(Lib_SysModule, "called");
-    return 0;
+    s32 sdk_ver = 0;
+    Kernel::sceKernelGetCompiledSdkVersion(&sdk_ver);
+
+    const s32 pid = Core::CurProc().pid;
+    Kernel::OrbisKernelAppInfo app_info{};
+    if (Kernel::sceKernelGetAppInfo(pid, &app_info) == ORBIS_OK &&
+        static_cast<u32>(sdk_ver) >= Common::ElfInfo::FW_250 &&
+        static_cast<s64>(app_info.preload_prx_flags) < 0) {
+        return static_cast<s32>((app_info.preload_prx_flags >> 14) & 1);
+    }
+
+    Kernel::AuthInfoData auth_info{};
+    if (Kernel::get_authinfo(pid, &auth_info) == ORBIS_OK && ((auth_info.caps[0] >> 62) & 1) != 0) {
+        return 0;
+    }
+
+    auto& proc = Core::CurProc();
+    const auto* exe = proc.p_dynlib.libprogram;
+    if (exe != nullptr) {
+        static constexpr std::array<std::string_view, 5> CompilerModules{
+            "MonoCompiler.elf",    "orbis-jsc-compiler.self", "ccWriter",
+            "JavaJitCompiler.elf", "ps2-emu-compiler.self",
+        };
+        if (std::ranges::contains(CompilerModules,
+                                  std::string_view{exe->GetModuleInfo().name.data()})) {
+            return 0;
+        }
+    }
+
+    const auto* param = proc.p_dynlib.GetProcParam();
+    if (param != nullptr && param->size >= 0x40 && param->process_name != nullptr &&
+        std::strncmp(param->process_name, "SceSpZeroConf", 0x100) == 0) {
+        return 0;
+    }
+
+    return 1;
 }
 
 s32 PS4_SYSV_ABI sceSysmoduleIsLoaded(OrbisSysModule id) {
