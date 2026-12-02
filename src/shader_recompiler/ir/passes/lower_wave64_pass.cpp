@@ -306,8 +306,8 @@ static IR::Inst* FindBallotForMaskedBitCount(const IR::Inst& mbcnt) {
     return inst->GetOpcode() == IR::Opcode::Ballot ? inst : nullptr;
 }
 
-void LowerWave64Pass(IR::Program& program, const RuntimeInfo& runtime_info,
-                           const Profile& profile, Pools& pools) {
+void LowerWave64Pass(IR::Program& program, const RuntimeInfo& runtime_info, const Profile& profile,
+                     Pools& pools) {
     if (program.info.hw_stage != HwStage::Compute || profile.subgroup_size == 64) {
         return;
     }

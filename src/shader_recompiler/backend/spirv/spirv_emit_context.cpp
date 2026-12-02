@@ -3,7 +3,7 @@
 
 #include "common/assert.h"
 #include "common/div_ceil.h"
-#include "core/address_space.h"
+#include "core/memory/address_space.h"
 #include "shader_recompiler/backend/spirv/spirv_emit_context.h"
 #include "shader_recompiler/frontend/fetch_shader.h"
 #include "shader_recompiler/ir/attribute.h"
