@@ -483,7 +483,7 @@ int PS4_SYSV_ABI sceShellCoreUtilUnmountDownloadDataForShellUI();
 int PS4_SYSV_ABI sceShellCoreUtilUnmountHddForBackup();
 int PS4_SYSV_ABI sceShellCoreUtilUnmountHddForRestore();
 int PS4_SYSV_ABI sceShellCoreUtilWriteSmrHddDummyData();
-int PS4_SYSV_ABI Func_1E5CA5A71FA7F028();
+int PS4_SYSV_ABI sceShellCoreUtilNpDebugSpecialNotification();
 int PS4_SYSV_ABI Func_6D43644F75C38346();
 int PS4_SYSV_ABI Func_739FB849CB28F445();
 int PS4_SYSV_ABI Func_B20628FF35C74111();
@@ -572,7 +572,7 @@ int PS4_SYSV_ABI sceSystemServiceTurnOffScreenSaver();
 int PS4_SYSV_ABI Func_9031A344CB540F1A();
 int PS4_SYSV_ABI Func_A9D4CF2568EAB837();
 int PS4_SYSV_ABI sceSystemServiceLaunchWebApp();
-int PS4_SYSV_ABI Func_B8495C766861FDCF();
+int PS4_SYSV_ABI sceSystemServicePushEventToWebApp();
 int PS4_SYSV_ABI sceSystemServiceGetDbgExecutablePath();
 int PS4_SYSV_ABI sceSystemServiceActivateHevc();
 int PS4_SYSV_ABI sceSystemServiceActivateHevcAbort(int handle);
@@ -642,8 +642,8 @@ int PS4_SYSV_ABI sceSystemServiceLaunchUdsApp();
 int PS4_SYSV_ABI sceSystemServiceLoadExecVideoServiceWebApp();
 int PS4_SYSV_ABI sceSystemServiceDisableVoiceRecognition();
 int PS4_SYSV_ABI sceSystemServiceReenableVoiceRecognition();
-int PS4_SYSV_ABI Func_6B1CDB955F0EBD65();
-int PS4_SYSV_ABI Func_CB5E885E225F69F0();
+int PS4_SYSV_ABI sceSystemServiceDisableYouTubeAccountLinkNotification();
+int PS4_SYSV_ABI sceSystemServiceEnableYouTubeAccountLinkNotification();
 
 void PushSystemServiceEvent(const OrbisSystemServiceEvent& event);
 

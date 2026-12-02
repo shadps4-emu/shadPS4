@@ -112,7 +112,7 @@ int PS4_SYSV_ABI sceSslEnableVerifyOption() {
 int PS4_SYSV_ABI sceSslFreeCaCerts(s32 ssl_ctx_id, OrbisSslCaCerts* certs) {
     LOG_ERROR(Lib_Ssl2, "(DUMMY) called");
     if (certs == nullptr) {
-        return ORBIS_SSL_ERROR_INVALID_ARGUMENT;
+        return ORBIS_SSL_ERROR_INVALID_VALUE;
     }
     if (certs->certs != nullptr) {
         for (s32 data = 0; data < certs->num; data++) {
@@ -143,7 +143,7 @@ int PS4_SYSV_ABI sceSslGetAlpnSelected() {
 int PS4_SYSV_ABI sceSslGetCaCerts(s32 ssl_ctx_id, OrbisSslCaCerts* certs) {
     LOG_ERROR(Lib_Ssl2, "(DUMMY) called");
     if (certs == nullptr) {
-        return ORBIS_SSL_ERROR_INVALID_ARGUMENT;
+        return ORBIS_SSL_ERROR_INVALID_VALUE;
     }
     // Allocate a buffer to store dummy data in.
     const char* dummy_data = "dummy";

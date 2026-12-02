@@ -45,6 +45,11 @@ public:
                  vk::PipelineStageFlags2 dst_stage, vk::AccessFlags2 dst_access,
                  std::optional<VideoCore::SubresourceRange> subres_range = {});
 
+    bool Transit(VideoCore::Image* image, VideoCore::Image::BackingImage* backing,
+                 vk::ImageLayout dst_layout, vk::PipelineStageFlags2 dst_stage,
+                 vk::AccessFlags2 dst_access,
+                 std::optional<VideoCore::SubresourceRange> subres_range = {});
+
     /// Uploads buffer contents into the image. The source data is laid out as buffer_format,
     /// which only differs from the image format when a single aspect is uploaded.
     void UploadImage(VideoCore::Image* dst, const VideoCore::Buffer* src,
@@ -54,8 +59,7 @@ public:
                        std::span<const vk::BufferImageCopy> download_copies);
 
     void CopyImage(VideoCore::Image* src, VideoCore::Image* dst);
-    VideoCore::ImageView& FindSubrectView(VideoCore::Image& image, const VideoCore::ImageInfo& info,
-                                          const VideoCore::ImageViewInfo& view_info);
+
     void CopyImageWithBuffer(VideoCore::Image* src, VideoCore::Image* dst,
                              const VideoCore::Buffer* buffer, u64 offset);
     void CopyMip(VideoCore::Image* src, VideoCore::Image* dst, u32 mip, u32 slice);
@@ -64,6 +68,8 @@ public:
 
     void CopyDepthStencil(VideoCore::Image* src, VideoCore::Image* dst,
                           const VideoCore::SubresourceRange& sub_range);
+
+    void RefreshSubrect(VideoCore::Image& image, const VideoCore::ImageInfo& info);
 
     void ResolveImage(VideoCore::Image* src, VideoCore::Image* dst,
                       const VideoCore::SubresourceRange& src_range,

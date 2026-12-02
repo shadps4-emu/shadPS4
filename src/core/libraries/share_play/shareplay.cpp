@@ -17,7 +17,7 @@ int PS4_SYSV_ABI sceSharePlayCrashDaemon() {
 
 int PS4_SYSV_ABI sceSharePlayGetCurrentConnectionInfo(OrbisSharePlayConnectionInfo* pInfo) {
     if (!pInfo) {
-        return ORBIS_SHARE_PLAY_ERROR_INVALID_ARGUMENT;
+        return ORBIS_SHARE_PLAY_ERROR_INVALID_ARGS;
     }
     std::memset(pInfo, 0, sizeof(*pInfo));
     pInfo->status = ORBIS_SHARE_PLAY_CONNECTION_STATUS_DORMANT;
@@ -27,7 +27,7 @@ int PS4_SYSV_ABI sceSharePlayGetCurrentConnectionInfo(OrbisSharePlayConnectionIn
 
 int PS4_SYSV_ABI sceSharePlayGetCurrentConnectionInfoA(OrbisSharePlayConnectionInfoA* pInfo) {
     if (!pInfo) {
-        return ORBIS_SHARE_PLAY_ERROR_INVALID_ARGUMENT;
+        return ORBIS_SHARE_PLAY_ERROR_INVALID_ARGS;
     }
     std::memset(pInfo, 0, sizeof(*pInfo));
     pInfo->status = ORBIS_SHARE_PLAY_CONNECTION_STATUS_DORMANT;
