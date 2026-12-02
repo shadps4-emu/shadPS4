@@ -22,6 +22,7 @@
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/memory.h"
 #include "core/libraries/kernel/orbis_error.h"
+#include "core/libraries/kernel/process.h"
 #include "core/libraries/libc_internal/libc_internal.h"
 #include "core/libraries/sysmodule/sysmodule.h"
 #include "core/loader/dwarf.h"
@@ -598,6 +599,9 @@ s32 SelfLoadSharedObject(LibraryInfo& obj, bool is_dynamic) {
 
 static PS4_SYSV_ABI void ProgramExitFunc() {
     LOG_ERROR(Core_Linker, "Exit function called");
+    if (Core::CurProc().pid != Core::PrimaryProc().pid) {
+        Libraries::Kernel::exit(0);
+    }
 }
 
 static PS4_SYSV_ABI void* RunMainEntry [[noreturn]](EntryParams* params) {
@@ -619,6 +623,7 @@ static PS4_SYSV_ABI void* RunMainEntry [[noreturn]](EntryParams* params) {
 }
 
 void ExecSelfImgact(Proc& p, const std::vector<std::string>& args) {
+    ScopedCurProc proc_scope{&p};
     auto& dl = p.p_dynlib;
     if (EmulatorSettings.IsDebugDump()) {
         dl.DebugDump();
@@ -637,8 +642,8 @@ void ExecSelfImgact(Proc& p, const std::vector<std::string>& args) {
 
     dl.LoadRelocate(true);
 
-    static PS4_SYSV_ABI s32 (*malloc_init)() = nullptr;
-    static PS4_SYSV_ABI void (*sceLibcInternalMemoryMutexEnable)() = nullptr;
+    PS4_SYSV_ABI s32 (*malloc_init)() = nullptr;
+    PS4_SYSV_ABI void (*sceLibcInternalMemoryMutexEnable)() = nullptr;
 
     if (libc_internal) {
         malloc_init =
@@ -652,6 +657,9 @@ void ExecSelfImgact(Proc& p, const std::vector<std::string>& args) {
 
     const auto* proc_param = dl.GetProcParam();
     ASSERT(proc_param);
+    if (proc_param->sdk_version != 0 && p.compiled_sdk_version == 0) {
+        p.compiled_sdk_version = static_cast<u32>(proc_param->sdk_version);
+    }
 
     Core::OrbisKernelMemParam mem_param{};
     if (proc_param->size >= offsetof(OrbisProcParam, mem_param) + sizeof(OrbisKernelMemParam*)) {
@@ -679,18 +687,29 @@ void ExecSelfImgact(Proc& p, const std::vector<std::string>& args) {
         use_extended_mem2 = mem_param.extended_memory_2 ? *mem_param.extended_memory_2 : false;
     }
 
-    dl.p_vmspace->SetupMemoryRegions(fmem_size, use_extended_mem1, use_extended_mem2);
+    if (p.pid == PrimaryProc().pid) {
+        dl.p_vmspace->SetupMemoryRegions(fmem_size, use_extended_mem1, use_extended_mem2);
+    }
 
-    p.main_thread.Run([&dl, module, args, libc_internal](std::stop_token) {
-        Common::SetCurrentThreadName("Game:Main");
+    p.entry_args = args;
+
+    p.main_thread.Run([&p, &dl, module, libc_internal, malloc_init,
+                       sceLibcInternalMemoryMutexEnable](std::stop_token) {
+        SetCurProc(&p);
+        Common::SetCurrentThreadName((p.pid == PrimaryProc().pid
+                                          ? std::string("Game:Main")
+                                          : fmt::format("Proc{}:Main", p.pid))
+                                         .c_str());
 
 #ifndef _WIN32
         sigset_t emptyset;
         sigemptyset(&emptyset);
         pthread_sigmask(SIG_SETMASK, &emptyset, nullptr);
 #endif
-        if (auto& ipc = IPC::Instance()) {
-            ipc.WaitForStart();
+        if (p.pid == PrimaryProc().pid) {
+            if (auto& ipc = IPC::Instance()) {
+                ipc.WaitForStart();
+            }
         }
 
         if (libc_internal) {
@@ -722,22 +741,25 @@ void ExecSelfImgact(Proc& p, const std::vector<std::string>& args) {
             }
         }
 
-        PAddr phys_addr{};
-        s32 result = Libraries::Kernel::sceKernelAllocateDirectMemory(
-            0, Libraries::Kernel::sceKernelGetDirectMemorySize(), 0x10000, 0x10000, 3, &phys_addr);
-        if (result == 0) {
-            VAddr addr = 0xfe0000000;
-            result = Libraries::Kernel::sceKernelMapNamedDirectMemory(
-                &addr, 0x10000, 0x13, 0, phys_addr, 0x10000, "SceGnmDriver");
+        if (p.pid == PrimaryProc().pid) {
+            PAddr phys_addr{};
+            s32 result = Libraries::Kernel::sceKernelAllocateDirectMemory(
+                0, Libraries::Kernel::sceKernelGetDirectMemorySize(), 0x10000, 0x10000, 3,
+                &phys_addr);
+            if (result == 0) {
+                VAddr addr = 0xfe0000000;
+                result = Libraries::Kernel::sceKernelMapNamedDirectMemory(
+                    &addr, 0x10000, 0x13, 0, phys_addr, 0x10000, "SceGnmDriver");
+            }
+            ASSERT_MSG(result == 0, "Unable to emulate libSceGnmDriver initialization");
         }
-        ASSERT_MSG(result == 0, "Unable to emulate libSceGnmDriver initialization");
 
-        EntryParams& params = Libraries::Kernel::entry_params;
+        EntryParams& params = p.entry_params;
         constexpr int MaxArgs = 32;
-        params.argc = std::min<int>(static_cast<int>(args.size()), MaxArgs);
+        params.argc = std::min<int>(static_cast<int>(p.entry_args.size()), MaxArgs);
         int pos = 0;
         for (int i = 0; i < params.argc; i++) {
-            params.argv[pos++] = args[i].c_str();
+            params.argv[pos++] = p.entry_args[i].c_str();
         }
         params.argv[pos++] = nullptr;
         params.argv[pos++] = nullptr;

@@ -20,8 +20,6 @@ s32 NativeToPosixErrno(s32 const e);
 s32* PS4_SYSV_ABI __Error();
 const char* PS4_SYSV_ABI sceKernelGetFsSandboxRandomWord();
 
-extern Core::EntryParams entry_params;
-
 template <auto f>
 struct OrbisWrapperImpl;
 
@@ -153,6 +151,8 @@ struct OrbisKernelAppInfo {
     s32 has_param_sfo;
     OrbisKernelTitleWorkaround title_workaround;
 };
+
+s32 PS4_SYSV_ABI sceKernelGetAppInfo(s32 pid, OrbisKernelAppInfo* app_info);
 
 void RegisterLib(Core::Loader::SymbolsResolver* sym);
 

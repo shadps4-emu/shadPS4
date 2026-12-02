@@ -2,19 +2,25 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <cstring>
+#include <filesystem>
 #include "common/elf_info.h"
 #include "common/logging/log.h"
+#include "common/singleton.h"
 #include "core/cpu_patches.h"
 #include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
+#include "core/libraries/kernel/ipmi.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
+#include "core/libraries/kernel/posix_error.h"
 #include "core/libraries/kernel/process.h"
+#include "core/libraries/kernel/threads.h"
 #include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/libs.h"
 #include "core/memory/dynlib.h"
 #include "core/memory/kern_dynlib.h"
 #include "core/memory/kernel.h"
+#include "core/memory/self.h"
 
 namespace Libraries::Kernel {
 
@@ -78,16 +84,21 @@ s32 PS4_SYSV_ABI sceKernelGetCompiledSdkVersion(s32* ver) {
     if (!ver) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
-    *ver = Common::ElfInfo::Instance().CompiledSdkVer();
+    const auto* proc = Core::TryCurProc();
+    const u32 sdk = proc != nullptr ? proc->compiled_sdk_version : 0;
+    *ver = sdk != 0 ? static_cast<s32>(sdk) : Common::ElfInfo::Instance().CompiledSdkVer();
     return ORBIS_OK;
 }
 
 s32 PS4_SYSV_ABI sceKernelGetCompiledSdkVersionByPid(s32 pid, u64* ver) {
-    if (pid != GLOBAL_PID) {
+    const auto proc = Core::FindProc(pid);
+    if (!proc) {
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
     if (ver != nullptr) {
-        *ver = static_cast<u64>(static_cast<u32>(Common::ElfInfo::Instance().CompiledSdkVer()));
+        const u32 sdk = proc->compiled_sdk_version;
+        *ver = static_cast<u64>(
+            sdk != 0 ? sdk : static_cast<u32>(Common::ElfInfo::Instance().CompiledSdkVer()));
     }
     return ORBIS_OK;
 }
@@ -144,17 +155,30 @@ void* PS4_SYSV_ABI sceKernelGetProcParam() {
     return Core::CurProc().p_dynlib.GetProcParam();
 }
 
-s32 PS4_SYSV_ABI sceKernelLoadStartModule(const char* moduleFileName, u64 args, const void* argp,
-                                          u32 flags, const void* pOpt, s32* pRes) {
-    if (moduleFileName == nullptr || flags != 0 || pOpt != nullptr) {
+static s32 LoadStartModuleChecked(const char* moduleFileName, u64 args, const void* argp, u32 flags,
+                                  u32 allowed_flags, const void* pOpt, s32* pRes) {
+    if (moduleFileName == nullptr || (flags & ~allowed_flags) != 0 || pOpt != nullptr) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
-    LOG_INFO(Lib_Kernel, "called filename = {}, args = {}", moduleFileName, args);
+    LOG_INFO(Lib_Kernel, "called filename = {}, args = {}, flags = {:#x}", moduleFileName, args,
+             flags);
 
     s32 err = ORBIS_OK;
-    const s32 handle =
-        Core::CurProc().p_dynlib.LoadStartModule(moduleFileName, args, argp, pRes, &err);
+    const s32 handle = Core::CurProc().p_dynlib.LoadStartModule(moduleFileName, args, argp, pRes,
+                                                                &err, false, flags);
     return handle != -1 ? handle : err;
+}
+
+s32 PS4_SYSV_ABI sceKernelLoadStartModule(const char* moduleFileName, u64 args, const void* argp,
+                                          u32 flags, const void* pOpt, s32* pRes) {
+    return LoadStartModuleChecked(moduleFileName, args, argp, flags, 0, pOpt, pRes);
+}
+
+s32 PS4_SYSV_ABI sceKernelLoadStartModuleInternalForMono(const char* moduleFileName, u64 args,
+                                                         const void* argp, u32 flags,
+                                                         const void* pOpt, s32* pRes) {
+    // Mono passes 0x20000 when loading ahead-of-time compiled .dll.sprx images.
+    return LoadStartModuleChecked(moduleFileName, args, argp, flags, 0x20000, pOpt, pRes);
 }
 
 s32 PS4_SYSV_ABI sceKernelStopUnloadModule(s32 handle, u64 args, const void* argp, u32 flags,
@@ -392,9 +416,196 @@ u32 PS4_SYSV_ABI posix_getuid() {
     return 1;
 }
 
-s32 PS4_SYSV_ABI exit(s32 status) {
-    UNREACHABLE_MSG("Exiting with status code {}", status);
+namespace {
+
+bool GuestExecutableExists(const std::string& path) {
+    if (path.empty()) {
+        return false;
+    }
+    auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+    if (path.front() == '/') {
+        return mnt->Exists(path) || std::filesystem::exists(path);
+    }
+    return std::filesystem::exists(path);
+}
+
+std::vector<std::string> CollectExecArgv(const std::string& fallback_arg0, char* const argv[]) {
+    std::vector<std::string> args;
+    if (argv != nullptr) {
+        for (int i = 0; i < 64 && argv[i] != nullptr; ++i) {
+            args.emplace_back(argv[i]);
+        }
+    }
+    if (args.empty() && !fallback_arg0.empty()) {
+        args.push_back(fallback_arg0);
+    }
+    return args;
+}
+
+struct RforkTrampolineArgs {
+    s32 child_pid;
+    s32 PS4_SYSV_ABI (*func)(void*);
+    void* arg;
+};
+
+void* PS4_SYSV_ABI RforkTrampoline(void* raw) {
+    auto* ctx = static_cast<RforkTrampolineArgs*>(raw);
+    const s32 child_pid = ctx->child_pid;
+    auto* func = ctx->func;
+    void* arg = ctx->arg;
+    delete ctx;
+
+    const s32 status = func(arg);
+    Core::MarkProcExited(child_pid, status);
+    CleanupProcessIpmi(child_pid);
+    return nullptr;
+}
+
+s32 RunExecInProcess(const std::string& resolved_path, const std::vector<std::string>& args) {
+    if (!GuestExecutableExists(resolved_path)) {
+        SetPosixErrno(POSIX_ENOENT);
+        return -1;
+    }
+    auto& cur = Core::CurProc();
+    if (cur.pid == Core::PrimaryProc().pid || cur.p_dynlib.libprogram != nullptr) {
+        LOG_WARNING(Lib_Kernel, "execve({}, pid={}) on running image unsupported", resolved_path,
+                    cur.pid);
+        SetPosixErrno(POSIX_ENOSYS);
+        return -1;
+    }
+    cur.process_name = std::filesystem::path(resolved_path).filename().string();
+    cur.p_dynlib.hle_symbols = Core::PrimaryProc().p_dynlib.hle_symbols;
+    if (cur.p_dynlib.ProcInitializeStep1(resolved_path) != 0 ||
+        cur.p_dynlib.ProcInitializeStep2() != 0) {
+        SetPosixErrno(POSIX_ENOEXEC);
+        return -1;
+    }
+    Core::ExecSelfImgact(cur, args);
+    posix_pthread_exit(nullptr);
     return 0;
+}
+
+} // namespace
+
+s32 SpawnGuestProcess(const std::string& guest_path, const std::vector<std::string>& args,
+                      s32 app_id, s32 process_type, s32* out_pid) {
+    if (!GuestExecutableExists(guest_path)) {
+        return ORBIS_KERNEL_ERROR_ENOENT;
+    }
+    auto& parent = Core::CurProc();
+    const s32 resolved_app_id = app_id != 0 ? app_id : parent.app_id;
+    std::string proc_name = std::filesystem::path(guest_path).filename().string();
+    auto child = Core::CreateProc(parent.pid, resolved_app_id, process_type, std::move(proc_name));
+    child->p_dynlib.hle_symbols = Core::PrimaryProc().p_dynlib.hle_symbols;
+    child->cusa_name =
+        parent.cusa_name.empty() ? Common::ElfInfo::Instance().GameSerial() : parent.cusa_name;
+    child->compiled_sdk_version = parent.compiled_sdk_version;
+
+    {
+        Core::ScopedCurProc proc_scope{child.get()};
+        if (child->p_dynlib.ProcInitializeStep1(guest_path) != 0 ||
+            child->p_dynlib.ProcInitializeStep2() != 0) {
+            Core::MarkProcExited(child->pid, -1);
+            return ORBIS_KERNEL_ERROR_ENOEXEC;
+        }
+    }
+
+    std::vector<std::string> launch_args = args;
+    if (launch_args.empty()) {
+        launch_args.push_back(guest_path);
+    }
+    Core::ExecSelfImgact(*child, launch_args);
+    if (out_pid != nullptr) {
+        *out_pid = child->pid;
+    }
+    return ORBIS_OK;
+}
+
+s32 PS4_SYSV_ABI exit(s32 status) {
+    auto& proc = Core::CurProc();
+    if (proc.pid == Core::PrimaryProc().pid) {
+        UNREACHABLE_MSG("Exiting with status code {}", status);
+    }
+    Core::MarkProcExited(proc.pid, status);
+    CleanupProcessIpmi(proc.pid);
+    posix_pthread_exit(reinterpret_cast<void*>(static_cast<intptr_t>(status)));
+    return 0;
+}
+
+s32 PS4_SYSV_ABI posix_waitpid(s32 pid, s32* status, s32 options) {
+    const s32 rc = Core::ReapChildProc(Core::CurProc().pid, pid, options, status);
+    if (rc < 0) {
+        SetPosixErrno(POSIX_ECHILD);
+        return -1;
+    }
+    return rc;
+}
+
+s32 PS4_SYSV_ABI posix_wait(s32* status) {
+    return posix_waitpid(-1, status, 0);
+}
+
+s32 PS4_SYSV_ABI posix_execve(const char* path, char* const argv[], char* const envp[]) {
+    if (path == nullptr) {
+        SetPosixErrno(POSIX_EFAULT);
+        return -1;
+    }
+    const std::string target{path};
+    return RunExecInProcess(target, CollectExecArgv(target, argv));
+}
+
+s32 PS4_SYSV_ABI posix_execv(const char* path, char* const argv[]) {
+    return posix_execve(path, argv, nullptr);
+}
+
+s32 PS4_SYSV_ABI posix_execvp(const char* file, char* const argv[]) {
+    if (file == nullptr) {
+        SetPosixErrno(POSIX_EFAULT);
+        return -1;
+    }
+    std::string target{file};
+    if (!target.contains('/') && !GuestExecutableExists(target)) {
+        const std::string app_candidate = fmt::format("/app0/{}", target);
+        if (GuestExecutableExists(app_candidate)) {
+            target = app_candidate;
+        }
+    }
+    return RunExecInProcess(target, CollectExecArgv(file, argv));
+}
+
+s32 PS4_SYSV_ABI posix_rfork_thread(s32 flags, void* stack, s32 PS4_SYSV_ABI (*func)(void*),
+                                    void* arg) {
+    if (func == nullptr) {
+        SetPosixErrno(POSIX_EINVAL);
+        return -1;
+    }
+    auto& parent = Core::CurProc();
+    auto child =
+        Core::CreateProc(parent.pid, parent.app_id, parent.process_type, parent.process_name);
+    child->cusa_name = parent.cusa_name;
+    child->compiled_sdk_version = parent.compiled_sdk_version;
+
+    auto* trampoline_args = new RforkTrampolineArgs{child->pid, func, arg};
+    PthreadAttrT attr{};
+    posix_pthread_attr_init(&attr);
+    posix_pthread_attr_setdetachstate(&attr, 1);
+
+    PthreadT thread{};
+    s32 err = 0;
+    {
+        Core::ScopedCurProc proc_scope{child.get()};
+        const std::string thr_name = fmt::format("rfork{}", child->pid);
+        err = posix_pthread_create_name_np(&thread, &attr, RforkTrampoline, trampoline_args,
+                                           thr_name.c_str());
+    }
+    posix_pthread_attr_destroy(&attr);
+    if (err != 0) {
+        delete trampoline_args;
+        Core::MarkProcExited(child->pid, -1);
+        SetPosixErrno(err);
+        return -1;
+    }
+    return child->pid;
 }
 
 constexpr s32 ORBIS_KERNEL_ERROR_MDBG_UNAVAILABLE = static_cast<s32>(0x8001ffff);
@@ -406,11 +617,26 @@ s32 PS4_SYSV_ABI sceKernelSetProcessName(const char* name) {
     if (std::strlen(name) >= 32) {
         return ORBIS_KERNEL_ERROR_ENAMETOOLONG;
     }
+    Core::CurProc().process_name = name;
     return ORBIS_OK;
 }
 
 s32 PS4_SYSV_ABI sceKernelGetProcessName(s32 pid, char* name) {
-    return ORBIS_KERNEL_ERROR_ESRCH;
+    if (pid >= 100000) {
+        return ORBIS_KERNEL_ERROR_ESRCH;
+    }
+    if (name == nullptr) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+    const auto proc =
+        (pid == -1 || pid == 0) ? Core::FindProc(Core::CurProc().pid) : Core::FindProc(pid);
+    if (!proc) {
+        return ORBIS_KERNEL_ERROR_ESRCH;
+    }
+    const size_t len = std::min<size_t>(proc->process_name.size(), 31);
+    std::memcpy(name, proc->process_name.data(), len);
+    name[len] = '\0';
+    return ORBIS_OK;
 }
 
 s32 PS4_SYSV_ABI sceKernelGetThreadName(u32 tid, char* name) {
@@ -459,6 +685,8 @@ void RegisterProcess(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("g0VTBxfJyu0", "libkernel", 1, "libkernel", sceKernelGetCurrentCpu);
     LIB_FUNCTION("959qrazPIrg", "libkernel", 1, "libkernel", sceKernelGetProcParam);
     LIB_FUNCTION("wzvqT4UqKX8", "libkernel", 1, "libkernel", sceKernelLoadStartModule);
+    LIB_FUNCTION("Y1nEpkCieOY", "libkernel", 1, "libkernel",
+                 sceKernelLoadStartModuleInternalForMono);
     LIB_FUNCTION("QKd0qM58Qes", "libkernel", 1, "libkernel", sceKernelStopUnloadModule);
     LIB_FUNCTION("LwG8g3niqwA", "libkernel", 1, "libkernel", sceKernelDlsym);
     LIB_FUNCTION("RpQJJVKTiFM", "libkernel", 1, "libkernel", sceKernelGetModuleInfoForUnwind);
@@ -477,6 +705,13 @@ void RegisterProcess(Core::Loader::SymbolsResolver* sym) {
                  sceKernelGetExecutableModuleHandle);
     LIB_FUNCTION("kg4x8Prhfxw", "libkernel", 1, "libkernel", posix_getuid);
     LIB_FUNCTION("6Z83sYWFlA8", "libkernel", 1, "libkernel", exit);
+    LIB_FUNCTION("dTnYqqLIQ6c", "libkernel", 1, "libkernel", posix_waitpid);
+    LIB_FUNCTION("ldVb3lc75PE", "libkernel", 1, "libkernel", posix_wait);
+    LIB_FUNCTION("kdguLiAheLI", "libkernel", 1, "libkernel", posix_execve);
+    LIB_FUNCTION("-3nj+K1elI0", "libkernel", 1, "libkernel", posix_execve);
+    LIB_FUNCTION("KaK52lYTBIs", "libkernel", 1, "libkernel", posix_execv);
+    LIB_FUNCTION("0NJDcQ2B8vE", "libkernel", 1, "libkernel", posix_execvp);
+    LIB_FUNCTION("bSDxEpGzmUE", "libkernel", 1, "libkernel", posix_rfork_thread);
 }
 
 } // namespace Libraries::Kernel

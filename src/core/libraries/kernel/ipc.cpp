@@ -30,6 +30,7 @@
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/libs.h"
+#include "core/memory/dynlib.h"
 
 namespace Libraries::Kernel {
 
@@ -533,7 +534,7 @@ s32 PS4_SYSV_ABI sceKernelGetIpcPath(const char* name, char* out_path) {
 }
 
 s32 PS4_SYSV_ABI posix_getppid() {
-    return 38;
+    return Core::CurProc().ppid;
 }
 
 u32 PS4_SYSV_ABI posix_geteuid() {
