@@ -251,7 +251,7 @@ s32 PS4_SYSV_ABI sceJpegDecDecode(OrbisJpegDecHandle handle, const OrbisJpegDecD
     if (static_cast<u32>(w) > handle->max_width) {
         LOG_ERROR(Lib_Jpeg, "Image width exceeds handle max_width ({} > {})", w, handle->max_width);
         stbi_image_free(decoded);
-        return ORBIS_JPEG_DEC_ERROR_EXCEED_MAX_WIDTH;
+        return ORBIS_JPEG_DEC_ERROR_INVALID_WORK_MEMORY;
     }
 
     const u32 out_w = (static_cast<u32>(w) + ratio - 1) / ratio;

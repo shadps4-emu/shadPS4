@@ -122,46 +122,46 @@ s32 AddDecoder(const std::shared_ptr<Decoder>& decoder) {
 
 s32 ValidateCreateCtrl(const OrbisAudiodecCtrl* ctrl) {
     if (!ctrl) {
-        return ORBIS_AUDIODEC_ERROR_INVALID_CTRL_ADDRESS;
+        return ORBIS_AUDIODEC_ERROR_INVALID_CTRL_POINTER;
     }
     if (!ctrl->param) {
-        return ORBIS_AUDIODEC_ERROR_INVALID_PARAM_ADDRESS;
+        return ORBIS_AUDIODEC_ERROR_INVALID_PARAM_POINTER;
     }
     if (!ctrl->bsi_info) {
-        return ORBIS_AUDIODEC_ERROR_INVALID_BSI_INFO_ADDRESS;
+        return ORBIS_AUDIODEC_ERROR_INVALID_BSI_INFO_POINTER;
     }
     return ORBIS_OK;
 }
 
 s32 ValidateDecodeCtrl(const OrbisAudiodecCtrl* ctrl, s32 priority) {
     if (!ctrl) {
-        return ORBIS_AUDIODEC_ERROR_INVALID_CTRL_ADDRESS;
+        return ORBIS_AUDIODEC_ERROR_INVALID_CTRL_POINTER;
     }
     if (!ctrl->param) {
-        return ORBIS_AUDIODEC_ERROR_INVALID_PARAM_ADDRESS;
+        return ORBIS_AUDIODEC_ERROR_INVALID_PARAM_POINTER;
     }
     if (!ctrl->bsi_info) {
-        return ORBIS_AUDIODEC_ERROR_INVALID_BSI_INFO_ADDRESS;
+        return ORBIS_AUDIODEC_ERROR_INVALID_BSI_INFO_POINTER;
     }
     const auto* au = ctrl->au_info;
     if (!au) {
-        return ORBIS_AUDIODEC_ERROR_INVALID_AU_INFO_ADDRESS;
+        return ORBIS_AUDIODEC_ERROR_INVALID_AU_INFO_POINTER;
     }
     if (!au->buf) {
-        return ORBIS_AUDIODEC_ERROR_INVALID_AU_BUF_ADDRESS;
+        return ORBIS_AUDIODEC_ERROR_INVALID_AU_POINTER;
     }
     const auto* pcm = ctrl->pcm_item;
     if (!pcm) {
-        return ORBIS_AUDIODEC_ERROR_INVALID_PCM_ITEM_ADDRESS;
+        return ORBIS_AUDIODEC_ERROR_INVALID_PCM_ITEM_POINTER;
     }
     if (!pcm->buf) {
-        return ORBIS_AUDIODEC_ERROR_INVALID_PCM_BUF_ADDRESS;
+        return ORBIS_AUDIODEC_ERROR_INVALID_PCM_POINTER;
     }
     if (au->buf_size == 0 || au->buf_size == 0xFFFFFFFFu) {
-        return ORBIS_AUDIODEC_ERROR_INVALID_AU_BUF_SIZE;
+        return ORBIS_AUDIODEC_ERROR_INVALID_AU_SIZE;
     }
     if (pcm->buf_size == 0 || pcm->buf_size == 0xFFFFFFFFu) {
-        return ORBIS_AUDIODEC_ERROR_INVALID_PCM_BUF_SIZE;
+        return ORBIS_AUDIODEC_ERROR_INVALID_PCM_SIZE;
     }
     if (au->size != sizeof(OrbisAudiodecAuInfo)) {
         return ORBIS_AUDIODEC_ERROR_INVALID_AU_INFO_SIZE;
@@ -185,11 +185,11 @@ s32 CreateMp3Decoder(OrbisAudiodecCtrl* ctrl) {
         return ORBIS_AUDIODEC_ERROR_INVALID_BSI_INFO_SIZE;
     }
     if (param->version != Mp3ParamVersion) {
-        return ORBIS_AUDIODEC_ERROR_INVALID_PARAM;
+        return ORBIS_AUDIODEC_ERROR_INVALID_WORD_LENGTH;
     }
     if (!IsCodecRegistered(OrbisAudiodecCodecType::Mp3)) {
         SetBsiResult(ctrl->bsi_info, ORBIS_AJM_ERROR_CODEC_NOT_REGISTERED);
-        return ORBIS_AUDIODEC_ERROR_FAILED;
+        return ORBIS_AUDIODEC_ERROR_API_FAIL;
     }
 
     Ajm::AjmInstanceFlags flags{};
@@ -214,7 +214,7 @@ s32 CreateAacDecoder(OrbisAudiodecCtrl* ctrl) {
         if (param->enable_nondelay_output == 1) {
             codec_flags |= Ajm::AjmAacCodecFlags::EnableNondelayOutput;
         } else if (param->enable_nondelay_output != 0) {
-            return ORBIS_AUDIODEC_ERROR_AAC_INVALID_NONDELAY_OUTPUT;
+            return ORBIS_AUDIODEC_ERROR_M4AAC_INVALID_ENABLE_NONDELAY_OUTPUT;
         }
     }
     if (param->size >= AacParamSizeSurround) {
@@ -228,13 +228,13 @@ s32 CreateAacDecoder(OrbisAudiodecCtrl* ctrl) {
             codec_flags |= Ajm::AjmAacCodecFlags::SurroundChannelInterleaveOrderLsRsExtlExtr;
             break;
         default:
-            return ORBIS_AUDIODEC_ERROR_AAC_INVALID_SURROUND_ORDER;
+            return ORBIS_AUDIODEC_ERROR_M4AAC_INVALID_SURROUND_CHANNEL_INTERLEAVE_ORDER;
         }
     }
 
     const u32 num_channels = param->num_channels;
     if (num_channels != 1 && num_channels != 2 && num_channels != 6 && num_channels != 8) {
-        return ORBIS_AUDIODEC_ERROR_AAC_INVALID_CHANNELS;
+        return ORBIS_AUDIODEC_ERROR_M4AAC_INVALID_MAX_CHANNELS;
     }
 
     Ajm::AjmInstanceFlags flags{};
@@ -248,27 +248,27 @@ s32 CreateAacDecoder(OrbisAudiodecCtrl* ctrl) {
         flags.format = u64(Ajm::AjmFormatEncoding::Float);
         break;
     default:
-        return ORBIS_AUDIODEC_ERROR_INVALID_PARAM;
+        return ORBIS_AUDIODEC_ERROR_INVALID_WORD_LENGTH;
     }
 
     if (param->enable_sbr == 1 && num_channels <= 2) {
         codec_flags |= Ajm::AjmAacCodecFlags::EnableSbrDecode;
     } else if (param->enable_sbr != 0) {
-        return ORBIS_AUDIODEC_ERROR_AAC_INVALID_ENABLE_SBR;
+        return ORBIS_AUDIODEC_ERROR_M4AAC_INVALID_ENABLE_HEAAC;
     }
 
     if (param->config_type != Ajm::ConfigType::ADTS && param->config_type != Ajm::ConfigType::RAW) {
-        return ORBIS_AUDIODEC_ERROR_AAC_INVALID_CONFIG_TYPE;
+        return ORBIS_AUDIODEC_ERROR_M4AAC_INVALID_CONFIG_NUMBER;
     }
     if (param->config_type != Ajm::ConfigType::ADTS &&
         param->sampling_freq_type > AacMaxSamplingFreqType) {
-        return ORBIS_AUDIODEC_ERROR_AAC_INVALID_SAMPLING_FREQ_TYPE;
+        return ORBIS_AUDIODEC_ERROR_M4AAC_INVALID_SAMPLING_FREQ;
     }
     flags.codec = codec_flags;
 
     if (!IsCodecRegistered(OrbisAudiodecCodecType::Aac)) {
         SetBsiResult(ctrl->bsi_info, ORBIS_AJM_ERROR_CODEC_NOT_REGISTERED);
-        return ORBIS_AUDIODEC_ERROR_FAILED;
+        return ORBIS_AUDIODEC_ERROR_API_FAIL;
     }
 
     const auto decoder = std::make_shared<Decoder>(Ajm::AjmCodecType::M4aacDec, flags);
@@ -286,7 +286,7 @@ s32 CreateAacDecoder(OrbisAudiodecCtrl* ctrl) {
     }
     if (init_result.result != 0) {
         SetBsiResult(ctrl->bsi_info, init_result.internal_result);
-        return ORBIS_AUDIODEC_ERROR_FAILED;
+        return ORBIS_AUDIODEC_ERROR_API_FAIL;
     }
     return AddDecoder(decoder);
 }
@@ -327,14 +327,14 @@ s32 DecodeMp3(s32 handle, Decoder& decoder, OrbisAudiodecCtrl* ctrl) {
     const s32 result = sideband.result.result;
     if (result < 0) {
         bsi->result = sideband.result.internal_result;
-        return ORBIS_AUDIODEC_ERROR_FAILED;
+        return ORBIS_AUDIODEC_ERROR_API_FAIL;
     }
     bsi->result = result;
     if (result & ORBIS_AJM_RESULT_PARTIAL_INPUT) {
-        return ORBIS_AUDIODEC_ERROR_INVALID_AU_BUF_SIZE;
+        return ORBIS_AUDIODEC_ERROR_INVALID_AU_SIZE;
     }
     if (result & ORBIS_AJM_RESULT_NOT_ENOUGH_ROOM) {
-        return ORBIS_AUDIODEC_ERROR_INVALID_PCM_BUF_SIZE;
+        return ORBIS_AUDIODEC_ERROR_INVALID_PCM_SIZE;
     }
     return ORBIS_OK;
 }
@@ -375,13 +375,13 @@ s32 DecodeAac(s32 handle, Decoder& decoder, OrbisAudiodecCtrl* ctrl) {
     }
     if (sideband.result.internal_result != 0) {
         bsi->result = sideband.result.internal_result;
-        return ORBIS_AUDIODEC_ERROR_FAILED;
+        return ORBIS_AUDIODEC_ERROR_API_FAIL;
     }
     bsi->result = result;
     if (result & ORBIS_AJM_RESULT_NOT_ENOUGH_ROOM) {
-        return ORBIS_AUDIODEC_ERROR_INVALID_PCM_BUF_SIZE;
+        return ORBIS_AUDIODEC_ERROR_INVALID_PCM_SIZE;
     }
-    return ORBIS_AUDIODEC_ERROR_FAILED;
+    return ORBIS_AUDIODEC_ERROR_API_FAIL;
 }
 
 s32 DecodeInternal(s32 handle, OrbisAudiodecCtrl* ctrl, s32 priority) {
@@ -409,11 +409,11 @@ s32 DecodeInternal(s32 handle, OrbisAudiodecCtrl* ctrl, s32 priority) {
 s32 PS4_SYSV_ABI sceAudiodecInitLibrary(u32 codec_type) {
     LOG_INFO(Lib_Audiodec, "codec_type = {}", codec_type);
     if (codec_type == 0 || codec_type > MaxCodecType) {
-        return ORBIS_AUDIODEC_ERROR_INVALID_CODEC_TYPE;
+        return ORBIS_AUDIODEC_ERROR_INVALID_TYPE;
     }
     if (!IsSupportedCodecType(codec_type)) {
         LOG_ERROR(Lib_Audiodec, "unsupported codec type {}", codec_type);
-        return ORBIS_AUDIODEC_ERROR_FAILED;
+        return ORBIS_AUDIODEC_ERROR_API_FAIL;
     }
     std::scoped_lock lock{g_state.mutex};
     if (g_state.registered[codec_type]) {
@@ -426,10 +426,10 @@ s32 PS4_SYSV_ABI sceAudiodecInitLibrary(u32 codec_type) {
 s32 PS4_SYSV_ABI sceAudiodecTermLibrary(u32 codec_type) {
     LOG_INFO(Lib_Audiodec, "codec_type = {}", codec_type);
     if (codec_type == 0 || codec_type > MaxCodecType) {
-        return ORBIS_AUDIODEC_ERROR_INVALID_CODEC_TYPE;
+        return ORBIS_AUDIODEC_ERROR_INVALID_TYPE;
     }
     if (!IsSupportedCodecType(codec_type)) {
-        return ORBIS_AUDIODEC_ERROR_FAILED;
+        return ORBIS_AUDIODEC_ERROR_API_FAIL;
     }
     std::scoped_lock lock{g_state.mutex};
     g_state.registered[codec_type] = false;
@@ -443,9 +443,9 @@ s32 PS4_SYSV_ABI sceAudiodecCreateDecoder(OrbisAudiodecCtrl* ctrl, u32 codec_typ
         return ret;
     }
     if (codec_type == 0 || codec_type > MaxCodecType) {
-        return ORBIS_AUDIODEC_ERROR_INVALID_CODEC_TYPE;
+        return ORBIS_AUDIODEC_ERROR_INVALID_TYPE;
     }
-    s32 ret = ORBIS_AUDIODEC_ERROR_FAILED;
+    s32 ret = ORBIS_AUDIODEC_ERROR_API_FAIL;
     switch (OrbisAudiodecCodecType(codec_type)) {
     case OrbisAudiodecCodecType::Mp3:
         ret = CreateMp3Decoder(ctrl);
@@ -487,7 +487,7 @@ s32 PS4_SYSV_ABI sceAudiodecClearContext(s32 handle) {
         std::scoped_lock lock{decoder->mutex};
         decoder->instance.ExecuteJob(job);
     }
-    return result.result >= 0 ? result.result : ORBIS_AUDIODEC_ERROR_FAILED;
+    return result.result >= 0 ? result.result : ORBIS_AUDIODEC_ERROR_API_FAIL;
 }
 
 s32 PS4_SYSV_ABI sceAudiodecDecode(s32 handle, OrbisAudiodecCtrl* ctrl) {
