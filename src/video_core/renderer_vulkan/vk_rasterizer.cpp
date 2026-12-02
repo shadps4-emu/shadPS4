@@ -1408,12 +1408,13 @@ void Rasterizer::RegisterMemory(VAddr addr, u64 size) {
 }
 
 void Rasterizer::UnmapMemory(VAddr addr, u64 size) {
-    buffer_cache.InvalidateMemory(addr, size);
-    liverpool->SendCommand<true>([this, addr, size] { texture_cache.UnmapMemory(addr, size); });
-    {
+    // On the GPU thread, so that nothing tracks the range again before it leaves mapped_ranges.
+    liverpool->SendCommand<true>([this, addr, size] {
+        buffer_cache.InvalidateMemory(addr, size, true);
+        texture_cache.UnmapMemory(addr, size);
         std::scoped_lock lock{mapped_ranges_mutex};
         mapped_ranges -= decltype(mapped_ranges)::interval_type::right_open(addr, addr + size);
-    }
+    });
 }
 
 void Rasterizer::UpdateDynamicState(const GraphicsPipeline* pipeline, const bool is_indexed) const {
