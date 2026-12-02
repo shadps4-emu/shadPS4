@@ -13,10 +13,28 @@ namespace Libraries::Kernel {
 
 static std::shared_mutex RtldLock;
 
+static Core::DynlibsInfo& ActiveTlsDynlib(std::shared_ptr<Core::Proc>& keeper) {
+    auto& proc = Core::CurProc();
+    if (!proc.p_dynlib.objects.empty()) {
+        return proc.p_dynlib;
+    }
+    keeper = Core::FindProc(proc.ppid);
+    if (keeper && !keeper->p_dynlib.objects.empty()) {
+        return keeper->p_dynlib;
+    }
+    return Core::PrimaryProc().p_dynlib;
+}
+
 Core::Tcb* TcbCtor(Pthread* thread, int initial) {
     std::scoped_lock lk{RtldLock};
 
-    auto& dl = Core::CurProc().p_dynlib;
+    std::shared_ptr<Core::Proc> keeper;
+    auto& dl = ActiveTlsDynlib(keeper);
+    if (thread != nullptr) {
+        if (auto* host_ctx = thread->GetHostContext()) {
+            host_ctx->tls_dl = &dl;
+        }
+    }
     auto* addr_out = dl.AllocateTls(initial);
     ASSERT_MSG(addr_out, "Unable to allocate guest TCB");
 
@@ -39,7 +57,9 @@ void TcbDtor(Core::Tcb* oldtls) {
     std::scoped_lock lk{RtldLock};
     auto* dtv_table = oldtls->tcb_dtv;
 
-    auto& dl = Core::CurProc().p_dynlib;
+    std::shared_ptr<Core::Proc> keeper;
+    auto* dl_ptr = g_curhostthread != nullptr ? g_curhostthread->tls_dl : nullptr;
+    auto& dl = dl_ptr != nullptr ? *dl_ptr : ActiveTlsDynlib(keeper);
     const u32 num_dtvs = dtv_table[1].counter;
 
     const u32 static_tls_size = dl.tls_static_space;
@@ -62,7 +82,10 @@ struct TlsIndex {
 };
 
 void* PS4_SYSV_ABI TlsGetAddr(TlsIndex* index) {
-    return Core::CurProc().p_dynlib.TlsGetAddr(index->ti_module, index->ti_offset);
+    std::shared_ptr<Core::Proc> keeper;
+    auto* dl_ptr = g_curhostthread != nullptr ? g_curhostthread->tls_dl : nullptr;
+    auto& dl = dl_ptr != nullptr ? *dl_ptr : ActiveTlsDynlib(keeper);
+    return dl.TlsGetAddr(index->ti_module, index->ti_offset);
 }
 
 void RegisterRtld(Core::Loader::SymbolsResolver* sym) {

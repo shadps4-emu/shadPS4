@@ -40,6 +40,8 @@ struct SymbolRecord {
 class SymbolsResolver {
 public:
     SymbolsResolver() = default;
+    SymbolsResolver(const SymbolsResolver&) = default;
+    SymbolsResolver& operator=(const SymbolsResolver&) = default;
     virtual ~SymbolsResolver() = default;
 
     void AddSymbol(const SymbolResolver& s, u64 virtual_addr, bool is_weak = false);

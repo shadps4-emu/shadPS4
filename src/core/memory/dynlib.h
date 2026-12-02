@@ -164,7 +164,9 @@ struct RelData {
     u64 symbol_table_total_size = 0;
     u64 symbol_table_entries_size = 0;
 
+    bool has_init = false;
     u64 init_virtual_addr = 0;
+    bool has_fini = false;
     u64 fini_virtual_addr = 0;
     u64 pltgot_virtual_addr = 0;
     u64 init_array_virtual_addr = 0;
@@ -333,7 +335,7 @@ public:
 
     void LoadRelocate(bool startup = false);
     s32 LoadStartModule(const std::filesystem::path& path, u64 args, const void* argp, int* result,
-                        s32* out_error = nullptr, bool is_sysmodule = false);
+                        s32* out_error = nullptr, bool is_sysmodule = false, u32 flags = 0);
     s32 StopUnloadModule(s32 handle, u64 args, const void* argp, int* result);
     LibraryInfo* GetLibByAddr(VAddr address, u32 flags = 0);
     LibraryInfo* FindObjByHandle(s32 handle);
@@ -403,11 +405,57 @@ private:
                                   size_t size) const;
 };
 
-struct Proc {
-    DynlibsInfo p_dynlib;
-    Libraries::Kernel::Thread main_thread{Libraries::Kernel::ThrStackInitial};
+struct SysmoduleState {
+    s32 handle{-1};
+    s32 is_loaded{0};
 };
 
+struct Proc {
+    s32 pid{100};
+    s32 ppid{38};
+    s32 app_id{0x60000001};
+    s32 process_type{0};
+    u32 compiled_sdk_version{0};
+    std::string process_name{"eboot.bin"};
+    std::string cusa_name{};
+    s32 has_param_sfo{1};
+    bool has_custom_app_info{false};
+    std::array<u8, 0x48> raw_app_info{};
+    void PS4_SYSV_ABI (*thread_dtor)(){};
+    std::vector<std::string> entry_args{};
+    EntryParams entry_params{};
+    DynlibsInfo p_dynlib;
+    Libraries::Kernel::Thread main_thread{Libraries::Kernel::ThrStackInitial};
+    std::mutex sysmodules_mutex;
+    std::unordered_map<u32, SysmoduleState> sysmodules;
+    s32 next_sysmodule_stub_handle{100};
+    std::mutex state_mutex;
+    std::condition_variable exit_cv;
+    bool exited{false};
+    s32 exit_status{0};
+};
+
+Proc& PrimaryProc();
 Proc& CurProc();
+Proc* TryCurProc();
+void SetCurProc(Proc* proc);
+
+class ScopedCurProc {
+public:
+    explicit ScopedCurProc(Proc* next);
+    ~ScopedCurProc();
+    ScopedCurProc(const ScopedCurProc&) = delete;
+    ScopedCurProc& operator=(const ScopedCurProc&) = delete;
+
+private:
+    Proc* prev_;
+};
+
+std::shared_ptr<Proc> CreateProc(s32 ppid, s32 app_id, s32 process_type, std::string name);
+std::shared_ptr<Proc> FindProc(s32 pid);
+std::shared_ptr<Proc> FindProcByAppId(s32 app_id);
+std::vector<std::shared_ptr<Proc>> ListProcs();
+void MarkProcExited(s32 pid, s32 exit_code);
+s32 ReapChildProc(s32 parent_pid, s32 target_pid, s32 options, s32* status_out);
 
 } // namespace Core

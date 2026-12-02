@@ -58,9 +58,167 @@ LibraryInfo::~LibraryInfo() {
     }
 }
 
+namespace {
+
+constexpr s32 InitialPrimaryPid = 100;
+constexpr s32 InitialChildPid = 101;
+constexpr s32 PosixWnohang = 1;
+
+std::mutex g_proc_mutex;
+s32 g_next_pid = InitialChildPid;
+std::unordered_map<s32, std::shared_ptr<Proc>> g_procs_by_pid;
+Proc* g_primary_proc_ptr = nullptr;
+thread_local Proc* g_tls_cur_proc = nullptr;
+
+std::shared_ptr<Proc>& PrimaryProcHolder() {
+    static std::shared_ptr<Proc> primary = [] {
+        auto proc = std::make_shared<Proc>();
+        proc->pid = InitialPrimaryPid;
+        g_primary_proc_ptr = proc.get();
+        std::scoped_lock lk{g_proc_mutex};
+        g_procs_by_pid.emplace(proc->pid, proc);
+        return proc;
+    }();
+    return primary;
+}
+
+} // namespace
+
+Proc& PrimaryProc() {
+    return *PrimaryProcHolder();
+}
+
 Proc& CurProc() {
-    static Proc process;
-    return process;
+    if (g_tls_cur_proc != nullptr) {
+        return *g_tls_cur_proc;
+    }
+    return PrimaryProc();
+}
+
+Proc* TryCurProc() {
+    return g_tls_cur_proc != nullptr ? g_tls_cur_proc : g_primary_proc_ptr;
+}
+
+void SetCurProc(Proc* proc) {
+    g_tls_cur_proc = proc;
+}
+
+ScopedCurProc::ScopedCurProc(Proc* next) : prev_{g_tls_cur_proc} {
+    g_tls_cur_proc = next;
+}
+
+ScopedCurProc::~ScopedCurProc() {
+    g_tls_cur_proc = prev_;
+}
+
+std::shared_ptr<Proc> CreateProc(s32 ppid, s32 app_id, s32 process_type, std::string name) {
+    PrimaryProcHolder();
+    auto proc = std::make_shared<Proc>();
+    std::scoped_lock lk{g_proc_mutex};
+    while (g_next_pid == InitialPrimaryPid || g_procs_by_pid.contains(g_next_pid)) {
+        ++g_next_pid;
+        if (g_next_pid >= 100000) {
+            g_next_pid = InitialChildPid;
+        }
+    }
+    proc->pid = g_next_pid++;
+    proc->ppid = ppid;
+    proc->app_id = app_id;
+    proc->process_type = process_type;
+    if (!name.empty()) {
+        proc->process_name = std::move(name);
+    }
+    g_procs_by_pid.emplace(proc->pid, proc);
+    return proc;
+}
+
+std::shared_ptr<Proc> FindProc(s32 pid) {
+    PrimaryProcHolder();
+    std::scoped_lock lk{g_proc_mutex};
+    const auto it = g_procs_by_pid.find(pid);
+    return it != g_procs_by_pid.end() ? it->second : nullptr;
+}
+
+std::shared_ptr<Proc> FindProcByAppId(s32 app_id) {
+    PrimaryProcHolder();
+    std::scoped_lock lk{g_proc_mutex};
+    for (const auto& [pid, proc] : g_procs_by_pid) {
+        if (proc->app_id == app_id) {
+            return proc;
+        }
+    }
+    return nullptr;
+}
+
+std::vector<std::shared_ptr<Proc>> ListProcs() {
+    PrimaryProcHolder();
+    std::scoped_lock lk{g_proc_mutex};
+    std::vector<std::shared_ptr<Proc>> result;
+    result.reserve(g_procs_by_pid.size());
+    for (const auto& [pid, proc] : g_procs_by_pid) {
+        result.push_back(proc);
+    }
+    return result;
+}
+
+void MarkProcExited(s32 pid, s32 exit_code) {
+    auto proc = FindProc(pid);
+    if (!proc) {
+        return;
+    }
+    {
+        std::scoped_lock lk{proc->state_mutex};
+        proc->exited = true;
+        proc->exit_status = exit_code;
+    }
+    proc->exit_cv.notify_all();
+}
+
+s32 ReapChildProc(s32 parent_pid, s32 target_pid, s32 options, s32* status_out) {
+    auto matches_target = [&](const std::shared_ptr<Proc>& proc) -> bool {
+        if (proc->ppid != parent_pid) {
+            return false;
+        }
+        return target_pid == -1 || target_pid == 0 || proc->pid == target_pid;
+    };
+
+    for (;;) {
+        std::shared_ptr<Proc> candidate;
+        std::shared_ptr<Proc> exited_child;
+        {
+            std::scoped_lock lk{g_proc_mutex};
+            for (const auto& [pid, proc] : g_procs_by_pid) {
+                if (!matches_target(proc)) {
+                    continue;
+                }
+                std::scoped_lock slk{proc->state_mutex};
+                if (proc->exited) {
+                    exited_child = proc;
+                    break;
+                }
+                if (!candidate) {
+                    candidate = proc;
+                }
+            }
+            if (exited_child) {
+                g_procs_by_pid.erase(exited_child->pid);
+            }
+        }
+        if (exited_child) {
+            if (status_out != nullptr) {
+                *status_out = (exited_child->exit_status & 0xff) << 8;
+            }
+            return exited_child->pid;
+        }
+        if (!candidate) {
+            return -1;
+        }
+        if ((options & PosixWnohang) != 0) {
+            return 0;
+        }
+        std::unique_lock slk{candidate->state_mutex};
+        candidate->exit_cv.wait(slk, [&] { return candidate->exited; });
+    }
 }
 
 DynlibsInfo::DynlibsInfo() : p_vmspace{Memory::Instance()} {}
@@ -388,7 +546,7 @@ void DynlibsInfo::LoadDependencies(LibraryInfo& obj, std::unordered_set<std::str
 }
 
 s32 DynlibsInfo::LoadStartModule(const std::filesystem::path& path, u64 args, const void* argp,
-                                 int* result, s32* out_error, bool is_sysmodule) {
+                                 int* result, s32* out_error, bool is_sysmodule, u32 flags) {
     const auto set_err = [out_error](s32 err) {
         if (out_error) {
             *out_error = err;
@@ -402,16 +560,15 @@ s32 DynlibsInfo::LoadStartModule(const std::filesystem::path& path, u64 args, co
         return -1;
     }
     if (needs_init) {
-        const auto status = obj->CallInit(args, argp, obj->GetProcParam<void*>());
+        const auto status = obj->CallInit(args, argp, Dlsym(obj->id, "BaOKcng8g88"));
         if (result) {
             *result = status;
         }
         s32 sdk_ver = 0;
         Libraries::Kernel::sceKernelGetCompiledSdkVersion(&sdk_ver);
         if (status < 0 && sdk_ver >= 0x02000000) {
-            obj->CallFini(0, nullptr, nullptr);
+            obj->CallFini(0, nullptr, Dlsym(obj->id, "KpDMrPHvt3Q"));
             std::vector<s32> deps;
-            const s32 fail_id = obj->id;
             {
                 std::scoped_lock lock{sx_bind};
                 obj->is_initializing = false;
@@ -421,10 +578,11 @@ s32 DynlibsInfo::LoadStartModule(const std::filesystem::path& path, u64 args, co
             for (const s32 dep : deps) {
                 StopUnloadModule(dep, 0, nullptr, nullptr);
             }
-            const s32 ret_err = (sdk_ver < static_cast<s32>(Common::ElfInfo::FW_1150))
-                                    ? ORBIS_KERNEL_ERROR_EINVAL
-                                    : ORBIS_KERNEL_ERROR_ESTART;
-            (void)fail_id;
+            const bool sysmodule_flag = is_sysmodule || (flags & 0x10000) != 0;
+            const s32 ret_err =
+                (!sysmodule_flag && sdk_ver < static_cast<s32>(Common::ElfInfo::FW_1150))
+                    ? ORBIS_KERNEL_ERROR_EINVAL
+                    : ORBIS_KERNEL_ERROR_ESTART;
             set_err(ret_err);
             return -1;
         }
@@ -461,7 +619,7 @@ s32 DynlibsInfo::StopUnloadModule(s32 handle, u64 args, const void* argp, int* r
         }
     }
 
-    const s32 stop_ret = obj->CallFini(args, argp, nullptr);
+    const s32 stop_ret = obj->CallFini(args, argp, Dlsym(obj->id, "KpDMrPHvt3Q"));
     if (result) {
         *result = stop_ret;
     }
@@ -637,6 +795,10 @@ void DynlibsInfo::LoadRelocate(bool startup) {
     RelocateObject(libprogram);
 }
 
+namespace {
+thread_local bool s_suppress_stub_log = false;
+}
+
 void DynlibsInfo::RelocateObject(LibraryInfo* root) {
     if (!root) {
         return;
@@ -647,12 +809,15 @@ void DynlibsInfo::RelocateObject(LibraryInfo* root) {
     }
 
     RelocateOneObject(*root);
+    const bool prev_suppress = s_suppress_stub_log;
+    s_suppress_stub_log = (root != libprogram);
     for (auto& entry : objects) {
         auto* object = &entry;
         if (object != root) {
             RelocateOneObject(*object);
         }
     }
+    s_suppress_stub_log = prev_suppress;
 
     ChangeRelroProtectionAll(MemoryProt::CpuRead);
 }
@@ -1263,8 +1428,10 @@ bool DynlibsInfo::ResolveHleSymbol(std::string_view name, Loader::SymbolType sym
         result.symbol.nidName = "Unknown !!!";
     }
     if (sr.library != "libc" && sr.library != "libSceFios2") {
-        LOG_WARNING(Core_Linker, "Stub resolved {} as {} (lib: {}, mod: {})", sr.name,
-                    result.symbol.nidName, sr.library, sr.module);
+        if (!s_suppress_stub_log) {
+            LOG_WARNING(Core_Linker, "Stub resolved {} as {} (lib: {}, mod: {})", sr.name,
+                        result.symbol.nidName, sr.library, sr.module);
+        }
     } else {
         if (sr.library == "libc" && result.symbol.nidName == "Need_sceLibc") {
             Libraries::SysModule::g_need_scelibc = true;
@@ -1581,7 +1748,7 @@ std::string LibraryInfo::ConvertRawSymbolStrToBase64(std::string_view symbol) {
 s32 LibraryInfo::CallInit(u64 args, const void* argp, void* param) {
     LOG_INFO(Core_Linker, "Module started : {}", name);
     is_started = true;
-    VAddr addr = rel_data.init_virtual_addr != 0 ? rel_data.init_virtual_addr + GetRelocBase() : 0;
+    VAddr addr = rel_data.has_init ? rel_data.init_virtual_addr + GetRelocBase() : 0;
     if (addr == 0) {
         auto& dl = CurProc().p_dynlib;
         if (void* start = dl.Dlsym(id, "BaOKcng8g88")) {
@@ -1599,7 +1766,7 @@ s32 LibraryInfo::CallFini(u64 args, const void* argp, void* param) {
         return 0;
     }
     is_started = false;
-    VAddr addr = rel_data.fini_virtual_addr != 0 ? rel_data.fini_virtual_addr + GetRelocBase() : 0;
+    VAddr addr = rel_data.has_fini ? rel_data.fini_virtual_addr + GetRelocBase() : 0;
     if (addr == 0) {
         auto& dl = CurProc().p_dynlib;
         if (void* stop = dl.Dlsym(id, "KpDMrPHvt3Q")) {
@@ -1688,9 +1855,11 @@ s32 DigestDynamic(LibraryInfo& obj) {
             rel_data.symbol_table_total_size = dyn->d_un.d_val;
             break;
         case DT_INIT:
+            rel_data.has_init = true;
             rel_data.init_virtual_addr = dyn->d_un.d_ptr;
             break;
         case DT_FINI:
+            rel_data.has_fini = true;
             rel_data.fini_virtual_addr = dyn->d_un.d_ptr;
             break;
         case DT_SCE_PLTGOT: // Offset of the global offset table.
@@ -1878,8 +2047,8 @@ OrbisKernelModuleInfoEx LibraryInfo::GetModuleInfoEx() const {
         .tls_size = tls.image_size,
         .tls_offset = tls.offset,
         .tls_align = tls.align,
-        .init_proc_addr = relocbase + rel_data.init_virtual_addr,
-        .fini_proc_addr = relocbase + rel_data.fini_virtual_addr,
+        .init_proc_addr = rel_data.has_init ? relocbase + rel_data.init_virtual_addr : 0,
+        .fini_proc_addr = rel_data.has_fini ? relocbase + rel_data.fini_virtual_addr : 0,
         .eh_frame_hdr_addr = relocbase + eh_frame_hdr_addr,
         .eh_frame_addr = relocbase + eh_frame_addr,
         .eh_frame_hdr_size = eh_frame_hdr_size,

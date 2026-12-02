@@ -22,6 +22,11 @@
 
 #define GLOBAL_PID 100
 
+namespace Core {
+struct Proc;
+struct DynlibsInfo;
+} // namespace Core
+
 namespace Core::Loader {
 class SymbolsResolver;
 }
@@ -345,6 +350,8 @@ struct HostThreadContext {
 
     SleepQueue* sleepqueue{nullptr};
     void* wchan{nullptr};
+    Core::Proc* owner_proc{nullptr};
+    Core::DynlibsInfo* tls_dl{nullptr};
 
     std::array<std::atomic<u32>, 128> pending_signal_counts{};
     std::array<std::atomic<u32>, 4> guest_sigmask{};

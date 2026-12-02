@@ -9,6 +9,7 @@
 #include "core/libraries/kernel/threads/pthread.h"
 #include "core/memory/address_space.h"
 #include "core/memory/dmem_map.h"
+#include "core/memory/dynlib.h"
 #include "core/memory/kernel.h"
 #include "core/memory/vm_map.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
@@ -564,7 +565,7 @@ s32 DmemManager::Protect(PAddr start, u64 size, s32 pid, u32 prot) {
     if (size == 0) {
         return ORBIS_OK;
     }
-    if (pid != 0 && pid != GLOBAL_PID) {
+    if (pid != 0 && !Core::FindProc(pid)) {
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
 
