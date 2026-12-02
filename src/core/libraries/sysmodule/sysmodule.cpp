@@ -50,7 +50,7 @@ s32 PS4_SYSV_ABI sceSysmoduleIsCalledFromSysModule(VAddr addr) {
 
 s32 PS4_SYSV_ABI sceSysmoduleIsCameraPreloaded() {
     LOG_TRACE(Lib_SysModule, "called");
-    return 1;
+    return 0;
 }
 
 s32 PS4_SYSV_ABI sceSysmoduleIsLoaded(OrbisSysModule id) {
@@ -100,13 +100,12 @@ s32 PS4_SYSV_ABI sceSysmoduleLoadModule(OrbisSysModule id) {
 }
 
 s32 PS4_SYSV_ABI sceSysmoduleLoadModuleByNameInternal(const char* module_name, u64 args,
-                                                      const void* argp, u32 flags, const void* pOpt,
-                                                      s32* pRes) {
+                                                      const void* argp, u32 flags, s32* pRes) {
     LOG_INFO(Lib_SysModule, "called, name = {}", module_name ? module_name : "<null>");
     if (module_name == nullptr) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
-    return loadModuleByNameInternal(module_name, args, argp, pOpt, pRes);
+    return loadModuleByNameInternal(module_name, args, argp, flags, pRes);
 }
 
 s32 PS4_SYSV_ABI sceSysmoduleLoadModuleInternal(OrbisSysModuleInternal id) {
@@ -161,15 +160,15 @@ s32 PS4_SYSV_ABI sceSysmoduleUnloadModule(OrbisSysModule id) {
 }
 
 s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleByNameInternal(s32 handle, u64 args, const void* argp,
-                                                        const void* pOpt, s32* pRes) {
+                                                        u32 flags, s32* pRes) {
     LOG_INFO(Lib_SysModule, "called, handle = {:#x}", handle);
-    return Kernel::sceKernelStopUnloadModule(handle, args, argp, 0, pOpt, pRes);
+    return Kernel::sceKernelStopUnloadModule(handle, args, argp, flags, nullptr, pRes);
 }
 
 s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleInternal(OrbisSysModuleInternal id) {
     LOG_INFO(Lib_SysModule, "called, id = {:#x}", id);
     if ((id & 0x7fffffff) == 0) {
-        return ORBIS_SYSMODULE_INVALID_ID;
+        return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
     if (id == 0x80000039) {
         return unloadModule(id, 0, nullptr, nullptr, true);
@@ -184,7 +183,7 @@ s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleInternalWithArg(OrbisSysModuleInternal 
                                                          s32* res_out) {
     LOG_INFO(Lib_SysModule, "called, id = {:#x}, flags = {:#x}", id, flags);
     if ((id & 0x7fffffff) == 0 || flags != 0) {
-        return ORBIS_SYSMODULE_INVALID_ID;
+        return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
 
     std::scoped_lock lk{g_mutex};
