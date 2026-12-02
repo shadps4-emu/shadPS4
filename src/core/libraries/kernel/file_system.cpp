@@ -1036,7 +1036,7 @@ s32 PS4_SYSV_ABI posix_mkdir(const char* path, u16 mode) {
     const auto dir_name = mnt->GetHostPath(sanitized_path, &ro);
     LOG_INFO(Kernel_Fs, "path = {} -> host = {}", path, dir_name.string());
 
-    if (mnt->Exists(sanitized_path)) {
+    if (mnt->Exists(sanitized_path) || mnt->IsDirectory(sanitized_path)) {
         *__Error() = POSIX_EEXIST;
         return -1;
     }
@@ -2994,6 +2994,7 @@ void RegisterFileSystem(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("c7ZnT7V1B98", "libScePosix", 1, "libkernel", posix_rmdir);
     LIB_FUNCTION("c7ZnT7V1B98", "libkernel", 1, "libkernel", posix_rmdir);
     LIB_FUNCTION("naInUjYt3so", "libkernel", 1, "libkernel", sceKernelRmdir);
+    LIB_FUNCTION("8vE6Z6VEYyk", "libkernel", 1, "libkernel", posix_access);
     LIB_FUNCTION("8vE6Z6VEYyk", "libkernel_psmkit", 1, "libkernel", posix_access);
     LIB_FUNCTION("6mMQ1MSPW-Q", "libkernel", 1, "libkernel", posix_chdir);
     LIB_FUNCTION("6mMQ1MSPW-Q", "libkernel_psmkit", 1, "libkernel", posix_chdir);

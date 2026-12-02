@@ -499,7 +499,7 @@ bool MntPoints::Exists(std::string_view guest_path) {
     if (!corrected) {
         return false;
     }
-    if (*corrected == "/") {
+    if (*corrected == "/" || !CollectChildMountSegments(*corrected).empty()) {
         return true;
     }
     const auto mount = GetMount(*corrected);
@@ -520,7 +520,7 @@ bool MntPoints::IsDirectory(std::string_view guest_path) {
     if (!corrected) {
         return false;
     }
-    if (*corrected == "/") {
+    if (*corrected == "/" || !CollectChildMountSegments(*corrected).empty()) {
         return true;
     }
     const auto mount = GetMount(*corrected);
