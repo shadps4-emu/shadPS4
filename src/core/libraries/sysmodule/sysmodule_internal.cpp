@@ -6,6 +6,7 @@
 #include "common/logging/log.h"
 #include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
+#include "core/libraries/audiodec/audiodec.h"
 #include "core/libraries/avplayer/avplayer.h"
 #include "core/libraries/disc_map/disc_map.h"
 #include "core/libraries/font/font.h"
@@ -34,21 +35,21 @@ bool g_need_scelibc = false, g_need_fios2 = false;
 
 s32 getModuleHandle(s32 id, s32* handle) {
     if (id == 0) {
-        return ORBIS_SYSMODULE_INVALID_ID;
+        return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
     for (OrbisSysmoduleModuleInternal mod : g_modules_array) {
         if (mod.id != id) {
             continue;
         }
         if (mod.is_loaded < 1) {
-            return ORBIS_SYSMODULE_NOT_LOADED;
+            return ORBIS_SYSMODULE_ERROR_UNLOADED;
         }
         if (handle != nullptr) {
             *handle = mod.handle;
         }
         return ORBIS_OK;
     }
-    return ORBIS_SYSMODULE_INVALID_ID;
+    return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
 }
 
 bool shouldHideName(const char* module_name) {
@@ -92,7 +93,7 @@ bool isDebugModule(s32 id) {
 
 u32 validateModuleId(s32 id) {
     if ((id & 0x7fffffff) == 0) {
-        return ORBIS_SYSMODULE_INVALID_ID;
+        return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
 
     s32 sdk_ver = 0;
@@ -101,22 +102,22 @@ u32 validateModuleId(s32 id) {
 
     // libSceGameCustomDialog isn't loadable on SDK >= 7.50
     if (id == 0xb8 && sdk_ver >= Common::ElfInfo::FW_750) {
-        return ORBIS_SYSMODULE_INVALID_ID;
+        return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
 
     // libSceNpSnsFacebookDialog isn't loadable on SDK >= 7.00
     if (id == 0xb0 && sdk_ver >= Common::ElfInfo::FW_700) {
-        return ORBIS_SYSMODULE_INVALID_ID;
+        return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
 
     // libSceJson isn't loadable on SDK >= 3.00
     if (id == 0x80 && sdk_ver >= Common::ElfInfo::FW_300) {
-        return ORBIS_SYSMODULE_INVALID_ID;
+        return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
 
     // Cannot load debug modules on retail hardware.
     if (isDebugModule(id) && !EmulatorSettings.IsDevKit()) {
-        return ORBIS_SYSMODULE_INVALID_ID;
+        return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
 
     return ORBIS_OK;
@@ -228,7 +229,7 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
              {"libSceJson2.sprx", nullptr},
              {"libSceCesCs.sprx", nullptr},
              {"libSceAt9Enc.sprx", nullptr},
-             {"libSceAudiodec.sprx", nullptr},
+             {"libSceAudiodec.sprx", &Libraries::Audiodec::RegisterLib},
              {"libSceAudiodecCpu.sprx", nullptr},
              {"libSceAudiodecCpuDdp.sprx", nullptr},
              {"libSceAudiodecCpuM4aac.sprx", nullptr},
@@ -310,13 +311,12 @@ s32 loadModule(s32 id, s32 argc, const void* argv, s32* res_out) {
         }
     }
     if (requested_module.id != id || requested_module.id == 0) {
-        return ORBIS_SYSMODULE_INVALID_ID;
+        return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
 
     // Every module has a pointer to an array of indexes to modules that need loading.
     if (requested_module.to_load == nullptr) {
-        // Seems like ORBIS_SYSMODULE_LOCK_FAILED is a generic internal error.
-        return ORBIS_SYSMODULE_LOCK_FAILED;
+        return ORBIS_SYSMODULE_ERROR_FATAL;
     }
 
     LOG_INFO(Lib_SysModule, "Loading {}", requested_module.name);
@@ -374,12 +374,12 @@ s32 unloadModule(s32 id, s32 argc, const void* argv, s32* res_out, bool is_inter
 
     // If we failed to locate the module, return invalid id.
     if (mod.id != id || mod.id == 0) {
-        return ORBIS_SYSMODULE_INVALID_ID;
+        return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
 
     // If the module has no dependencies, then return an internal error.
     if (mod.num_to_load == 0 || mod.to_load == nullptr) {
-        return ORBIS_SYSMODULE_LOCK_FAILED;
+        return ORBIS_SYSMODULE_ERROR_FATAL;
     }
 
     // Unload the module and it's dependencies
@@ -393,7 +393,7 @@ s32 unloadModule(s32 id, s32 argc, const void* argv, s32* res_out, bool is_inter
 
         // If the module to unload is marked as unloaded, then return not loaded
         if (dep_mod.is_loaded == 0) {
-            return ORBIS_SYSMODULE_NOT_LOADED;
+            return ORBIS_SYSMODULE_ERROR_UNLOADED;
         }
 
         // By this point, all necessary checks are performed, decrement the load count.

@@ -21,7 +21,7 @@ static std::mutex g_mutex{};
 s32 PS4_SYSV_ABI sceSysmoduleGetModuleHandleInternal(OrbisSysModuleInternal id, s32* handle) {
     LOG_INFO(Lib_SysModule, "called");
     if ((id & 0x7fffffff) == 0) {
-        return ORBIS_SYSMODULE_INVALID_ID;
+        return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
 
     std::scoped_lock lk{g_mutex};
@@ -54,7 +54,7 @@ s32 PS4_SYSV_ABI sceSysmoduleIsCameraPreloaded() {
 
 s32 PS4_SYSV_ABI sceSysmoduleIsLoaded(OrbisSysModule id) {
     if (id == 0) {
-        return ORBIS_SYSMODULE_INVALID_ID;
+        return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
 
     std::scoped_lock lk{g_mutex};
@@ -63,7 +63,7 @@ s32 PS4_SYSV_ABI sceSysmoduleIsLoaded(OrbisSysModule id) {
 
 s32 PS4_SYSV_ABI sceSysmoduleIsLoadedInternal(OrbisSysModuleInternal id) {
     if ((id & 0x7fffffff) == 0) {
-        return ORBIS_SYSMODULE_INVALID_ID;
+        return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
 
     std::scoped_lock lk{g_mutex};
@@ -127,7 +127,7 @@ s32 PS4_SYSV_ABI sceSysmoduleLoadModuleInternalWithArg(OrbisSysModuleInternal id
     }
 
     if (unk != 0) {
-        return ORBIS_SYSMODULE_INVALID_ID;
+        return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
 
     std::scoped_lock lk{g_mutex};
@@ -147,7 +147,7 @@ s32 PS4_SYSV_ABI sceSysmodulePreloadModuleForLibkernel() {
 s32 PS4_SYSV_ABI sceSysmoduleUnloadModule(OrbisSysModule id) {
     LOG_ERROR(Lib_SysModule, "(STUBBED) called, id = {:#x}", id);
     if (id == 0) {
-        return ORBIS_SYSMODULE_INVALID_ID;
+        return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
 
     std::scoped_lock lk{g_mutex};

@@ -781,7 +781,7 @@ s32 PS4_SYSV_ABI Func_358DBF818A3D8A12() {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_5CCBADA76FE8F40E() {
+s32 PS4_SYSV_ABI sceHmdInternalCommonDlgSetVr2dEnable() {
     LOG_ERROR(Lib_Hmd, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -808,12 +808,12 @@ s32 PS4_SYSV_ABI Func_69383B2B4E3AEABF(s32 handle, void* data, s32 unk) {
     return ORBIS_HMD_ERROR_DEVICE_DISCONNECTED;
 }
 
-s32 PS4_SYSV_ABI Func_791560C32F4F6D68() {
+s32 PS4_SYSV_ABI sceHmdInternalCommonDlgMiniAppSetVr2dEnable() {
     LOG_ERROR(Lib_Hmd, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_7C955961EA85B6D3() {
+s32 PS4_SYSV_ABI sceHmdSetVr2dEnable() {
     LOG_ERROR(Lib_Hmd, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -828,7 +828,7 @@ s32 PS4_SYSV_ABI Func_9A276E739E54EEAF() {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_9E501994E289CBE7() {
+s32 PS4_SYSV_ABI sceHmdInternalSetTVOutputSource() {
     // Stubbed on real hardware.
     return ORBIS_OK;
 }
@@ -858,7 +858,7 @@ s32 PS4_SYSV_ABI Func_FC193BD653F2AF2E() {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_FF2E0E53015FE231() {
+s32 PS4_SYSV_ABI sceHmdInternalGetHmuOledPanelVersion() {
     LOG_ERROR(Lib_Hmd, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -1008,19 +1008,20 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("z-RMILqP6tE", "libSceHmd", 1, "libSceHmd", sceHmdTerminate);
     LIB_FUNCTION("IC0NGmh-zS8", "libSceHmd", 1, "libSceHmd", Func_202D0D1A687FCD2F);
     LIB_FUNCTION("NY2-gYo9ihI", "libSceHmd", 1, "libSceHmd", Func_358DBF818A3D8A12);
-    LIB_FUNCTION("XMutp2-o9A4", "libSceHmd", 1, "libSceHmd", Func_5CCBADA76FE8F40E);
+    LIB_FUNCTION("XMutp2-o9A4", "libSceHmd", 1, "libSceHmd", sceHmdInternalCommonDlgSetVr2dEnable);
     LIB_FUNCTION("Y9QDFn3AjPA", "libSceHmd", 1, "libSceHmd", Func_63D403167DC08CF0);
-    LIB_FUNCTION("eRVgwy9PbWg", "libSceHmd", 1, "libSceHmd", Func_791560C32F4F6D68);
-    LIB_FUNCTION("fJVZYeqFttM", "libSceHmd", 1, "libSceHmd", Func_7C955961EA85B6D3);
+    LIB_FUNCTION("eRVgwy9PbWg", "libSceHmd", 1, "libSceHmd",
+                 sceHmdInternalCommonDlgMiniAppSetVr2dEnable);
+    LIB_FUNCTION("fJVZYeqFttM", "libSceHmd", 1, "libSceHmd", sceHmdSetVr2dEnable);
     LIB_FUNCTION("mVIneDkja6c", "libSceHmd", 1, "libSceHmd", Func_9952277839236BA7);
     LIB_FUNCTION("miduc55U7q8", "libSceHmd", 1, "libSceHmd", Func_9A276E739E54EEAF);
-    LIB_FUNCTION("nlAZlOKJy+c", "libSceHmd", 1, "libSceHmd", Func_9E501994E289CBE7);
+    LIB_FUNCTION("nlAZlOKJy+c", "libSceHmd", 1, "libSceHmd", sceHmdInternalSetTVOutputSource);
     LIB_FUNCTION("ox9NqLO9LhI", "libSceHmd", 1, "libSceHmd", Func_A31F4DA8B3BD2E12);
     LIB_FUNCTION("qS18I6w2SZM", "libSceHmd", 1, "libSceHmd", Func_A92D7C23AC364993);
     LIB_FUNCTION("rczCXLh2-b4", "libSceHmd", 1, "libSceHmd", Func_ADCCC25CB876FDBE);
     LIB_FUNCTION("sWZSZB-mnw4", "libSceHmd", 1, "libSceHmd", Func_B16652641FE69F0E);
     LIB_FUNCTION("-Bk71lPyry4", "libSceHmd", 1, "libSceHmd", Func_FC193BD653F2AF2E);
-    LIB_FUNCTION("-y4OUwFf4jE", "libSceHmd", 1, "libSceHmd", Func_FF2E0E53015FE231);
+    LIB_FUNCTION("-y4OUwFf4jE", "libSceHmd", 1, "libSceHmd", sceHmdInternalGetHmuOledPanelVersion);
 
     RegisterDistortion(sym);
     RegisterReprojection(sym);
