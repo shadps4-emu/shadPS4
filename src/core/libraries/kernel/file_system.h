@@ -6,8 +6,8 @@
 #include "common/types.h"
 #include "core/libraries/kernel/time.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Kernel {
@@ -200,6 +200,6 @@ s32 PS4_SYSV_ABI posix_flock(s32 fd, s32 operation);
 s32 PS4_SYSV_ABI sceKernelFlock(s32 fd, s32 operation);
 void PS4_SYSV_ABI posix_sync();
 void PS4_SYSV_ABI sceKernelSync();
-void RegisterFileSystem(Core::Loader::SymbolsResolver* sym);
+void RegisterFileSystem(HleModuleDefinition& module);
 
 } // namespace Libraries::Kernel

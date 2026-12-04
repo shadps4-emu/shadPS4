@@ -7,8 +7,8 @@
 #include "core/libraries/np/np_types.h"
 #include "core/libraries/system/userservice.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Np::NpAuth {
@@ -55,5 +55,5 @@ struct OrbisNpAuthGetIdTokenParameterA {
     const char* scope;
 };
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Np::NpAuth

@@ -372,7 +372,7 @@ public:
 
     void SetEndTime() {
         if (timeout != 0 && end_time == 0) {
-            end_time = Libraries::Kernel::sceKernelGetProcessTime() + timeout;
+            end_time = Core::GetGuestProcessTime() + timeout;
         }
     }
 
@@ -423,7 +423,7 @@ public:
     }
 
     void CheckTimeout() {
-        u64 time = Libraries::Kernel::sceKernelGetProcessTime();
+        u64 time = Core::GetGuestProcessTime();
         if (!expired && end_time != 0 && end_time < time) {
             expired = true;
             Abort();

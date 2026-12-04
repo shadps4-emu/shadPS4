@@ -4,7 +4,7 @@
 #include "common/debug.h"
 #include "core/debug_state.h"
 #include "core/emulator_settings.h"
-#include "core/memory/kernel.h"
+#include "core/kernel/kernel.h"
 #include "shader_recompiler/resource.h"
 #include "shader_recompiler/runtime_info.h"
 #include "video_core/amdgpu/liverpool.h"
@@ -839,6 +839,13 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, Shader::Backend::Binding
                 std::memset(data, 0, lds_size);
                 lds_buffer.Commit();
                 buffer_infos.emplace_back(lds_buffer.Handle(), offset, lds_size);
+            } else if (desc.buffer_type == Shader::BufferType::OrderedCountUtility) {
+                auto& ordered_count_buffer = buffer_cache.GetStreamBuffer();
+                const u32 scratch_size = OrderedCount::UtilityBufferSize;
+                const auto [data, offset] = ordered_count_buffer.Map(scratch_size, alignment);
+                std::memset(data, 0, scratch_size);
+                ordered_count_buffer.Commit();
+                buffer_infos.emplace_back(ordered_count_buffer.Handle(), offset, scratch_size);
             } else {
                 UNREACHABLE_MSG("Unexpected buffer type {}", u32(desc.buffer_type));
             }

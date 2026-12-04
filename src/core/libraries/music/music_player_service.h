@@ -5,8 +5,8 @@
 
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::MusicPlayerService {
@@ -59,7 +59,7 @@ static_assert(offsetof(OrbisMusicPlayerUsbDeviceInfo, serial_number) == 0x04);
 static_assert(offsetof(OrbisMusicPlayerUsbDeviceInfo, serial_number_len) == 0x108);
 static_assert(sizeof(OrbisMusicPlayerUsbDeviceInfo) == 0x110);
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 
 bool IsBgmPlaying();
 
