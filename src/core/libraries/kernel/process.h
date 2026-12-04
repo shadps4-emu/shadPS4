@@ -5,9 +5,15 @@
 
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
+namespace Core {
+struct LibraryInfo;
+s32 IsGuestNeoMode();
+s32 GetGuestCompiledSdkVersion();
+struct Proc;
+} // namespace Core
 
 namespace Libraries::Kernel {
 
@@ -32,6 +38,11 @@ s32 PS4_SYSV_ABI sceKernelIsAuthenticNeo();
 s32 PS4_SYSV_ABI sceKernelSwitchToNeoMode(u32 flags);
 
 s32 PS4_SYSV_ABI sceKernelGetCompiledSdkVersion(s32* ver);
+s32 PS4_SYSV_ABI sceKernelLoadStartModule(const char* moduleFileName, u64 args, const void* argp,
+                                          u32 flags, const void* pOpt, s32* pRes);
+s32 PS4_SYSV_ABI sceKernelLoadStartModuleForSysmodule(const char* moduleFileName, u64 args,
+                                                      const void* argp, u32 flags, const void* pOpt,
+                                                      s32* pRes);
 
 s32 PS4_SYSV_ABI sceKernelGetModuleInfoForUnwind(VAddr addr, s32 flags,
                                                  OrbisModuleInfoForUnwind* info);
@@ -39,6 +50,7 @@ s32 PS4_SYSV_ABI sceKernelGetModuleInfoForUnwind(VAddr addr, s32 flags,
 s32 PS4_SYSV_ABI sceKernelStopUnloadModule(s32 handle, u64 args, const void* argp, u32 flags,
                                            const void* pOpt, s32* pRes);
 
-void RegisterProcess(Core::Loader::SymbolsResolver* sym);
+[[noreturn]] void HleProcessEntry(VAddr stack_base);
+void RegisterProcess(HleModuleDefinition& module);
 
 } // namespace Libraries::Kernel

@@ -22,12 +22,15 @@
 #endif
 
 #include "core/libraries/error_codes.h"
+#include "core/libraries/kernel/threads.h"
+#include "core/libraries/kernel/threads/pthread.h"
+#include "core/libraries/kernel/time.h"
+#include "core/libraries/libs.h"
 #include "core/libraries/net/net.h"
-#include "core/libraries/net/net_p2p.h"
 #include "core/libraries/net/net_error.h"
 #include "core/libraries/net/net_log.h"
+#include "core/libraries/net/net_p2p.h"
 #include "core/libraries/net/net_translate.h"
-#include "core/loader/symbols_resolver.h"
 #include "core/net/p2p_codec.h"
 
 using namespace Libraries::Net;
@@ -58,7 +61,28 @@ double Millis(std::chrono::steady_clock::time_point since) {
 
 class NetLib : public ::testing::Test {
 protected:
+    static void RegisterAndBindNetModule() {
+        static Libraries::HleModuleDefinition module{"libSceNet"};
+        module = Libraries::HleModuleDefinition{"libSceNet"};
+        RegisterLib(module);
+        for (auto& table : module.imports) {
+            for (auto& entry : table.entries) {
+                if (entry.nid == "Jmi+9w9u0E4") {
+                    *entry.target =
+                        reinterpret_cast<VAddr>(&Libraries::Kernel::posix_pthread_create_name_np);
+                } else if (entry.nid == "FJrT5LuUBAU") {
+                    *entry.target = reinterpret_cast<VAddr>(&Libraries::Kernel::posix_pthread_exit);
+                } else if (entry.nid == "h9CcP3J0oVM") {
+                    *entry.target = reinterpret_cast<VAddr>(&Libraries::Kernel::posix_pthread_join);
+                } else if (entry.nid == "1jfXLRVzisc") {
+                    *entry.target = reinterpret_cast<VAddr>(&Libraries::Kernel::sceKernelUsleep);
+                }
+            }
+        }
+    }
+
     static void SetUpTestSuite() {
+        RegisterAndBindNetModule();
         ASSERT_EQ(sceNetInit(), ORBIS_OK);
     }
     static void TearDownTestSuite() {
@@ -216,8 +240,7 @@ TEST_F(NetLib, InetPtonNtop) {
 }
 
 TEST_F(NetLib, RegisterLibRuns) {
-    Core::Loader::SymbolsResolver symbols;
-    RegisterLib(&symbols); // every NID registers without touching emulator state
+    RegisterAndBindNetModule(); // every NID registers without touching emulator state
 }
 
 // ---------------------------------------------------------------------------------------------

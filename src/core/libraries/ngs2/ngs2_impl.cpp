@@ -504,7 +504,8 @@ s32 CreateRack(const std::shared_ptr<System>& system, const RackConfig& config,
         BufferArena arena{buffer};
         rack->info = arena.Allocate<OrbisNgs2RackInfo>();
         rack->voices = arena.Allocate<Voice>(config.option.maxVoices);
-        if (config.type == RackType::Sampler || config.type == RackType::Mastering) {
+        if (config.type == RackType::Sampler || config.type == RackType::Effect ||
+            config.type == RackType::Mastering) {
             rack->runtime.resize(config.option.maxVoices);
         }
 
@@ -692,11 +693,21 @@ s32 ApplyVoiceParam(const HandleEntry& entry, const OrbisNgs2VoiceParamHeader& h
         if (param.port >= maxPorts || param.port >= runtime.ports.size()) {
             return ORBIS_NGS2_ERROR_INVALID_PORT_INDEX;
         }
-        if (param.destHandle && !FindHandle(param.destHandle, HandleType::Voice).rack) {
-            return ORBIS_NGS2_ERROR_INVALID_PATCH;
+        OrbisNgs2Handle resolvedDest = param.destHandle;
+        if (resolvedDest && !FindHandle(resolvedDest, HandleType::Voice).rack) {
+            const auto rackDest = FindHandle(resolvedDest, HandleType::Rack);
+            if (rackDest.rack && !rackDest.rack->runtime.empty()) {
+                const u32 idx =
+                    param.destInputId < rackDest.rack->runtime.size() ? param.destInputId : 0;
+                resolvedDest = rackDest.rack->voices[idx].handle;
+            } else {
+                return ORBIS_NGS2_ERROR_INVALID_PATCH;
+            }
         }
-        runtime.ports[param.port].destHandle = param.destHandle;
-        runtime.ports[param.port].destInputId = param.destInputId;
+        if (resolvedDest != 0) {
+            runtime.ports[param.port].destHandle = resolvedDest;
+            runtime.ports[param.port].destInputId = param.destInputId;
+        }
         return ORBIS_OK;
     }
     case VoiceParamId::Event: {
@@ -735,7 +746,41 @@ s32 ApplyVoiceParam(const HandleEntry& entry, const OrbisNgs2VoiceParamHeader& h
             return ORBIS_NGS2_ERROR_INVALID_VOICE_CONTROL_SIZE;
         }
         const auto& param = ParamAs<OrbisNgs2SamplerVoiceWaveformBlocksParam>(header);
-        return runtime.sampler.AddBlocks(param.data, param.numBlocks, param.aBlock);
+        return runtime.sampler.AddBlocks(param.data, param.numBlocks, param.aBlock, param.flags);
+    }
+    case VoiceParamId::SamplerPitch: {
+        if (rack.config.id != RackId::Sampler) {
+            return ORBIS_NGS2_ERROR_INVALID_VOICE_CONTROL_ID;
+        }
+        if (!sizeIs(sizeof(OrbisNgs2SamplerVoicePitchParam))) {
+            return ORBIS_NGS2_ERROR_INVALID_VOICE_CONTROL_SIZE;
+        }
+        runtime.sampler.SetPitch(ParamAs<OrbisNgs2SamplerVoicePitchParam>(header).ratio);
+        return ORBIS_OK;
+    }
+    case VoiceParamId::SubmixerSetup: {
+        if (rack.config.id != RackId::Submixer && rack.config.id != RackId::Reverb) {
+            return ORBIS_NGS2_ERROR_INVALID_VOICE_CONTROL_ID;
+        }
+        s32 result = ORBIS_NGS2_ERROR_INVALID_VOICE_CONTROL_SIZE;
+        if (rack.config.id == RackId::Submixer) {
+            if (!sizeIs(sizeof(OrbisNgs2SubmixerVoiceSetupParam))) {
+                return ORBIS_NGS2_ERROR_INVALID_VOICE_CONTROL_SIZE;
+            }
+            result = runtime.mastering.Setup(
+                ParamAs<OrbisNgs2SubmixerVoiceSetupParam>(header).numIoChannels);
+        } else {
+            if (!sizeIs(sizeof(OrbisNgs2ReverbVoiceSetupParam))) {
+                return ORBIS_NGS2_ERROR_INVALID_VOICE_CONTROL_SIZE;
+            }
+            result = runtime.mastering.Setup(
+                ParamAs<OrbisNgs2ReverbVoiceSetupParam>(header).numInputChannels);
+        }
+        if (result >= 0) {
+            ResetVoicePorts(rack, runtime);
+            state |= StateFlagInUse;
+        }
+        return result;
     }
     case VoiceParamId::MasteringSetup: {
         if (rack.config.id != RackId::Mastering) {
@@ -751,9 +796,21 @@ s32 ApplyVoiceParam(const HandleEntry& entry, const OrbisNgs2VoiceParamHeader& h
         }
         return result;
     }
+    case VoiceParamId::MasteringOutput: {
+        if (rack.config.id != RackId::Mastering) {
+            return ORBIS_NGS2_ERROR_INVALID_VOICE_CONTROL_ID;
+        }
+        if (!sizeIs(sizeof(OrbisNgs2MasteringVoiceOutputParam))) {
+            return ORBIS_NGS2_ERROR_INVALID_VOICE_CONTROL_SIZE;
+        }
+        runtime.mastering.outputId = ParamAs<OrbisNgs2MasteringVoiceOutputParam>(header).outputId;
+        return ORBIS_OK;
+    }
     default: {
         const u32 family = header.id & 0xF0000000;
         if ((family == 0x10000000 && rack.config.id == RackId::Sampler) ||
+            (family == 0x20000000 &&
+             (rack.config.id == RackId::Submixer || rack.config.id == RackId::Reverb)) ||
             (family == 0x30000000 && rack.config.id == RackId::Mastering)) {
             LOG_WARNING(Lib_Ngs2, "Unimplemented voice param id {:#x}", header.id);
             return ORBIS_OK;
@@ -765,6 +822,7 @@ s32 ApplyVoiceParam(const HandleEntry& entry, const OrbisNgs2VoiceParamHeader& h
 
 void RenderSystem(System& system, std::span<const OrbisNgs2RenderBufferInfo> buffers, u32 grain) {
     std::vector<std::shared_ptr<Rack>> samplerRacks;
+    std::vector<std::shared_ptr<Rack>> effectRacks;
     std::vector<std::shared_ptr<Rack>> masteringRacks;
     for (const auto handle : system.racks) {
         const auto entry = FindHandle(handle, HandleType::Rack);
@@ -773,8 +831,19 @@ void RenderSystem(System& system, std::span<const OrbisNgs2RenderBufferInfo> buf
         }
         if (entry.rack->config.id == RackId::Sampler) {
             samplerRacks.push_back(entry.rack);
+        } else if (entry.rack->config.id == RackId::Submixer ||
+                   entry.rack->config.id == RackId::Reverb) {
+            effectRacks.push_back(entry.rack);
         } else if (entry.rack->config.id == RackId::Mastering) {
             masteringRacks.push_back(entry.rack);
+        }
+    }
+
+    for (const auto& rack : effectRacks) {
+        for (auto& runtime : rack->runtime) {
+            if (runtime.mastering.IsSetup()) {
+                runtime.mastering.BeginGrain(grain);
+            }
         }
     }
 
@@ -785,6 +854,30 @@ void RenderSystem(System& system, std::span<const OrbisNgs2RenderBufferInfo> buf
             }
         }
     }
+
+    const auto mixToPorts = [grain](const VoiceRuntime& srcRuntime, std::span<const float> samples,
+                                    u32 srcChannels, auto&& acceptDest) {
+        for (const auto& port : srcRuntime.ports) {
+            if (!port.destHandle) {
+                continue;
+            }
+            const auto dest = FindHandle(port.destHandle, HandleType::Voice);
+            if (!dest.rack || !acceptDest(dest)) {
+                continue;
+            }
+            auto& target = dest.rack->runtime[dest.voiceIndex].mastering;
+            if (!target.IsSetup()) {
+                continue;
+            }
+
+            std::span<const float> matrix;
+            if (port.matrixId >= 0 &&
+                static_cast<size_t>(port.matrixId) < srcRuntime.matrices.size()) {
+                matrix = srcRuntime.matrices[port.matrixId];
+            }
+            target.Mix(samples, srcChannels, grain, port.volume, matrix);
+        }
+    };
 
     std::vector<float> voiceOutput;
     for (const auto& rack : samplerRacks) {
@@ -798,26 +891,36 @@ void RenderSystem(System& system, std::span<const OrbisNgs2RenderBufferInfo> buf
             voiceOutput.resize(static_cast<size_t>(grain) * channels);
             sampler.Render(voiceOutput, grain, system.info->sampleRate);
 
-            for (const auto& port : runtime.ports) {
-                if (!port.destHandle) {
-                    continue;
-                }
-                const auto dest = FindHandle(port.destHandle, HandleType::Voice);
-                if (!dest.rack || dest.rack->config.id != RackId::Mastering) {
-                    continue;
-                }
-                auto& mastering = dest.rack->runtime[dest.voiceIndex].mastering;
-                if (!mastering.IsSetup()) {
-                    continue;
-                }
+            mixToPorts(runtime, voiceOutput, channels, [](const HandleEntry& dest) {
+                const auto id = dest.rack->config.id;
+                return id == RackId::Mastering || id == RackId::Submixer || id == RackId::Reverb;
+            });
+        }
+    }
 
-                std::span<const float> matrix;
-                if (port.matrixId >= 0 &&
-                    static_cast<size_t>(port.matrixId) < runtime.matrices.size()) {
-                    matrix = runtime.matrices[port.matrixId];
-                }
-                mastering.Mix(voiceOutput, channels, grain, port.volume, matrix);
+    for (const auto& rack : effectRacks) {
+        for (u32 voiceIdx = 0; voiceIdx < rack->runtime.size(); ++voiceIdx) {
+            const auto& runtime = rack->runtime[voiceIdx];
+            if (!runtime.mastering.IsSetup() || !runtime.mastering.playing) {
+                continue;
             }
+            mixToPorts(runtime, runtime.mastering.Input(), runtime.mastering.NumInputChannels(),
+                       [&](const HandleEntry& dest) {
+                           const auto id = dest.rack->config.id;
+                           return (id == RackId::Submixer || id == RackId::Reverb) &&
+                                  (dest.rack.get() != rack.get() || dest.voiceIndex != voiceIdx);
+                       });
+        }
+    }
+
+    for (const auto& rack : effectRacks) {
+        for (const auto& runtime : rack->runtime) {
+            if (!runtime.mastering.IsSetup() || !runtime.mastering.playing) {
+                continue;
+            }
+            mixToPorts(
+                runtime, runtime.mastering.Input(), runtime.mastering.NumInputChannels(),
+                [](const HandleEntry& dest) { return dest.rack->config.id == RackId::Mastering; });
         }
     }
 
@@ -829,12 +932,16 @@ void RenderSystem(System& system, std::span<const OrbisNgs2RenderBufferInfo> buf
             if (!mastering.IsSetup() || !mastering.playing || buffers.empty()) {
                 continue;
             }
-            auto& out = output[0];
-            if (out.empty()) {
-                out.assign(static_cast<size_t>(grain) * buffers[0].numChannels, 0.0f);
+            const u32 bufIdx = mastering.outputId;
+            if (bufIdx >= buffers.size()) {
+                continue;
             }
-            mastering.Output(out, buffers[0].numChannels, grain);
-            written[0] = true;
+            auto& out = output[bufIdx];
+            if (out.empty()) {
+                out.assign(static_cast<size_t>(grain) * buffers[bufIdx].numChannels, 0.0f);
+            }
+            mastering.Output(out, buffers[bufIdx].numChannels, grain);
+            written[bufIdx] = true;
         }
     }
 

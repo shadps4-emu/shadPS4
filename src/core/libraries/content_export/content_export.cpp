@@ -44,13 +44,11 @@ s32 PS4_SYSV_ABI sceContentExportTerm() {
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("FzEWeYnAFlI", "libSceContentExport", 1, "libSceContentExport",
-                 sceContentExportInit);
-    LIB_FUNCTION("0GnN4QCgIfs", "libSceContentExport", 1, "libSceContentExport",
-                 sceContentExportInit2);
-    LIB_FUNCTION("+KDWny9Y-6k", "libSceContentExport", 1, "libSceContentExport",
-                 sceContentExportTerm);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceContentExport", 1, "libSceContentExport");
+    lib.Export<&sceContentExportInit>("FzEWeYnAFlI");
+    lib.Export<&sceContentExportInit2>("0GnN4QCgIfs");
+    lib.Export<&sceContentExportTerm>("+KDWny9Y-6k");
 }
 
 } // namespace Libraries::ContentExport

@@ -6,8 +6,8 @@
 #include <core/libraries/rtc/rtc.h>
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Np::NpTus {
@@ -658,5 +658,5 @@ s32 PS4_SYSV_ABI sceNpTusTryAndSetVariableVUserAsync(
     u64 resultVariableSize, void* option);
 s32 PS4_SYSV_ABI sceNpTusWaitAsync(int reqId, int* result);
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Np::NpTus

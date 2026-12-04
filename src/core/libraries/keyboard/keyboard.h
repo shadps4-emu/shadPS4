@@ -6,8 +6,8 @@
 #include <SDL3/SDL_events.h>
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Keyboard {
@@ -38,5 +38,5 @@ struct OrbisKeyboardKey2Char {
     char unk[8]; // zeros
 };
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Keyboard

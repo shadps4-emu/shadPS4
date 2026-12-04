@@ -6,8 +6,8 @@
 
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::UserService {
@@ -488,5 +488,5 @@ int PS4_SYSV_ABI Func_A6BDC9DFDAFD02B4();
 int PS4_SYSV_ABI Func_BB9491DFE6B4953C();
 int PS4_SYSV_ABI Func_D2B814603E7B4477();
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::UserService

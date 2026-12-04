@@ -7,7 +7,7 @@
 #include "common/string_util.h"
 #include "core/file_sys/backends/host_fs.h"
 #include "core/file_sys/fs.h"
-#include "core/memory/kernel.h"
+#include "core/kernel/kernel.h"
 
 namespace Core::FileSys {
 
