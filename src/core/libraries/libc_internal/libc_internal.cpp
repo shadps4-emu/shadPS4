@@ -7,6 +7,7 @@
 #include "core/libraries/error_codes.h"
 #include "core/libraries/libs.h"
 #include "libc_internal.h"
+#include "libc_internal_ctype.h"
 #include "libc_internal_io.h"
 #include "libc_internal_math.h"
 #include "libc_internal_memory.h"
@@ -17,6 +18,7 @@
 namespace Libraries::LibcInternal {
 
 void RegisterLib(Core::Loader::SymbolsResolver* sym) {
+    RegisterlibSceLibcInternalCtype(sym);
     RegisterlibSceLibcInternalMath(sym);
     RegisterlibSceLibcInternalStr(sym);
     RegisterlibSceLibcInternalMemory(sym);
