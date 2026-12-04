@@ -5,8 +5,8 @@
 
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::VrServiceDialog {
@@ -19,5 +19,5 @@ s32 PS4_SYSV_ABI sceVrServiceDialogOpen();
 s32 PS4_SYSV_ABI sceVrServiceDialogTerminate();
 s32 PS4_SYSV_ABI sceVrServiceDialogUpdateStatus();
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::VrServiceDialog

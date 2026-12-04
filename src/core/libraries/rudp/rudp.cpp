@@ -178,41 +178,42 @@ s32 PS4_SYSV_ABI sceRudpWrite() {
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("uQiK7fjU6y8", "libSceRudp", 1, "libSceRudp", sceRudpAccept);
-    LIB_FUNCTION("J-6d0WTjzMc", "libSceRudp", 1, "libSceRudp", sceRudpActivate);
-    LIB_FUNCTION("l4SLBpKUDK4", "libSceRudp", 1, "libSceRudp", sceRudpBind);
-    LIB_FUNCTION("CAbbX6BuQZ0", "libSceRudp", 1, "libSceRudp", sceRudpCreateContext);
-    LIB_FUNCTION("6PBNpsgyaxw", "libSceRudp", 1, "libSceRudp", sceRudpEnableInternalIOThread);
-    LIB_FUNCTION("fJ51weR1WAI", "libSceRudp", 1, "libSceRudp", sceRudpEnableInternalIOThread2);
-    LIB_FUNCTION("3hBvwqEwqj8", "libSceRudp", 1, "libSceRudp", sceRudpEnd);
-    LIB_FUNCTION("Ms0cLK8sTtE", "libSceRudp", 1, "libSceRudp", sceRudpFlush);
-    LIB_FUNCTION("wIJsiqY+BMk", "libSceRudp", 1, "libSceRudp", sceRudpGetContextStatus);
-    LIB_FUNCTION("2G7-vVz9SIg", "libSceRudp", 1, "libSceRudp", sceRudpGetLocalInfo);
-    LIB_FUNCTION("vfrL8gPlm2Y", "libSceRudp", 1, "libSceRudp", sceRudpGetMaxSegmentSize);
-    LIB_FUNCTION("Px0miD2LuW0", "libSceRudp", 1, "libSceRudp", sceRudpGetNumberOfPacketsToRead);
-    LIB_FUNCTION("mCQIhSmCP6o", "libSceRudp", 1, "libSceRudp", sceRudpGetOption);
-    LIB_FUNCTION("Qignjmfgha0", "libSceRudp", 1, "libSceRudp", sceRudpGetRemoteInfo);
-    LIB_FUNCTION("sAZqO2+5Qqo", "libSceRudp", 1, "libSceRudp", sceRudpGetSizeReadable);
-    LIB_FUNCTION("fRc1ahQppR4", "libSceRudp", 1, "libSceRudp", sceRudpGetSizeWritable);
-    LIB_FUNCTION("i3STzxuwPx0", "libSceRudp", 1, "libSceRudp", sceRudpGetStatus);
-    LIB_FUNCTION("amuBfI-AQc4", "libSceRudp", 1, "libSceRudp", sceRudpInit);
-    LIB_FUNCTION("szEVu+edXV4", "libSceRudp", 1, "libSceRudp", sceRudpInitiate);
-    LIB_FUNCTION("tYVWcWDnctE", "libSceRudp", 1, "libSceRudp", sceRudpListen);
-    LIB_FUNCTION("+BJ9svDmjYs", "libSceRudp", 1, "libSceRudp", sceRudpNetFlush);
-    LIB_FUNCTION("vPzJldDSxXc", "libSceRudp", 1, "libSceRudp", sceRudpNetReceived);
-    LIB_FUNCTION("yzeXuww-UWg", "libSceRudp", 1, "libSceRudp", sceRudpPollCancel);
-    LIB_FUNCTION("haMpc7TFx0A", "libSceRudp", 1, "libSceRudp", sceRudpPollControl);
-    LIB_FUNCTION("MVbmLASjn5M", "libSceRudp", 1, "libSceRudp", sceRudpPollCreate);
-    LIB_FUNCTION("LjwbHpEeW0A", "libSceRudp", 1, "libSceRudp", sceRudpPollDestroy);
-    LIB_FUNCTION("M6ggviwXpLs", "libSceRudp", 1, "libSceRudp", sceRudpPollWait);
-    LIB_FUNCTION("9U9m1YH0ScQ", "libSceRudp", 1, "libSceRudp", sceRudpProcessEvents);
-    LIB_FUNCTION("rZqWV3eXgOA", "libSceRudp", 1, "libSceRudp", sceRudpRead);
-    LIB_FUNCTION("SUEVes8gvmw", "libSceRudp", 1, "libSceRudp", sceRudpSetEventHandler);
-    LIB_FUNCTION("beAsSTVWVPQ", "libSceRudp", 1, "libSceRudp", sceRudpSetMaxSegmentSize);
-    LIB_FUNCTION("0yzYdZf0IwE", "libSceRudp", 1, "libSceRudp", sceRudpSetOption);
-    LIB_FUNCTION("OMYRTU0uc4w", "libSceRudp", 1, "libSceRudp", sceRudpTerminate);
-    LIB_FUNCTION("KaPL3fbTLCA", "libSceRudp", 1, "libSceRudp", sceRudpWrite);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceRudp", 1, "libSceRudp");
+    lib.Export<&sceRudpAccept>("uQiK7fjU6y8");
+    lib.Export<&sceRudpActivate>("J-6d0WTjzMc");
+    lib.Export<&sceRudpBind>("l4SLBpKUDK4");
+    lib.Export<&sceRudpCreateContext>("CAbbX6BuQZ0");
+    lib.Export<&sceRudpEnableInternalIOThread>("6PBNpsgyaxw");
+    lib.Export<&sceRudpEnableInternalIOThread2>("fJ51weR1WAI");
+    lib.Export<&sceRudpEnd>("3hBvwqEwqj8");
+    lib.Export<&sceRudpFlush>("Ms0cLK8sTtE");
+    lib.Export<&sceRudpGetContextStatus>("wIJsiqY+BMk");
+    lib.Export<&sceRudpGetLocalInfo>("2G7-vVz9SIg");
+    lib.Export<&sceRudpGetMaxSegmentSize>("vfrL8gPlm2Y");
+    lib.Export<&sceRudpGetNumberOfPacketsToRead>("Px0miD2LuW0");
+    lib.Export<&sceRudpGetOption>("mCQIhSmCP6o");
+    lib.Export<&sceRudpGetRemoteInfo>("Qignjmfgha0");
+    lib.Export<&sceRudpGetSizeReadable>("sAZqO2+5Qqo");
+    lib.Export<&sceRudpGetSizeWritable>("fRc1ahQppR4");
+    lib.Export<&sceRudpGetStatus>("i3STzxuwPx0");
+    lib.Export<&sceRudpInit>("amuBfI-AQc4");
+    lib.Export<&sceRudpInitiate>("szEVu+edXV4");
+    lib.Export<&sceRudpListen>("tYVWcWDnctE");
+    lib.Export<&sceRudpNetFlush>("+BJ9svDmjYs");
+    lib.Export<&sceRudpNetReceived>("vPzJldDSxXc");
+    lib.Export<&sceRudpPollCancel>("yzeXuww-UWg");
+    lib.Export<&sceRudpPollControl>("haMpc7TFx0A");
+    lib.Export<&sceRudpPollCreate>("MVbmLASjn5M");
+    lib.Export<&sceRudpPollDestroy>("LjwbHpEeW0A");
+    lib.Export<&sceRudpPollWait>("M6ggviwXpLs");
+    lib.Export<&sceRudpProcessEvents>("9U9m1YH0ScQ");
+    lib.Export<&sceRudpRead>("rZqWV3eXgOA");
+    lib.Export<&sceRudpSetEventHandler>("SUEVes8gvmw");
+    lib.Export<&sceRudpSetMaxSegmentSize>("beAsSTVWVPQ");
+    lib.Export<&sceRudpSetOption>("0yzYdZf0IwE");
+    lib.Export<&sceRudpTerminate>("OMYRTU0uc4w");
+    lib.Export<&sceRudpWrite>("KaPL3fbTLCA");
 };
 
 } // namespace Libraries::Rudp

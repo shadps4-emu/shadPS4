@@ -6,8 +6,8 @@
 #include <cstddef>
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Font {
@@ -771,5 +771,5 @@ s32 PS4_SYSV_ABI sceFontGraphicsTextureRefersSurface();
 s32 PS4_SYSV_ABI sceFontGraphicsCanvasStartDrawing();
 s32 PS4_SYSV_ABI sceFontGraphicsGetDrawingFrameHandle();
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Font

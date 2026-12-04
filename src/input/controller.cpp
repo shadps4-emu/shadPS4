@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <unordered_set>
@@ -12,9 +13,12 @@
 
 #include "common/logging/log.h"
 #include "core/emulator_settings.h"
+#include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/time.h"
+#include "core/libraries/system/notification_ui.h"
 #include "core/libraries/system/userservice.h"
 #include "core/user_settings.h"
+#include "imgui/renderer/imgui_core.h"
 #include "input/controller.h"
 
 namespace Input {
@@ -79,7 +83,7 @@ int GameController::ReadStates(State* states, int states_num) {
     if (states_num == 1) {
         // Retained history can make a later multi-sample read return up to 64 stale reports, so
         // mixed single- and multi-sample reads require dedicated tests.
-        states[0] = m_state;
+        states[0] = GuestStateLocked();
         return 1;
     }
 
@@ -94,15 +98,28 @@ int GameController::ReadStates(State* states, int states_num) {
     return read_count;
 }
 
+void GameController::ConsumeButtonsForGuest(OrbisPadButtonDataOffset buttons) {
+    std::lock_guard lock{m_state_mutex};
+    m_guest_consumed_buttons |= m_state.buttonsState & buttons;
+    if (True(buttons & OrbisPadButtonDataOffset::R2)) {
+        m_guest_consumed_right_trigger |=
+            True(m_state.buttonsState & OrbisPadButtonDataOffset::R2) ||
+            m_state.axes[std::to_underlying(Axis::TriggerRight)] != 0;
+    }
+}
+
 void GameController::Button(OrbisPadButtonDataOffset button, bool is_pressed) {
     std::lock_guard lock{m_state_mutex};
     m_state.OnButton(button, is_pressed);
+    if (!is_pressed) {
+        m_guest_consumed_buttons &= ~button;
+    }
     PushStateLocked();
 }
 
 void GameController::Axis(Input::Axis axis, int value, bool smooth) {
     std::lock_guard lock{m_state_mutex};
-    const u64 timestamp = Libraries::Kernel::sceKernelGetProcessTime();
+    const u64 timestamp = Core::GetGuestProcessTime();
     m_state.OnAxis(axis, value, timestamp, smooth);
     PushStateLocked(timestamp);
 }
@@ -135,7 +152,7 @@ void GameController::SetTouchpadState(int touch_index, bool touch_down, float x,
     }
 
     std::lock_guard lock{m_state_mutex};
-    const u64 timestamp = Libraries::Kernel::sceKernelGetProcessTime();
+    const u64 timestamp = Core::GetGuestProcessTime();
     const bool was_pressed = m_state.touchpad[0].state || m_state.touchpad[1].state;
     auto& touch = m_state.touchpad[touch_index];
     if (touch_down && !touch.state) {
@@ -177,6 +194,8 @@ void GameController::DisconnectController() {
 
     const u8 connected_count = m_state.connected_count;
     m_state = {};
+    m_guest_consumed_buttons = {};
+    m_guest_consumed_right_trigger = false;
     m_state.connected_count = connected_count;
     std::fill(gyro_buf, gyro_buf + 3, 0.0f);
     std::fill(accel_buf, accel_buf + 3, 0.0f);
@@ -201,18 +220,33 @@ void GameController::UpdateOrientationLocked(u64 timestamp) {
     m_last_orientation_update = timestamp;
 }
 
+State GameController::GuestStateLocked() const {
+    State state = m_state;
+    state.buttonsState &= ~m_guest_consumed_buttons;
+    if (m_guest_consumed_right_trigger) {
+        state.buttonsState &= ~OrbisPadButtonDataOffset::R2;
+        state.axes[std::to_underlying(Axis::TriggerRight)] = 0;
+    }
+    state.guest_intercepted = ImGui::Core::IsGamepadInputCaptured();
+    return state;
+}
+
 void GameController::PushStateLocked(u64 timestamp) {
     if (timestamp == 0) {
-        timestamp = Libraries::Kernel::sceKernelGetProcessTime();
+        timestamp = Core::GetGuestProcessTime();
     }
     m_state.UpdateAxisSmoothing(timestamp);
+    if (m_state.axes[std::to_underlying(Axis::TriggerRight)] == 0 &&
+        False(m_state.buttonsState & OrbisPadButtonDataOffset::R2)) {
+        m_guest_consumed_right_trigger = false;
+    }
     m_state.OnGyro(gyro_buf);
     m_state.OnAccel(accel_buf);
     UpdateOrientationLocked(timestamp);
     m_state.time = timestamp;
     m_state.touch_time_since_held_down =
         m_touch_down_timestamp == 0 ? 0 : timestamp - m_touch_down_timestamp;
-    m_states_queue.Push(m_state);
+    m_states_queue.Push(GuestStateLocked());
 }
 
 void GameController::SetLightBarRGB(u8 const r, u8 const g, u8 const b) {
@@ -261,13 +295,50 @@ void GameControllers::ResetLightbarColors() {
 
 bool GameController::SetVibration(u8 smallMotor, u8 largeMotor) {
     if (m_sdl_gamepad != nullptr) {
-        return SDL_RumbleGamepad(m_sdl_gamepad, (smallMotor / 255.0f) * 0xFFFF,
-                                 (largeMotor / 255.0f) * 0xFFFF, -1);
+        // SDL takes the low frequency motor first, which is the large one.
+        return SDL_RumbleGamepad(m_sdl_gamepad, (largeMotor / 255.0f) * 0xFFFF,
+                                 (smallMotor / 255.0f) * 0xFFFF, -1);
     }
     return true;
 }
 
 static bool is_first_check = true;
+
+static std::optional<Libraries::SystemNotification::BatteryStatus> MapSdlBatteryStatus(
+    SDL_Gamepad* pad) {
+    using BatteryStatus = Libraries::SystemNotification::BatteryStatus;
+    if (!pad) {
+        return BatteryStatus::NoCharge;
+    }
+    int percent = -1;
+    const SDL_PowerState power = SDL_GetGamepadPowerInfo(pad, &percent);
+    switch (power) {
+    case SDL_POWERSTATE_CHARGING:
+        return BatteryStatus::Charging;
+    case SDL_POWERSTATE_CHARGED:
+        return BatteryStatus::Level3;
+    case SDL_POWERSTATE_ON_BATTERY:
+        if (percent < 0) {
+            return BatteryStatus::NoCharge;
+        }
+        if (percent <= 15) {
+            return BatteryStatus::LowBlinking;
+        }
+        if (percent <= 40) {
+            return BatteryStatus::Level1;
+        }
+        if (percent <= 75) {
+            return BatteryStatus::Level2;
+        }
+        return BatteryStatus::Level3;
+    case SDL_POWERSTATE_NO_BATTERY:
+        return BatteryStatus::NoCharge;
+    case SDL_POWERSTATE_UNKNOWN:
+    case SDL_POWERSTATE_ERROR:
+    default:
+        return std::nullopt;
+    }
+}
 
 void GameControllers::TryOpenSDLControllers() {
     using namespace Libraries::UserService;
@@ -292,10 +363,24 @@ void GameControllers::TryOpenSDLControllers() {
                 }
             }
             if (!still_connected) {
+                const s32 disc_uid = controllers[i]->user_id;
+                const std::string dev_name =
+                    controllers[i]->m_pad_name.empty() ? "DUALSHOCK 4" : controllers[i]->m_pad_name;
+                controllers[i]->m_pad_name.clear();
+                controllers[i]->m_low_battery_notified = false;
+                controllers[i]->m_pending_handover_notif = false;
                 SDL_CloseGamepad(pad);
                 controllers[i]->DisconnectController();
                 controllers[i]->user_id = -1;
                 slot_taken[i] = false;
+                if (!is_first_check) {
+                    Libraries::Kernel::OrbisNotificationRequest req{};
+                    req.type = 3;
+                    req.msg_id = 0x005;
+                    req.user_id = disc_uid;
+                    std::snprintf(req.message, sizeof(req.message), "%s", dev_name.c_str());
+                    Libraries::Kernel::sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
+                }
             }
         }
     }
@@ -325,6 +410,18 @@ void GameControllers::TryOpenSDLControllers() {
                 c->user_id = u->user_id;
                 UserManagement.LoginUser(u, i + 1);
                 c->ConnectController(pad);
+                const char* raw_name = SDL_GetGamepadName(pad);
+                c->m_pad_name = raw_name ? raw_name : "DUALSHOCK 4";
+                if (const auto bat = MapSdlBatteryStatus(pad)) {
+                    c->m_pending_handover_notif = false;
+                    c->m_low_battery_notified =
+                        (*bat == Libraries::SystemNotification::BatteryStatus::LowBlinking);
+                    Libraries::SystemNotification::AddDeviceHandoverNotification(
+                        u->user_id, u->user_name, *bat);
+                } else {
+                    c->m_pending_handover_notif = true;
+                    c->m_connect_time = std::chrono::steady_clock::now();
+                }
                 if (EmulatorSettings.IsMotionControlsEnabled()) {
                     if (SDL_SetGamepadSensorEnabled(c->m_sdl_gamepad, SDL_SENSOR_GYRO, true)) {
                         const float poll_rate =
@@ -357,6 +454,74 @@ void GameControllers::TryOpenSDLControllers() {
         }
     }
     SDL_free(new_joysticks);
+}
+
+void GameControllers::OnGamepadBatteryEvent(SDL_JoystickID id) {
+    SDL_Gamepad* pad = SDL_GetGamepadFromID(id);
+    if (!pad) {
+        return;
+    }
+    for (int i = 0; i < 4; ++i) {
+        auto* c = controllers[i];
+        if (c->m_sdl_gamepad != pad) {
+            continue;
+        }
+        const auto bat = MapSdlBatteryStatus(pad);
+        if (!bat.has_value()) {
+            break;
+        }
+        if (c->m_pending_handover_notif) {
+            c->m_pending_handover_notif = false;
+            c->m_low_battery_notified =
+                (*bat == Libraries::SystemNotification::BatteryStatus::LowBlinking);
+            auto* u = UserManagement.GetUserByID(c->user_id);
+            Libraries::SystemNotification::AddDeviceHandoverNotification(
+                c->user_id, u ? u->user_name : "", *bat);
+            break;
+        }
+        Libraries::SystemNotification::UpdateDeviceBatteryStatus(c->user_id, *bat);
+        if (*bat == Libraries::SystemNotification::BatteryStatus::LowBlinking) {
+            if (!c->m_low_battery_notified) {
+                c->m_low_battery_notified = true;
+                Libraries::Kernel::OrbisNotificationRequest req{};
+                req.type = 3;
+                req.msg_id = 0x004;
+                req.user_id = c->user_id;
+                const std::string dev_name = c->m_pad_name.empty() ? "DUALSHOCK 4" : c->m_pad_name;
+                std::snprintf(req.message, sizeof(req.message), "%s", dev_name.c_str());
+                Libraries::Kernel::sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
+            }
+        } else if (*bat == Libraries::SystemNotification::BatteryStatus::Charging ||
+                   *bat == Libraries::SystemNotification::BatteryStatus::Level2 ||
+                   *bat == Libraries::SystemNotification::BatteryStatus::Level3) {
+            c->m_low_battery_notified = false;
+        }
+        break;
+    }
+}
+
+void GameControllers::FlushPendingNotifications() {
+    const auto now = std::chrono::steady_clock::now();
+    for (int i = 0; i < 4; ++i) {
+        auto* c = controllers[i];
+        if (!c->m_pending_handover_notif || !c->m_sdl_gamepad) {
+            continue;
+        }
+        if (const auto bat = MapSdlBatteryStatus(c->m_sdl_gamepad)) {
+            c->m_pending_handover_notif = false;
+            c->m_low_battery_notified =
+                (*bat == Libraries::SystemNotification::BatteryStatus::LowBlinking);
+            auto* u = UserManagement.GetUserByID(c->user_id);
+            Libraries::SystemNotification::AddDeviceHandoverNotification(
+                c->user_id, u ? u->user_name : "", *bat);
+        } else if (now - c->m_connect_time >= std::chrono::milliseconds(300)) {
+            c->m_pending_handover_notif = false;
+            auto* u = UserManagement.GetUserByID(c->user_id);
+            Libraries::SystemNotification::AddDeviceHandoverNotification(
+                c->user_id, u ? u->user_name : "",
+                Libraries::SystemNotification::BatteryStatus::NoCharge);
+        }
+    }
 }
 u8 GameControllers::GetGamepadIndexFromJoystickId(SDL_JoystickID id) {
     auto g = SDL_GetGamepadFromID(id);
