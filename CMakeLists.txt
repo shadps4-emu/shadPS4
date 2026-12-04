@@ -222,6 +222,27 @@ set_source_files_properties(src/dist/shadps4.rc PROPERTIES COMPILE_DEFINITIONS "
 set(APP_VERSION_NUM "${EMULATOR_VERSION_MAJOR}.${EMULATOR_VERSION_MINOR}.${EMULATOR_VERSION_PATCH}")
 set(APP_VERSION "${APP_VERSION_NUM} WIP")
 set(APP_IS_RELEASE false)
+
+# Canary builds
+set(APP_CANARY_VERSION "${CANARY_VERSION}")
+if (APP_CANARY_VERSION STREQUAL "")
+  execute_process(
+    COMMAND git log -1 --format=%s
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    OUTPUT_VARIABLE GIT_HEAD_SUBJECT
+    RESULT_VARIABLE GIT_HEAD_SUBJECT_RESULT
+    ERROR_QUIET
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+  )
+  if (GIT_HEAD_SUBJECT_RESULT EQUAL 0 AND GIT_HEAD_SUBJECT MATCHES "^Canary #([0-9]+)$")
+    set(APP_CANARY_VERSION "${CMAKE_MATCH_1}")
+  endif()
+endif()
+if (NOT APP_CANARY_VERSION STREQUAL "")
+  message(STATUS "Canary build #${APP_CANARY_VERSION}")
+  set(APP_VERSION "${APP_VERSION_NUM} Canary #${APP_CANARY_VERSION}")
+  set(ENABLE_UPDATER OFF)
+endif()
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/common/scm_rev.cpp.in" "${CMAKE_CURRENT_BINARY_DIR}/src/common/scm_rev.cpp" @ONLY)
 
 message("-- end git things, remote: ${GIT_REMOTE_NAME}, branch: ${GIT_BRANCH}, link: ${GIT_REMOTE_URL}")
