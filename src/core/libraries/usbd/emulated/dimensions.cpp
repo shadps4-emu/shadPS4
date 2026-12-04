@@ -5,10 +5,23 @@
 #include <mutex>
 #include <thread>
 #include "core/libraries/kernel/threads.h"
-#include "core/tls.h"
+#include "core/libraries/libs.h"
 #include "dimensions.h"
 
 namespace Libraries::Usbd {
+
+struct LibkernelImports {
+    Symbol<&Kernel::posix_pthread_attr_init, "wtkt-teR1so"> posix_pthread_attr_init;
+    Symbol<&Kernel::posix_pthread_create, "OxhIB8LB-PQ"> posix_pthread_create;
+    Symbol<&Kernel::posix_pthread_attr_destroy, "zHchY8ft5pk"> posix_pthread_attr_destroy;
+    Symbol<&Kernel::posix_pthread_detach, "+U1R4WtXvoc"> posix_pthread_detach;
+};
+
+static const LibkernelImports* g_libkernel{};
+
+void RegisterDimensionsImports(HleModuleDefinition& module) {
+    g_libkernel = &module.AddImports<LibkernelImports>("libkernel", "libkernel", 1);
+}
 
 static constexpr std::array<u8, 16> COMMAND_KEY = {0x55, 0xFE, 0xF6, 0xB0, 0x62, 0xBF, 0x0B, 0x41,
                                                    0xC9, 0xB3, 0x7C, 0xB4, 0x97, 0x3E, 0x29, 0x7B};
@@ -652,14 +665,14 @@ s32 DimensionsBackend::SubmitTransfer(libusb_transfer* transfer) {
         using namespace Libraries::Kernel;
 
         PthreadAttrT attr{};
-        posix_pthread_attr_init(&attr);
+        g_libkernel->posix_pthread_attr_init(&attr);
         PthreadT thread{};
         auto* args = new WriteThreadArgs();
         args->self = this;
         args->transfer = transfer;
-        posix_pthread_create(&thread, &attr, HOST_CALL(DimensionsBackend::WriteThread), args);
-        posix_pthread_attr_destroy(&attr);
-        posix_pthread_detach(thread);
+        g_libkernel->posix_pthread_create(&thread, &attr, DimensionsBackend::WriteThread, args);
+        g_libkernel->posix_pthread_attr_destroy(&attr);
+        g_libkernel->posix_pthread_detach(thread);
 
         return LIBUSB_SUCCESS;
     }

@@ -113,35 +113,31 @@ s32 PS4_SYSV_ABI posix_pthread_barrierattr_setpshared(PthreadBarrierAttrT* attr,
     return 0;
 }
 
-void RegisterBarrier(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("ZsXLFtd2jqQ", "libkernel", 1, "libkernel", posix_pthread_barrier_init);
-    LIB_FUNCTION("CawZgCYqXWk", "libkernel", 1, "libkernel", posix_pthread_barrier_wait);
-    LIB_FUNCTION("+Pqub9HZCPo", "libkernel", 1, "libkernel", posix_pthread_barrier_destroy);
-    LIB_FUNCTION("4nqCnLJSvck", "libkernel", 1, "libkernel", posix_pthread_barrierattr_init);
-    LIB_FUNCTION("AsCQCYTbe80", "libkernel", 1, "libkernel", posix_pthread_barrierattr_destroy);
-    LIB_FUNCTION("a5JZMyjFV68", "libkernel", 1, "libkernel", posix_pthread_barrierattr_getpshared);
-    LIB_FUNCTION("jqrGJJxFhmU", "libkernel", 1, "libkernel", posix_pthread_barrierattr_setpshared);
+void RegisterBarrier(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libkernel", 1, "libkernel");
+    lib.Export<&posix_pthread_barrier_init>("ZsXLFtd2jqQ");
+    lib.Export<&posix_pthread_barrier_wait>("CawZgCYqXWk");
+    lib.Export<&posix_pthread_barrier_destroy>("+Pqub9HZCPo");
+    lib.Export<&posix_pthread_barrierattr_init>("4nqCnLJSvck");
+    lib.Export<&posix_pthread_barrierattr_destroy>("AsCQCYTbe80");
+    lib.Export<&posix_pthread_barrierattr_getpshared>("a5JZMyjFV68");
+    lib.Export<&posix_pthread_barrierattr_setpshared>("jqrGJJxFhmU");
+    lib.ExportOrbis<&scePthreadBarrierInit>("5dgOEPsEGqw");
+    lib.Export<&scePthreadBarrierWait>("t9vVyTglqHQ");
+    lib.ExportOrbis<&posix_pthread_barrier_destroy>("HudB2Jv2MPY");
+    lib.ExportOrbis<&posix_pthread_barrierattr_init>("SDkV9xhINKI");
+    lib.ExportOrbis<&posix_pthread_barrierattr_destroy>("oT-j4DqJHY8");
+    lib.ExportOrbis<&posix_pthread_barrierattr_getpshared>("SkutDtgqJ9g");
+    lib.ExportOrbis<&posix_pthread_barrierattr_setpshared>("NpfpcLf5PYM");
 
-    LIB_FUNCTION("ZsXLFtd2jqQ", "libScePosix", 1, "libkernel", posix_pthread_barrier_init);
-    LIB_FUNCTION("CawZgCYqXWk", "libScePosix", 1, "libkernel", posix_pthread_barrier_wait);
-    LIB_FUNCTION("+Pqub9HZCPo", "libScePosix", 1, "libkernel", posix_pthread_barrier_destroy);
-    LIB_FUNCTION("4nqCnLJSvck", "libScePosix", 1, "libkernel", posix_pthread_barrierattr_init);
-    LIB_FUNCTION("AsCQCYTbe80", "libScePosix", 1, "libkernel", posix_pthread_barrierattr_destroy);
-    LIB_FUNCTION("a5JZMyjFV68", "libScePosix", 1, "libkernel",
-                 posix_pthread_barrierattr_getpshared);
-    LIB_FUNCTION("jqrGJJxFhmU", "libScePosix", 1, "libkernel",
-                 posix_pthread_barrierattr_setpshared);
-
-    LIB_FUNCTION("5dgOEPsEGqw", "libkernel", 1, "libkernel", ORBIS(scePthreadBarrierInit));
-    LIB_FUNCTION("t9vVyTglqHQ", "libkernel", 1, "libkernel", scePthreadBarrierWait);
-    LIB_FUNCTION("HudB2Jv2MPY", "libkernel", 1, "libkernel", ORBIS(posix_pthread_barrier_destroy));
-    LIB_FUNCTION("SDkV9xhINKI", "libkernel", 1, "libkernel", ORBIS(posix_pthread_barrierattr_init));
-    LIB_FUNCTION("oT-j4DqJHY8", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_barrierattr_destroy));
-    LIB_FUNCTION("SkutDtgqJ9g", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_barrierattr_getpshared));
-    LIB_FUNCTION("NpfpcLf5PYM", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_barrierattr_setpshared));
+    auto& lib_posix = module.AddLibrary("libScePosix", 1, "libkernel");
+    lib_posix.Export<&posix_pthread_barrier_init>("ZsXLFtd2jqQ");
+    lib_posix.Export<&posix_pthread_barrier_wait>("CawZgCYqXWk");
+    lib_posix.Export<&posix_pthread_barrier_destroy>("+Pqub9HZCPo");
+    lib_posix.Export<&posix_pthread_barrierattr_init>("4nqCnLJSvck");
+    lib_posix.Export<&posix_pthread_barrierattr_destroy>("AsCQCYTbe80");
+    lib_posix.Export<&posix_pthread_barrierattr_getpshared>("a5JZMyjFV68");
+    lib_posix.Export<&posix_pthread_barrierattr_setpshared>("jqrGJJxFhmU");
 }
 
 } // namespace Libraries::Kernel

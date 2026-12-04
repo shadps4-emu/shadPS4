@@ -13,12 +13,19 @@
 #include "core/emulator_settings.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/kernel/time.h"
+#include "core/libraries/libs.h"
 #include "core/libraries/network/http.h"
 #include "core/libraries/np/np_error.h"
 #include "core/libraries/np/np_handler/np_handler.h"
 #include "np_web_api_internal.h"
 
 namespace Libraries::Np::NpWebApi {
+
+struct LibkernelImports {
+    Symbol<&Kernel::sceKernelGetCompiledSdkVersion, "WB66evu8bsU"> sceKernelGetCompiledSdkVersion;
+};
+
+static const LibkernelImports* g_libkernel{};
 
 static std::recursive_mutex g_global_mutex;
 static std::map<s32, OrbisNpWebApiContext*> g_contexts;
@@ -39,7 +46,7 @@ static u64 g_last_timeout_check = 0;
 static s32 g_sdk_ver = 0;
 
 s32 initializeLibrary() {
-    return Kernel::sceKernelGetCompiledSdkVersion(&g_sdk_ver);
+    return g_libkernel->sceKernelGetCompiledSdkVersion(&g_sdk_ver);
 }
 
 s32 getCompiledSdkVersion() {
@@ -130,7 +137,7 @@ void markContextAsTerminated(OrbisNpWebApiContext* context) {
 }
 
 void checkContextTimeout(OrbisNpWebApiContext* context) {
-    u64 time = Kernel::sceKernelGetProcessTime();
+    u64 time = Core::GetGuestProcessTime();
     std::scoped_lock lk{context->contextLock};
 
     for (auto& user_context : context->userContexts) {
@@ -148,7 +155,7 @@ void checkContextTimeout(OrbisNpWebApiContext* context) {
 }
 
 void checkTimeout() {
-    u64 time = Kernel::sceKernelGetProcessTime();
+    u64 time = Core::GetGuestProcessTime();
     if (time < g_last_timeout_check + 1000) {
         return;
     }
@@ -213,7 +220,7 @@ s32 terminateContext(s32 libCtxId) {
         markContextAsTerminated(ctx);
         while (isContextBusy(ctx) || areContextHandlesBusy(ctx)) {
             unlockContext(ctx);
-            Kernel::sceKernelUsleep(50000);
+            Core::SleepGuestHost(50000);
             lockContext(ctx);
         }
     }
@@ -419,7 +426,7 @@ s32 deleteUserContext(s32 titleUserCtxId) {
         user_context->deleted = true;
         while (isUserContextBusy(user_context) || areUserContextRequestsBusy(user_context)) {
             unlockContext(context);
-            Kernel::sceKernelUsleep(50000);
+            Core::SleepGuestHost(50000);
             lockContext(context);
         }
     }
@@ -567,12 +574,12 @@ s32 setRequestTimeout(s64 requestId, u32 timeout) {
 
 void startRequestTimer(OrbisNpWebApiRequest* request) {
     if (request->requestTimeout != 0 && request->requestEndTime == 0) {
-        request->requestEndTime = Kernel::sceKernelGetProcessTime() + request->requestTimeout;
+        request->requestEndTime = Core::GetGuestProcessTime() + request->requestTimeout;
     }
 }
 
 void checkRequestTimeout(OrbisNpWebApiRequest* request) {
-    u64 time = Kernel::sceKernelGetProcessTime();
+    u64 time = Core::GetGuestProcessTime();
     if (!request->timedOut && request->requestEndTime != 0 && request->requestEndTime < time) {
         request->timedOut = true;
         abortRequest(request->requestId);
@@ -1043,7 +1050,7 @@ s32 deleteRequest(s64 requestId) {
     abortRequestInternal(context, user_context, request);
     while (isRequestBusy(request)) {
         unlockContext(context);
-        Kernel::sceKernelUsleep(50000);
+        Core::SleepGuestHost(50000);
         lockContext(context);
     }
 
@@ -1142,7 +1149,7 @@ void startHandleTimer(OrbisNpWebApiContext* context, s32 handleId) {
     if (timer_handle->handleTimeout == 0) {
         return;
     }
-    timer_handle->handleEndTime = Kernel::sceKernelGetProcessTime() + timer_handle->handleTimeout;
+    timer_handle->handleEndTime = Core::GetGuestProcessTime() + timer_handle->handleTimeout;
 }
 
 void releaseHandle(OrbisNpWebApiContext* context, OrbisNpWebApiHandle* handle) {
@@ -1204,7 +1211,7 @@ s32 deleteHandleInternal(OrbisNpWebApiContext* context, s32 handleId) {
         while (handle->userCount > 1) {
             handle->userCount--;
             unlockContext(context);
-            Kernel::sceKernelUsleep(50000);
+            Core::SleepGuestHost(50000);
             lockContext(context);
             handle->userCount++;
         }
@@ -1933,7 +1940,7 @@ s32 PS4_SYSV_ABI getHttpStatusCodeInternal(s64 requestId, s32* out_status_code) 
 void PS4_SYSV_ABI setRequestEndTime(OrbisNpWebApiRequest* request) {
     u64 time;
     if ((request->requestTimeout != 0) && (request->requestEndTime == 0)) {
-        time = Libraries::Kernel::sceKernelGetProcessTime();
+        time = Core::GetGuestProcessTime();
         request->requestEndTime = (u64)request->requestTimeout + time;
     }
 }
@@ -2299,4 +2306,8 @@ void DrainPushEvents() {
         }
     }
 }
+void RegisterNpWebApiInternalImports(HleModuleDefinition& module) {
+    g_libkernel = &module.AddImports<LibkernelImports>("libkernel", "libkernel", 1);
+}
+
 }; // namespace Libraries::Np::NpWebApi
