@@ -6,8 +6,8 @@
 #include "common/types.h"
 #include "core/libraries/np/np_types2.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Np::NpMatching2 {
@@ -149,5 +149,5 @@ int PS4_SYSV_ABI sceNpMatching2SignalingGetConnectionInfo(OrbisNpMatching2Contex
 int PS4_SYSV_ABI sceNpMatching2SignalingGetLocalNetInfo(void* info);
 int PS4_SYSV_ABI sceNpMatching2SignalingGetPeerNetInfoResult();
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Np::NpMatching2
