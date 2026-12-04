@@ -248,9 +248,7 @@ void Module::LoadModuleToMemory(u32& max_tls_index, bool is_dynamic) {
 #ifdef ARCH_X86_64
             if (elf_pheader[i].p_flags & PF_EXEC) {
                 PrePatchInstructions(segment_addr, segment_file_size);
-                if (use_static_patching) {
-                    executable_segments.emplace_back(segment_addr, segment_file_size);
-                }
+                executable_segments.emplace_back(segment_addr, segment_file_size);
             }
 #endif
             break;
@@ -376,8 +374,7 @@ void Module::LoadModuleToMemory(u32& max_tls_index, bool is_dynamic) {
             Dwarf::EHHeaderInfo hdr_info;
             if (Dwarf::DecodeEHHdr(eh_hdr_start, eh_hdr_end, hdr_info)) {
 #ifdef ARCH_X86_64
-                if (use_static_patching &&
-                    !Dwarf::DecodeEHHdrTable(hdr_info, eh_hdr_end, function_starts)) {
+                if (!Dwarf::DecodeEHHdrTable(hdr_info, eh_hdr_end, function_starts)) {
                     LOG_ERROR(Core_Linker, "Failed to decode EH frame search table for {}", name);
                 }
 #endif
@@ -471,6 +468,10 @@ void Module::LoadModuleToMemory(u32& max_tls_index, bool is_dynamic) {
                      total.unsupported_cpu_patch_instruction_count,
                      total.uncovered_inplace_cpu_patch_instruction_count,
                      total.uncovered_unsupported_cpu_patch_instruction_count);
+        }
+    } else {
+        for (const auto& [segment_addr, segment_size] : executable_segments) {
+            PatchGuestRdtsc(segment_addr, segment_size, function_starts);
         }
     }
 #endif

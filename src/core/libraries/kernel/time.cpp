@@ -7,7 +7,6 @@
 #include "common/assert.h"
 #include "common/native_clock.h"
 #include "common/thread.h"
-#include "common/uint128.h"
 #include "core/cpu_patches.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
@@ -69,16 +68,7 @@ u64 PS4_SYSV_ABI sceKernelGetProcessTimeCounterFrequency() {
 }
 
 u64 PS4_SYSV_ABI sceKernelReadTsc() {
-#ifdef __SIZEOF_INT128__
-    const auto product = static_cast<unsigned __int128>(clock->GetUptime()) *
-                         static_cast<unsigned __int128>(Core::GetGuestTscMultiplier());
-    return static_cast<u64>(product >> Core::GuestTscMultiplierShift);
-#else
-    const u128 product =
-        Common::Multiply64Into128(clock->GetUptime(), Core::GetGuestTscMultiplier());
-    return (product[1] << (64 - Core::GuestTscMultiplierShift)) |
-           (product[0] >> Core::GuestTscMultiplierShift);
-#endif
+    return Core::ScaleHostTsc(clock->GetUptime());
 }
 
 static s32 posix_nanosleep_impl(const OrbisKernelTimespec* rqtp, OrbisKernelTimespec* rmtp,
