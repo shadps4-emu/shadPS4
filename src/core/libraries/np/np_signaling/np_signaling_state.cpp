@@ -8,6 +8,7 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include "core/libraries/np/np_signaling/libkernel_imports.h"
 
 #include "common/logging/log.h"
 #include "common/singleton.h"
@@ -284,7 +285,7 @@ s32 ConnectionStateFromStatus(s32 status) {
 
 u32 CaptureCompiledSdkVersion() {
     s32 ver = 0;
-    if (Libraries::Kernel::sceKernelGetCompiledSdkVersion(&ver) < 0) {
+    if (g_libkernel->sceKernelGetCompiledSdkVersion(&ver) < 0) {
         return 0;
     }
     return static_cast<u32>(ver);

@@ -8,9 +8,9 @@
 #include "common/enum.h"
 #include "common/types.h"
 #include "core/file_sys/fs.h"
-#include "core/memory/blockpool.h"
-#include "core/memory/budget.h"
-#include "core/memory/flexible_pool.h"
+#include "core/kernel/blockpool.h"
+#include "core/kernel/budget.h"
+#include "core/kernel/flexible_pool.h"
 
 namespace Core {
 
@@ -41,11 +41,13 @@ struct VmObject {
     u64 size;
     VmObjectFlags flags{VmObjectFlags::OneMapping};
     BudgetPtype budget_ptype{BudgetPtype::Invalid};
+    VmContainer vm_container{VmContainer::System};
     struct {
         std::vector<PhysRange> backing;
     } anon;
     struct {
         FileSys::File* file;
+        char name[16]{};
     } vnode;
     struct {
         std::vector<DmemBlock> blocks;

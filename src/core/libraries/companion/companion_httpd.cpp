@@ -102,41 +102,25 @@ s32 PS4_SYSV_ABI sceCompanionHttpdUnregisterRequestCallback() {
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("8pWltDG7h6A", "libSceCompanionHttpd", 1, "libSceCompanionHttpd",
-                 sceCompanionHttpdAddHeader);
-    LIB_FUNCTION("B-QBMeFdNgY", "libSceCompanionHttpd", 1, "libSceCompanionHttpd",
-                 sceCompanionHttpdGet2ndScreenStatus);
-    LIB_FUNCTION("Vku4big+IYM", "libSceCompanionHttpd", 1, "libSceCompanionHttpd",
-                 sceCompanionHttpdGetEvent);
-    LIB_FUNCTION("0SySxcuVNG0", "libSceCompanionHttpd", 1, "libSceCompanionHttpd",
-                 sceCompanionHttpdGetUserId);
-    LIB_FUNCTION("ykNpWs3ktLY", "libSceCompanionHttpd", 1, "libSceCompanionHttpd",
-                 sceCompanionHttpdInitialize);
-    LIB_FUNCTION("OA6FbORefbo", "libSceCompanionHttpd", 1, "libSceCompanionHttpd",
-                 sceCompanionHttpdInitialize2);
-    LIB_FUNCTION("r-2-a0c7Kfc", "libSceCompanionHttpd", 1, "libSceCompanionHttpd",
-                 sceCompanionHttpdOptParamInitialize);
-    LIB_FUNCTION("fHNmij7kAUM", "libSceCompanionHttpd", 1, "libSceCompanionHttpd",
-                 sceCompanionHttpdRegisterRequestBodyReceptionCallback);
-    LIB_FUNCTION("OaWw+IVEdbI", "libSceCompanionHttpd", 1, "libSceCompanionHttpd",
-                 sceCompanionHttpdRegisterRequestCallback);
-    LIB_FUNCTION("-0c9TCTwnGs", "libSceCompanionHttpd", 1, "libSceCompanionHttpd",
-                 sceCompanionHttpdRegisterRequestCallback2);
-    LIB_FUNCTION("h3OvVxzX4qM", "libSceCompanionHttpd", 1, "libSceCompanionHttpd",
-                 sceCompanionHttpdSetBody);
-    LIB_FUNCTION("w7oz0AWHpT4", "libSceCompanionHttpd", 1, "libSceCompanionHttpd",
-                 sceCompanionHttpdSetStatus);
-    LIB_FUNCTION("k7F0FcDM-Xc", "libSceCompanionHttpd", 1, "libSceCompanionHttpd",
-                 sceCompanionHttpdStart);
-    LIB_FUNCTION("0SCgzfVQHpo", "libSceCompanionHttpd", 1, "libSceCompanionHttpd",
-                 sceCompanionHttpdStop);
-    LIB_FUNCTION("+-du9tWgE9s", "libSceCompanionHttpd", 1, "libSceCompanionHttpd",
-                 sceCompanionHttpdTerminate);
-    LIB_FUNCTION("ZSHiUfYK+QI", "libSceCompanionHttpd", 1, "libSceCompanionHttpd",
-                 sceCompanionHttpdUnregisterRequestBodyReceptionCallback);
-    LIB_FUNCTION("xweOi2QT-BE", "libSceCompanionHttpd", 1, "libSceCompanionHttpd",
-                 sceCompanionHttpdUnregisterRequestCallback);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceCompanionHttpd", 1, "libSceCompanionHttpd");
+    lib.Export<&sceCompanionHttpdAddHeader>("8pWltDG7h6A");
+    lib.Export<&sceCompanionHttpdGet2ndScreenStatus>("B-QBMeFdNgY");
+    lib.Export<&sceCompanionHttpdGetEvent>("Vku4big+IYM");
+    lib.Export<&sceCompanionHttpdGetUserId>("0SySxcuVNG0");
+    lib.Export<&sceCompanionHttpdInitialize>("ykNpWs3ktLY");
+    lib.Export<&sceCompanionHttpdInitialize2>("OA6FbORefbo");
+    lib.Export<&sceCompanionHttpdOptParamInitialize>("r-2-a0c7Kfc");
+    lib.Export<&sceCompanionHttpdRegisterRequestBodyReceptionCallback>("fHNmij7kAUM");
+    lib.Export<&sceCompanionHttpdRegisterRequestCallback>("OaWw+IVEdbI");
+    lib.Export<&sceCompanionHttpdRegisterRequestCallback2>("-0c9TCTwnGs");
+    lib.Export<&sceCompanionHttpdSetBody>("h3OvVxzX4qM");
+    lib.Export<&sceCompanionHttpdSetStatus>("w7oz0AWHpT4");
+    lib.Export<&sceCompanionHttpdStart>("k7F0FcDM-Xc");
+    lib.Export<&sceCompanionHttpdStop>("0SCgzfVQHpo");
+    lib.Export<&sceCompanionHttpdTerminate>("+-du9tWgE9s");
+    lib.Export<&sceCompanionHttpdUnregisterRequestBodyReceptionCallback>("ZSHiUfYK+QI");
+    lib.Export<&sceCompanionHttpdUnregisterRequestCallback>("xweOi2QT-BE");
 };
 
 } // namespace Libraries::CompanionHttpd

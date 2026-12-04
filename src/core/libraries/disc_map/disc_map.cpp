@@ -34,13 +34,13 @@ int PS4_SYSV_ABI sceDiscMapCountBlocksOnHDD() {
     return ORBIS_DISC_MAP_ERROR_NO_BITMAP_INFO;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("fl1eoDnwQ4s", "libSceDiscMap", 1, "libSceDiscMap", sceDiscMapGetPackageSize);
-    LIB_FUNCTION("lbQKqsERhtE", "libSceDiscMap", 1, "libSceDiscMap", sceDiscMapIsRequestOnHDD);
-    LIB_FUNCTION("fJgP+wqifno", "libSceDiscMap", 1, "libSceDiscMap",
-                 sceDiscMapRequestToBlockRangeWithoutBitmap);
-    LIB_FUNCTION("ioKMruft1ek", "libSceDiscMap", 1, "libSceDiscMap", sceDiscMapRequestToBlockRange);
-    LIB_FUNCTION("5+vOlukvkfg", "libSceDiscMap", 1, "libSceDiscMap", sceDiscMapCountBlocksOnHDD);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceDiscMap", 1, "libSceDiscMap");
+    lib.Export<&sceDiscMapGetPackageSize>("fl1eoDnwQ4s");
+    lib.Export<&sceDiscMapIsRequestOnHDD>("lbQKqsERhtE");
+    lib.Export<&sceDiscMapRequestToBlockRangeWithoutBitmap>("fJgP+wqifno");
+    lib.Export<&sceDiscMapRequestToBlockRange>("ioKMruft1ek");
+    lib.Export<&sceDiscMapCountBlocksOnHDD>("5+vOlukvkfg");
 };
 
 } // namespace Libraries::DiscMap

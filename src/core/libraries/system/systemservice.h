@@ -9,8 +9,8 @@
 #include "common/types.h"
 #include "userservice.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::SystemService {
@@ -647,5 +647,14 @@ int PS4_SYSV_ABI sceSystemServiceEnableYouTubeAccountLinkNotification();
 
 void PushSystemServiceEvent(const OrbisSystemServiceEvent& event);
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+struct ApplicationActivity {
+    u64 deactivations;
+    bool background;
+};
+
+ApplicationActivity GetApplicationActivity();
+void SetApplicationBackground(bool background);
+void SetApplicationSuspended(bool suspended);
+
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::SystemService

@@ -4,6 +4,7 @@
 #include "vdeccore.h"
 
 #include <condition_variable>
+#include <cstring>
 #include <deque>
 #include <mutex>
 #include <thread>
@@ -767,38 +768,28 @@ static s32 PS4_SYSV_ABI sceVdecCoreTrySyncDecodeWptr(VdecCoreDecoder* decoder, u
     return sceVdecCoreTrySyncDecode(decoder, out_count);
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("Zsh1K8YTD1E", "libSceVdecCore", 1, "libSceVdecCore",
-                 sceVdecCoreQueryInstanceSize);
-    LIB_FUNCTION("UxV5adxfBFg", "libSceVdecCore", 1, "libSceVdecCore",
-                 sceVdecCoreQueryFrameBufferInfo);
-    LIB_FUNCTION("wnWMkCYv0m4", "libSceVdecCore", 1, "libSceVdecCore", sceVdecCoreCreateDecoder);
-    LIB_FUNCTION("D0RWslNmK9s", "libSceVdecCore", 1, "libSceVdecCore", sceVdecCoreDeleteDecoder);
-    LIB_FUNCTION("nFn-3CWQEyo", "libSceVdecCore", 1, "libSceVdecCore", sceVdecCoreResetDecoder);
-    LIB_FUNCTION("F4nrEfi-M84", "libSceVdecCore", 1, "libSceVdecCore", sceVdecCoreSetDecodeInput);
-    LIB_FUNCTION("OyxRC7GT4Es", "libSceVdecCore", 1, "libSceVdecCore", sceVdecCoreSyncDecode);
-    LIB_FUNCTION("K4sH-0WUfuc", "libSceVdecCore", 1, "libSceVdecCore", sceVdecCoreGetDecodeOutput);
-    LIB_FUNCTION("b0xbD0x+02M", "libSceVdecCore", 1, "libSceVdecCore",
-                 sceVdecCoreFlushDecodeOutput);
-    LIB_FUNCTION("7YW9rloMLYo", "libSceVdecCore", 1, "libSceVdecCore", sceVdecCoreMapMemoryBlock);
-
-    LIB_FUNCTION("bWPuW6TnMjk", "libSceVdecCore", 1, "libSceVdecCore", sceVdecCoreAnalyzeStream);
-    LIB_FUNCTION("zwcpjJ7WUgQ", "libSceVdecCore", 1, "libSceVdecCore",
-                 sceVdecCoreQueryComputeResourceInfo);
-    LIB_FUNCTION("HPpz-oyX4vM", "libSceVdecCore", 1, "libSceVdecCore",
-                 sceVdecCoreInitializeComputeResource);
-    LIB_FUNCTION("DHQXNKiY-Dw", "libSceVdecCore", 1, "libSceVdecCore",
-                 sceVdecCoreFinalizeComputeResource);
-    LIB_FUNCTION("hF8Pz0rtPLU", "libSceVdecCore", 1, "libSceVdecCore",
-                 sceVdecCoreSetDecodeOutputSw);
-    LIB_FUNCTION("1hE5Sdn4U3U", "libSceVdecCore", 1, "libSceVdecCore",
-                 sceVdecCoreSyncDecodeOutputSw);
-    LIB_FUNCTION("WMhw0IVNNC8", "libSceVdecCore", 1, "libSceVdecCore",
-                 sceVdecCoreTrySyncDecodeOutputSw);
-    LIB_FUNCTION("JFcSDC6AD+k", "libSceVdecCore", 1, "libSceVdecCore", sceVdecCoreSyncDecodeWptr);
-    LIB_FUNCTION("iQRVLJQ+OYs", "libSceVdecCore", 1, "libSceVdecCore", sceVdecCoreTrySyncDecode);
-    LIB_FUNCTION("T9yCBYaGDew", "libSceVdecCore", 1, "libSceVdecCore",
-                 sceVdecCoreTrySyncDecodeWptr);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceVdecCore", 1, "libSceVdecCore");
+    lib.Export<&sceVdecCoreQueryInstanceSize>("Zsh1K8YTD1E");
+    lib.Export<&sceVdecCoreQueryFrameBufferInfo>("UxV5adxfBFg");
+    lib.Export<&sceVdecCoreCreateDecoder>("wnWMkCYv0m4");
+    lib.Export<&sceVdecCoreDeleteDecoder>("D0RWslNmK9s");
+    lib.Export<&sceVdecCoreResetDecoder>("nFn-3CWQEyo");
+    lib.Export<&sceVdecCoreSetDecodeInput>("F4nrEfi-M84");
+    lib.Export<&sceVdecCoreSyncDecode>("OyxRC7GT4Es");
+    lib.Export<&sceVdecCoreGetDecodeOutput>("K4sH-0WUfuc");
+    lib.Export<&sceVdecCoreFlushDecodeOutput>("b0xbD0x+02M");
+    lib.Export<&sceVdecCoreMapMemoryBlock>("7YW9rloMLYo");
+    lib.Export<&sceVdecCoreAnalyzeStream>("bWPuW6TnMjk");
+    lib.Export<&sceVdecCoreQueryComputeResourceInfo>("zwcpjJ7WUgQ");
+    lib.Export<&sceVdecCoreInitializeComputeResource>("HPpz-oyX4vM");
+    lib.Export<&sceVdecCoreFinalizeComputeResource>("DHQXNKiY-Dw");
+    lib.Export<&sceVdecCoreSetDecodeOutputSw>("hF8Pz0rtPLU");
+    lib.Export<&sceVdecCoreSyncDecodeOutputSw>("1hE5Sdn4U3U");
+    lib.Export<&sceVdecCoreTrySyncDecodeOutputSw>("WMhw0IVNNC8");
+    lib.Export<&sceVdecCoreSyncDecodeWptr>("JFcSDC6AD+k");
+    lib.Export<&sceVdecCoreTrySyncDecode>("iQRVLJQ+OYs");
+    lib.Export<&sceVdecCoreTrySyncDecodeWptr>("T9yCBYaGDew");
 }
 
 } // namespace Libraries::VdecCore

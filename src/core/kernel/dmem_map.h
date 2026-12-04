@@ -9,8 +9,9 @@
 
 #include "common/enum.h"
 #include "common/types.h"
-#include "core/memory/rmap_splay_tree.h"
-#include "core/memory/splay_tree.h"
+#include "core/kernel/errno.h"
+#include "core/kernel/rmap_splay_tree.h"
+#include "core/kernel/splay_tree.h"
 
 namespace Vulkan {
 class Rasterizer;
@@ -167,29 +168,29 @@ public:
 
     void Init(u64 dmem_size);
 
-    s32 Allocate(PAddr search_start, PAddr search_end, u64 size, u64 alignment, u32 mtype,
-                 PAddr* out_addr);
+    KernelError Allocate(PAddr search_start, PAddr search_end, u64 size, u64 alignment, u32 mtype,
+                         PAddr* out_addr);
 
-    s32 Free(PAddr start, u64 size, bool is_checked);
+    KernelError Free(PAddr start, u64 size, bool is_checked);
 
-    s32 MapDirectMemory(VmMap& map, VAddr* out_addr, u64 size, DmemMemoryType mtype,
-                        MemoryProt prot, MemoryMapFlags flags, PAddr phys_addr,
-                        u32 alignment_shift);
+    KernelError MapDirectMemory(VmMap& map, VAddr* out_addr, u64 size, DmemMemoryType mtype,
+                                MemoryProt prot, MemoryMapFlags flags, PAddr phys_addr,
+                                u32 alignment_shift);
 
     void RmapInsert(VmMap* vmspace, VAddr start, VAddr end, PAddr phys_offset);
 
     void RmapDelete(VmMap* vmspace, VAddr start, VAddr end, PAddr phys_offset);
 
-    s32 Query(PAddr addr, bool find_next, PAddr* start_out, PAddr* end_out, s32* mtype_out);
+    KernelError Query(PAddr addr, bool find_next, PAddr* start_out, PAddr* end_out, s32* mtype_out);
 
-    s32 QueryAvailable(PAddr search_start, PAddr search_end, u64 alignment, PAddr* phys_addr_out,
-                       u64* size_out);
+    KernelError QueryAvailable(PAddr search_start, PAddr search_end, u64 alignment,
+                               PAddr* phys_addr_out, u64* size_out);
 
     void UpdateMtype(PAddr phys_start, PAddr phys_end, DmemMemoryType new_mtype);
 
-    s32 GetDirectMemoryType(PAddr addr, s32* mtype_out, PAddr* start_out, PAddr* end_out);
+    KernelError GetDirectMemoryType(PAddr addr, s32* mtype_out, PAddr* start_out, PAddr* end_out);
 
-    s32 SetDirectMemoryType(PAddr addr, u64 size, s32 mtype);
+    KernelError SetDirectMemoryType(PAddr addr, u64 size, s32 mtype);
 
     bool IsDmemBackingValid(PAddr addr, u64 size, DmemMemoryType mtype_override, MemoryProt prot,
                             MemoryMapFlags flags, MemoryProt* max_prot);

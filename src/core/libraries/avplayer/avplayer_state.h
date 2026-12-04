@@ -10,9 +10,10 @@
 #include <shared_mutex>
 #include <string_view>
 
+#include "common/polyfill_thread.h"
 #include "core/libraries/avplayer/avplayer.h"
 #include "core/libraries/avplayer/avplayer_source.h"
-#include "core/libraries/kernel/threads.h"
+#include "core/libraries/kernel/threads/pthread.h"
 
 namespace Libraries::AvPlayer {
 
@@ -33,6 +34,7 @@ public:
     bool Stop();
     bool Pause();
     bool Resume();
+    bool JumpToTime(u64 time);
     void SetAvSyncMode(AvPlayerAvSyncMode sync_mode);
     bool GetAudioData(AvPlayerFrameInfo& audio_info);
     bool GetVideoData(AvPlayerFrameInfo& video_info);
@@ -60,6 +62,7 @@ private:
     void EmitEvent(AvPlayerEvents event_id, void* event_data = nullptr);
     bool SetState(AvState state);
 
+    static void* PS4_SYSV_ABI AvControllerThreadEntry(void* arg);
     void AvControllerThread(std::stop_token stop);
 
     void AddSourceEvent();
@@ -90,7 +93,8 @@ private:
     std::shared_mutex m_source_mutex{};
     std::mutex m_state_machine_mutex{};
     std::mutex m_event_handler_mutex{};
-    Kernel::Thread m_controller_thread{};
+    Kernel::PthreadT m_controller_thread{};
+    std::stop_source m_controller_stop;
     AvPlayerQueue<AvPlayerEvent> m_event_queue{};
 };
 

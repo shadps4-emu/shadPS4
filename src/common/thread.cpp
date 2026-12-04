@@ -301,7 +301,7 @@ void AccurateTimer::End() {
 std::string GetCurrentThreadName() {
     using namespace Libraries::Kernel;
     if (g_curthread && !g_curthread->GetName().empty()) {
-        if (g_curthread->tcb->tcb_fiber) {
+        if (g_curthread->tcb && g_curthread->tcb->tcb_fiber) {
             return fmt::format("{}@@{}", g_curthread->GetName(),
                                g_curthread->tcb->tcb_fiber->current_fiber->name);
         }

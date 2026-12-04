@@ -5,21 +5,18 @@
 
 #include <filesystem>
 #include <optional>
+#include <string>
 #include <thread>
 
 #include "common/singleton.h"
-#include "core/linker.h"
+#include "core/kernel/dynlib.h"
 #include "input/controller.h"
 #include "sdl_window.h"
 
 namespace Core {
 
-using HLEInitDef = void (*)(Core::Loader::SymbolsResolver* sym);
-
-struct SysModules {
-    std::string_view module_name;
-    HLEInitDef callback;
-};
+struct ExecveImage;
+struct Proc;
 
 class Emulator {
 public:
@@ -50,10 +47,11 @@ public:
 
 private:
     void LoadSystemModules(const std::string& game_serial);
+    void PrepareGuestProcess(Proc& process, const ExecveImage& image, const std::string& title_id,
+                             const std::string& title);
 
     Core::MemoryManager* memory;
     Input::GameControllers* controllers;
-    Core::Linker* linker;
     std::unique_ptr<Frontend::WindowSDL> window;
     std::chrono::steady_clock::time_point start_time;
     std::jthread play_time_thread;

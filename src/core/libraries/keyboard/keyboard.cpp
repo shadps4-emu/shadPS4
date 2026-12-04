@@ -151,32 +151,34 @@ bool PushSDLEvent(SDL_Event& e) {
     return e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("0LWei+c7RNc", "libSceKeyboard", 1, "libSceKeyboard", sceKeyboardClose);
-    LIB_FUNCTION("cKyUWdEKBME", "libSceKeyboard", 1, "libSceKeyboard", sceKeyboardConnectPort);
-    LIB_FUNCTION("qkHOAYtCFxg", "libSceKeyboard", 1, "libSceKeyboard", sceKeyboardDebugGetDeviceId);
-    LIB_FUNCTION("0lAFLqZonXI", "libSceKeyboard", 1, "libSceKeyboard", sceKeyboardDeviceOpen);
-    LIB_FUNCTION("DhTavziiZ80", "libSceKeyboard", 1, "libSceKeyboard", sceKeyboardDisconnectDevice);
-    LIB_FUNCTION("Hdm6rO0xlnw", "libSceKeyboard", 1, "libSceKeyboard", sceKeyboardDisconnectPort);
-    LIB_FUNCTION("XNArvUsT18s", "libSceKeyboard", 1, "libSceKeyboard", sceKeyboardGetConnection);
-    LIB_FUNCTION("84mvEJFMYK4", "libSceKeyboard", 1, "libSceKeyboard", sceKeyboardGetDeviceInfo);
-    LIB_FUNCTION("yO9JwdRhtSA", "libSceKeyboard", 1, "libSceKeyboard", sceKeyboardGetKey2Char);
-    LIB_FUNCTION("wadT3QBCGY0", "libSceKeyboard", 1, "libSceKeyboard", sceKeyboardInit);
-    LIB_FUNCTION("6zKouhabgjM", "libSceKeyboard", 1, "libSceKeyboard", sceKeyboardMbusInit);
-    LIB_FUNCTION("HJ+KnEHcaxI", "libSceKeyboard", 1, "libSceKeyboard", sceKeyboardOpen);
-    LIB_FUNCTION("xybbGMCr738", "libSceKeyboard", 1, "libSceKeyboard", sceKeyboardRead);
-    LIB_FUNCTION("6HpE68bzX6M", "libSceKeyboard", 1, "libSceKeyboard", sceKeyboardReadState);
-    LIB_FUNCTION("jqRcNtZmLuE", "libSceKeyboard", 1, "libSceKeyboard", sceKeyboardSetProcessFocus);
-    LIB_FUNCTION("K1A7IJp5xYc", "libSceKeyboard", 1, "libSceKeyboard",
-                 sceKeyboardSetProcessPrivilege);
-    LIB_FUNCTION("l76jptHfizM", "libSceKeyboard", 1, "libSceKeyboard", Func_97BEA3A6D1DF8B33);
-    LIB_FUNCTION("FU9dBtKaM90", "libSceDbgKeyboard", 1, "libSceKeyboard", sceDbgKeyboardClose);
-    LIB_FUNCTION("61ykjnH3AR4", "libSceDbgKeyboard", 1, "libSceKeyboard",
-                 sceDbgKeyboardGetKey2Char);
-    LIB_FUNCTION("bRuUeIPXFDM", "libSceDbgKeyboard", 1, "libSceKeyboard", sceDbgKeyboardInit);
-    LIB_FUNCTION("TESmX5D-i54", "libSceDbgKeyboard", 1, "libSceKeyboard", sceDbgKeyboardOpen);
-    LIB_FUNCTION("vKbf07G7KPE", "libSceDbgKeyboard", 1, "libSceKeyboard", sceDbgKeyboardRead);
-    LIB_FUNCTION("HJMS5pu4dvY", "libSceDbgKeyboard", 1, "libSceKeyboard", sceDbgKeyboardReadState);
-};
+void RegisterLib(HleModuleDefinition& module) {
+
+    auto& lib = module.AddLibrary("libSceKeyboard", 1, "libSceKeyboard");
+    lib.Export<&sceKeyboardClose>("0LWei+c7RNc");
+    lib.Export<&sceKeyboardConnectPort>("cKyUWdEKBME");
+    lib.Export<&sceKeyboardDebugGetDeviceId>("qkHOAYtCFxg");
+    lib.Export<&sceKeyboardDeviceOpen>("0lAFLqZonXI");
+    lib.Export<&sceKeyboardDisconnectDevice>("DhTavziiZ80");
+    lib.Export<&sceKeyboardDisconnectPort>("Hdm6rO0xlnw");
+    lib.Export<&sceKeyboardGetConnection>("XNArvUsT18s");
+    lib.Export<&sceKeyboardGetDeviceInfo>("84mvEJFMYK4");
+    lib.Export<&sceKeyboardGetKey2Char>("yO9JwdRhtSA");
+    lib.Export<&sceKeyboardInit>("wadT3QBCGY0");
+    lib.Export<&sceKeyboardMbusInit>("6zKouhabgjM");
+    lib.Export<&sceKeyboardOpen>("HJ+KnEHcaxI");
+    lib.Export<&sceKeyboardRead>("xybbGMCr738");
+    lib.Export<&sceKeyboardReadState>("6HpE68bzX6M");
+    lib.Export<&sceKeyboardSetProcessFocus>("jqRcNtZmLuE");
+    lib.Export<&sceKeyboardSetProcessPrivilege>("K1A7IJp5xYc");
+    lib.Export<&Func_97BEA3A6D1DF8B33>("l76jptHfizM");
+
+    auto& lib_dbg = module.AddLibrary("libSceDbgKeyboard", 1, "libSceKeyboard");
+    lib_dbg.Export<&sceDbgKeyboardClose>("FU9dBtKaM90");
+    lib_dbg.Export<&sceDbgKeyboardGetKey2Char>("61ykjnH3AR4");
+    lib_dbg.Export<&sceDbgKeyboardInit>("bRuUeIPXFDM");
+    lib_dbg.Export<&sceDbgKeyboardOpen>("TESmX5D-i54");
+    lib_dbg.Export<&sceDbgKeyboardRead>("vKbf07G7KPE");
+    lib_dbg.Export<&sceDbgKeyboardReadState>("HJMS5pu4dvY");
+}
 
 } // namespace Libraries::Keyboard

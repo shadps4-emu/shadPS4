@@ -115,7 +115,7 @@ private:
     const std::vector<std::string> audioBackendOptions = {"SDL", "OpenAL"};
     const std::vector<std::string> presentModeOptions = {"Mailbox", "Fifo", "Immediate"};
     const std::vector<std::string> hideCursorOptions = {"Never", "Idle", "Always"};
-    const std::vector<std::string> trophySideOptions = {"left", "right", "top", "bottom"};
+    const std::vector<std::string> notificationSideOptions = {"left", "right", "top", "bottom"};
     const std::vector<std::string> readbacksModeOptions = {"Disabled", "Relaxed", "Precise"};
 
     //////////////// Setting Variables
@@ -143,10 +143,10 @@ private:
     int cursorStateSetting;
     int cursorTimeoutSetting;
 
-    // Trophy tab
-    bool trophyPopupDisabledSetting;
-    int trophySideSetting;
-    float trophyDurationSetting;
+    // Notification tab
+    bool notificationPopupDisabledSetting;
+    int notificationSideSetting;
+    float notificationDurationSetting;
 
     // Log tab
     bool logEnableSetting;
