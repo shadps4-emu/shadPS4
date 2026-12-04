@@ -25,6 +25,7 @@
 #include "common/assert.h"
 #include "common/decoder.h"
 #include "common/native_clock.h"
+#include "common/rdtsc.h"
 #include "common/signal_context.h"
 #include "common/types.h"
 #include "common/uint128.h"
@@ -914,6 +915,86 @@ static void GenerateVMASKMOV(void* address, const ZydisDecodedInstruction& instr
 }
 #endif
 
+static bool FilterAlways(const ZydisDecodedOperand*) {
+    return true;
+}
+
+static bool IsRdtscMnemonic(ZydisMnemonic mnemonic) {
+    return mnemonic == ZYDIS_MNEMONIC_RDTSC || mnemonic == ZYDIS_MNEMONIC_RDTSCP;
+}
+
+static std::array<GuestTscScale, 2> s_guest_tsc_scales{{
+    {.frac_multiplier = 0, .integer_part = 1},
+    {.frac_multiplier = 0, .integer_part = 1},
+}};
+static std::atomic<const GuestTscScale*> s_active_guest_tsc_scale{&s_guest_tsc_scales[0]};
+static_assert(std::atomic<const GuestTscScale*>::is_always_lock_free);
+
+static void EnsureGuestTscScaleInitialized() {
+    static std::once_flag flag;
+    std::call_once(flag, [] { UpdateGuestTscMultiplier(); });
+}
+
+void UpdateGuestTscMultiplier() {
+    static std::mutex update_mutex;
+    std::unique_lock lock{update_mutex};
+
+    const u64 guest_freq = Libraries::Kernel::sceKernelGetTscFrequency();
+    const auto* kernel_clock = Libraries::Kernel::Dev::GetClock();
+    const u64 host_freq = kernel_clock != nullptr ? kernel_clock->GetTscFrequency()
+                                                  : Common::EstimateRDTSCFrequency();
+    GuestTscScale next_scale{.frac_multiplier = 0, .integer_part = 1};
+    if (host_freq != 0 && guest_freq != 0) {
+        next_scale.integer_part = guest_freq / host_freq;
+        next_scale.frac_multiplier =
+            Common::GetFixedPoint64Factor(guest_freq % host_freq, host_freq);
+    }
+
+    const size_t next_index =
+        s_active_guest_tsc_scale.load(std::memory_order_relaxed) == &s_guest_tsc_scales[0] ? 1 : 0;
+    s_guest_tsc_scales[next_index] = next_scale;
+    s_active_guest_tsc_scale.store(&s_guest_tsc_scales[next_index], std::memory_order_release);
+}
+
+GuestTscScale GetGuestTscScale() {
+    EnsureGuestTscScaleInitialized();
+    return *s_active_guest_tsc_scale.load(std::memory_order_acquire);
+}
+
+u64 ScaleHostTsc(u64 host_tsc) {
+    const auto scale = GetGuestTscScale();
+    return host_tsc * scale.integer_part + Common::MultiplyHigh(host_tsc, scale.frac_multiplier);
+}
+
+static void GenerateScaledGuestRdtsc(void*, const ZydisDecodedInstruction& instruction,
+                                     const ZydisDecodedOperand*, Xbyak::CodeGenerator& c) {
+    EnsureGuestTscScaleInitialized();
+    const uintptr_t scale_ptr_addr = reinterpret_cast<uintptr_t>(&s_active_guest_tsc_scale);
+    const bool is_rdtscp = instruction.mnemonic == ZYDIS_MNEMONIC_RDTSCP;
+    c.lea(rsp, ptr[rsp - 128]);
+    c.pushfq();
+    c.push(rcx);
+    if (is_rdtscp) {
+        c.rdtscp();
+        c.mov(qword[rsp], rcx);
+    } else {
+        c.rdtsc();
+    }
+    c.shl(rdx, 32);
+    c.or_(rax, rdx);
+    c.mov(rdx, scale_ptr_addr);
+    c.mov(rdx, ptr[rdx]);
+    c.mov(rcx, ptr[rdx + offsetof(GuestTscScale, integer_part)]);
+    c.imul(rcx, rax);
+    c.mul(qword[rdx + offsetof(GuestTscScale, frac_multiplier)]);
+    c.add(rdx, rcx);
+    c.mov(eax, edx);
+    c.shr(rdx, 32);
+    c.pop(rcx);
+    c.popfq();
+    c.lea(rsp, ptr[rsp + 128]);
+}
+
 using PatchFilter = bool (*)(const ZydisDecodedOperand*);
 using InstructionGenerator = void (*)(void*, const ZydisDecodedInstruction&,
                                       const ZydisDecodedOperand*, Xbyak::CodeGenerator&);
@@ -937,6 +1018,10 @@ static const bool need_tcb_trampoline = false;
 #endif
 
 static const std::unordered_map<ZydisMnemonic, std::vector<PatchInfo>> Patches = {
+    // Guest TSC scaling
+    {ZYDIS_MNEMONIC_RDTSC, {{FilterAlways, GenerateScaledGuestRdtsc, true}}},
+    {ZYDIS_MNEMONIC_RDTSCP, {{FilterAlways, GenerateScaledGuestRdtsc, true}}},
+
     // SSE4a
     {ZYDIS_MNEMONIC_EXTRQ, {{FilterNoSSE4a, GenerateEXTRQ, true}}},
     {ZYDIS_MNEMONIC_INSERTQ, {{FilterNoSSE4a, GenerateINSERTQ, true}}},
@@ -975,6 +1060,10 @@ struct PatchModule {
 
     /// Tracker for patched code locations.
     std::set<u8*> patched;
+
+    /// Addresses where RDTSC/RDTSCP was replaced with UD2 because no 5-byte/2-byte patch fit.
+    std::unordered_set<u8*> ud2_rdtsc;
+    std::unordered_set<u8*> ud2_rdtscp;
 
     /// Code generator for patching the module.
     Xbyak::CodeGenerator patch_gen;
@@ -1169,6 +1258,90 @@ static void IncrementRip(void* ctx, u64 length) {
 #endif
 }
 
+static void SetRdtscResult(void* ctx, u64 guest_tsc, std::optional<u32> tsc_aux) {
+    const u64 rax_val = static_cast<u32>(guest_tsc);
+    const u64 rdx_val = static_cast<u32>(guest_tsc >> 32);
+#if defined(_WIN32)
+    auto* record = ((EXCEPTION_POINTERS*)ctx)->ContextRecord;
+    record->Rax = rax_val;
+    record->Rdx = rdx_val;
+    if (tsc_aux.has_value()) {
+        record->Rcx = *tsc_aux;
+    }
+#elif defined(__APPLE__)
+    auto& ss = ((ucontext_t*)ctx)->uc_mcontext->__ss;
+    ss.__rax = rax_val;
+    ss.__rdx = rdx_val;
+    if (tsc_aux.has_value()) {
+        ss.__rcx = *tsc_aux;
+    }
+#elif defined(__FreeBSD__)
+    auto& mctx = ((ucontext_t*)ctx)->uc_mcontext;
+    mctx.mc_rax = rax_val;
+    mctx.mc_rdx = rdx_val;
+    if (tsc_aux.has_value()) {
+        mctx.mc_rcx = *tsc_aux;
+    }
+#else
+    auto* gregs = ((ucontext_t*)ctx)->uc_mcontext.gregs;
+    gregs[REG_RAX] = static_cast<greg_t>(rax_val);
+    gregs[REG_RDX] = static_cast<greg_t>(rdx_val);
+    if (tsc_aux.has_value()) {
+        gregs[REG_RCX] = static_cast<greg_t>(*tsc_aux);
+    }
+#endif
+}
+
+static bool TryExecuteScaledRdtscTrap(void* ctx, void* code_address) {
+    auto* module = GetContainingModule(code_address);
+    if (module == nullptr) {
+        return false;
+    }
+    auto* addr = static_cast<u8*>(code_address);
+    bool is_rdtsc = false;
+    bool is_rdtscp = false;
+    {
+        std::unique_lock lock{module->mutex};
+        is_rdtsc = module->ud2_rdtsc.contains(addr);
+        if (!is_rdtsc) {
+            is_rdtscp = module->ud2_rdtscp.contains(addr);
+        }
+    }
+    if (!is_rdtsc && !is_rdtscp) {
+        return false;
+    }
+
+    std::optional<u32> tsc_aux;
+    u64 host_tsc = 0;
+    if (is_rdtscp) {
+#ifdef _MSC_VER
+        _mm_lfence();
+        _ReadWriteBarrier();
+        unsigned int aux = 0;
+        host_tsc = __rdtscp(&aux);
+        _mm_lfence();
+        _ReadWriteBarrier();
+        tsc_aux = aux;
+#else
+        u32 eax = 0;
+        u32 edx = 0;
+        u32 ecx = 0;
+        asm volatile("lfence\n\t"
+                     "rdtscp\n\t"
+                     "lfence\n\t"
+                     : "=a"(eax), "=d"(edx), "=c"(ecx));
+        host_tsc = (static_cast<u64>(edx) << 32) | eax;
+        tsc_aux = ecx;
+#endif
+    } else {
+        host_tsc = Common::FencedRDTSC();
+    }
+
+    SetRdtscResult(ctx, ScaleHostTsc(host_tsc), tsc_aux);
+    IncrementRip(ctx, is_rdtscp ? 3 : 2);
+    return true;
+}
+
 static bool TryExecuteIllegalInstruction(void* ctx, void* code_address) {
     // We need to decode the instruction to find out what it is. Normally we'd use a fully fleshed
     // out decoder like Zydis, however Zydis does a bunch of stuff that impact performance that we
@@ -1328,336 +1501,6 @@ static void TryPatchAot(void* code_address, u64 code_size) {
         code += TryPatch(code, module, false).second;
     }
 }
-
-static u64 s_guest_tsc_multiplier = u64{1} << GuestTscMultiplierShift;
-
-void UpdateGuestTscMultiplier() {
-    const u64 guest_freq = Libraries::Kernel::sceKernelGetTscFrequency();
-    const u64 host_freq = Common::NativeClock{}.GetTscFrequency();
-    if (host_freq != 0 && guest_freq != 0) {
-#ifdef __SIZEOF_INT128__
-        const auto scaled = static_cast<unsigned __int128>(guest_freq) << GuestTscMultiplierShift;
-        s_guest_tsc_multiplier = static_cast<u64>(scaled / host_freq);
-#else
-        s_guest_tsc_multiplier =
-            Common::MultiplyAndDivide64(guest_freq, u64{1} << GuestTscMultiplierShift, host_freq);
-#endif
-    } else {
-        s_guest_tsc_multiplier = u64{1} << GuestTscMultiplierShift;
-    }
-}
-
-const u64* GetGuestTscMultiplierPtr() {
-    static std::once_flag flag;
-    std::call_once(flag, [] { UpdateGuestTscMultiplier(); });
-    return &s_guest_tsc_multiplier;
-}
-
-u64 GetGuestTscMultiplier() {
-    return *GetGuestTscMultiplierPtr();
-}
-
-namespace {
-
-enum class TscInsnKind { Unsupported, Plain, Jcc, Jmp, Call, Ret };
-
-struct TscWindowInsn {
-    ZydisDecodedInstruction info;
-    TscInsnKind kind;
-    const u8* address;
-};
-
-static TscInsnKind ClassifyTscInsn(const ZydisDecodedInstruction& i) {
-    const bool relative = i.raw.imm[0].is_relative;
-    switch (i.meta.category) {
-    case ZYDIS_CATEGORY_COND_BR:
-        return (i.opcode_map == ZYDIS_OPCODE_MAP_DEFAULT && (i.opcode & 0xF0) == 0x70) ||
-                       (i.opcode_map == ZYDIS_OPCODE_MAP_0F && (i.opcode & 0xF0) == 0x80)
-                   ? TscInsnKind::Jcc
-                   : TscInsnKind::Unsupported;
-    case ZYDIS_CATEGORY_UNCOND_BR:
-        return relative ? TscInsnKind::Jmp : TscInsnKind::Unsupported;
-    case ZYDIS_CATEGORY_CALL:
-        return relative ? TscInsnKind::Call : TscInsnKind::Unsupported;
-    case ZYDIS_CATEGORY_RET:
-        return TscInsnKind::Ret;
-    case ZYDIS_CATEGORY_SYSCALL:
-        return TscInsnKind::Unsupported;
-    default:
-        if (i.meta.branch_type != ZYDIS_BRANCH_TYPE_NONE) {
-            return TscInsnKind::Unsupported;
-        }
-        return (i.attributes & ZYDIS_ATTRIB_IS_RELATIVE) && i.raw.disp.size != 32
-                   ? TscInsnKind::Unsupported
-                   : TscInsnKind::Plain;
-    }
-}
-
-static bool VetoRdtscWindowInstruction(const u8* code, u64 length) {
-    ZydisDecodedInstruction instruction;
-    ZydisDecodedOperand operands[ZYDIS_MAX_OPERAND_COUNT];
-    if (!ZYAN_SUCCESS(Common::Decoder::Instance()->decodeInstruction(
-            instruction, operands, const_cast<u8*>(code), length))) {
-        return true;
-    }
-    if (instruction.attributes & (ZYDIS_ATTRIB_HAS_SEGMENT_FS | ZYDIS_ATTRIB_HAS_SEGMENT_GS)) {
-        return true;
-    }
-    if (const auto it = Patches.find(instruction.mnemonic); it != Patches.end()) {
-        for (const auto& patch_info : it->second) {
-            if (patch_info.filter(operands)) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
-static void GenerateScaledGuestRdtsc(Xbyak::CodeGenerator& gen, uintptr_t multiplier_addr) {
-    gen.lea(rsp, ptr[rsp - 128]);
-    gen.pushfq();
-    gen.rdtsc();
-    gen.shl(rdx, 32);
-    gen.or_(rax, rdx);
-    gen.mov(rdx, multiplier_addr);
-    gen.mul(qword[rdx]);
-    gen.shrd(rax, rdx, GuestTscMultiplierShift);
-    gen.mov(rdx, rax);
-    gen.shr(rdx, 32);
-    gen.mov(eax, eax);
-    gen.popfq();
-    gen.lea(rsp, ptr[rsp + 128]);
-}
-
-static bool EmitTscWindow(Xbyak::CodeGenerator& gen, const TscWindowInsn* w, int n, const u8* back,
-                          uintptr_t multiplier_addr) {
-    for (int k = 0; k < n; ++k) {
-        const auto& i = w[k];
-        const u8 length = i.info.length;
-        switch (i.kind) {
-        case TscInsnKind::Plain:
-            if (i.info.mnemonic == ZYDIS_MNEMONIC_RDTSC) {
-                GenerateScaledGuestRdtsc(gen, multiplier_addr);
-            } else if (i.info.attributes & ZYDIS_ATTRIB_IS_RELATIVE) {
-                const u8 disp_offset = i.info.raw.disp.offset;
-                const u8* target = i.address + length + i.info.raw.disp.value;
-                const s64 delta =
-                    static_cast<s64>(reinterpret_cast<intptr_t>(target) -
-                                     reinterpret_cast<intptr_t>(gen.getCurr() + length));
-                if (delta < INT32_MIN || delta > INT32_MAX) {
-                    return false;
-                }
-                gen.db(i.address, disp_offset);
-                gen.dd(static_cast<u32>(static_cast<s32>(delta)));
-                gen.db(i.address + disp_offset + 4, length - disp_offset - 4);
-            } else {
-                gen.db(i.address, length);
-            }
-            break;
-        case TscInsnKind::Jcc: {
-            const u8* target = i.address + length + i.info.raw.imm[0].value.s;
-            const s64 delta = static_cast<s64>(reinterpret_cast<intptr_t>(target) -
-                                               reinterpret_cast<intptr_t>(gen.getCurr() + 6));
-            if (delta < INT32_MIN || delta > INT32_MAX) {
-                return false;
-            }
-            gen.db(0x0F);
-            gen.db(static_cast<u8>(0x80 | (i.info.opcode & 0x0F)));
-            gen.dd(static_cast<u32>(static_cast<s32>(delta)));
-            break;
-        }
-        case TscInsnKind::Jmp: {
-            const u8* target = i.address + length + i.info.raw.imm[0].value.s;
-            gen.jmp(target);
-            return true;
-        }
-        case TscInsnKind::Call:
-        case TscInsnKind::Ret:
-        case TscInsnKind::Unsupported:
-            return false;
-        }
-    }
-    gen.jmp(back);
-    return true;
-}
-
-static void PatchGuestRdtsc(u8* code, u64 code_size) {
-    auto* module = GetModule(code);
-    if (module == nullptr) {
-        return;
-    }
-
-    std::unique_lock lock{module->mutex};
-
-    ZydisDecoder decoder;
-    ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64);
-
-    const u8* begin = code;
-    const u8* end = code + code_size;
-
-    std::vector<u8> starts(code_size / 8 + 1), targets(code_size / 8 + 1);
-    std::vector<u64> rdtscs, invalid;
-
-    auto test_bit = [](const std::vector<u8>& bits, u64 i) {
-        return (bits[i >> 3] >> (i & 7)) & 1;
-    };
-    auto set_bit = [](std::vector<u8>& bits, u64 i) {
-        bits[i >> 3] |= static_cast<u8>(1u << (i & 7));
-    };
-
-    auto decode_insn = [&](const u8* p, TscWindowInsn* out, bool apply_veto) {
-        ZydisDecoderContext context;
-        const u64 avail = static_cast<u64>(end - p);
-        if (!ZYAN_SUCCESS(ZydisDecoderDecodeInstruction(&decoder, &context, p,
-                                                        avail < 15 ? avail : 15, &out->info))) {
-            return false;
-        }
-        out->kind = ClassifyTscInsn(out->info);
-        out->address = p;
-        if (apply_veto && (out->kind == TscInsnKind::Call || out->kind == TscInsnKind::Ret ||
-                           VetoRdtscWindowInstruction(p, out->info.length))) {
-            out->kind = TscInsnKind::Unsupported;
-        }
-        return true;
-    };
-
-    for (u64 at = 0; at < code_size;) {
-        TscWindowInsn i;
-        if (!decode_insn(begin + at, &i, false)) {
-            invalid.push_back(at++);
-            continue;
-        }
-        set_bit(starts, at);
-        if (i.info.mnemonic == ZYDIS_MNEMONIC_RDTSC) {
-            rdtscs.push_back(at);
-        }
-        if (i.kind == TscInsnKind::Jcc || i.kind == TscInsnKind::Jmp ||
-            i.kind == TscInsnKind::Call) {
-            const u8* t = i.address + i.info.length + i.info.raw.imm[0].value.s;
-            if (t >= begin && t < end) {
-                set_bit(targets, static_cast<u64>(t - begin));
-            }
-        }
-        at += i.info.length;
-    }
-
-    if (rdtscs.empty()) {
-        return;
-    }
-
-    constexpr int MaxInsns = 16;
-    constexpr u64 MaxWindow = 32;
-    constexpr u64 DataMargin = 32;
-
-    u32 patched_windows = 0;
-    u32 merged_rdtsc = 0;
-    u32 skipped_rdtsc = 0;
-    u64 next_free = 0;
-
-    const uintptr_t multiplier_addr = reinterpret_cast<uintptr_t>(GetGuestTscMultiplierPtr());
-
-    for (const u64 rdtsc : rdtscs) {
-        if (rdtsc < next_free) {
-            merged_rdtsc++;
-            continue;
-        }
-
-        TscWindowInsn w[MaxInsns];
-        int n = 1;
-        if (!decode_insn(begin + rdtsc, &w[0], false)) {
-            continue;
-        }
-
-        u64 lo = rdtsc;
-        u64 hi = rdtsc + w[0].info.length;
-
-        bool closed = false;
-        while (hi - lo < NearJumpSize && hi < code_size && n < MaxInsns && test_bit(starts, hi) &&
-               !test_bit(targets, hi)) {
-            TscWindowInsn next;
-            const auto is_padding = [](const TscWindowInsn& insn) {
-                return insn.info.mnemonic == ZYDIS_MNEMONIC_NOP ||
-                       insn.info.mnemonic == ZYDIS_MNEMONIC_INT3;
-            };
-            if (!decode_insn(begin + hi, &next, true) ||
-                (closed ? !is_padding(next) : next.kind == TscInsnKind::Unsupported)) {
-                break;
-            }
-            w[n++] = next;
-            hi += next.info.length;
-            if (next.kind == TscInsnKind::Call) {
-                break;
-            }
-            closed = closed || next.kind == TscInsnKind::Jmp || next.kind == TscInsnKind::Ret;
-        }
-
-        while (hi - lo < NearJumpSize && lo > next_free && n < MaxInsns && !test_bit(targets, lo) &&
-               !test_bit(targets, rdtsc)) {
-            u64 prev = lo - 1;
-            while (prev > next_free && lo - prev < 15 && !test_bit(starts, prev)) {
-                --prev;
-            }
-            TscWindowInsn insn;
-            if (!test_bit(starts, prev) || prev < next_free ||
-                !decode_insn(begin + prev, &insn, true) || prev + insn.info.length != lo ||
-                (insn.kind != TscInsnKind::Plain && insn.kind != TscInsnKind::Jcc)) {
-                break;
-            }
-            std::memmove(&w[1], &w[0], static_cast<size_t>(n) * sizeof(TscWindowInsn));
-            w[0] = insn;
-            ++n;
-            lo = prev;
-        }
-
-        size_t k = 0;
-        while (k < invalid.size() && invalid[k] + DataMargin < lo) {
-            ++k;
-        }
-        const bool near_data = k < invalid.size() && invalid[k] < hi + DataMargin;
-
-        if (hi - lo < NearJumpSize || hi - lo > MaxWindow || near_data ||
-            module->trampoline_exhausted) {
-            skipped_rdtsc++;
-            continue;
-        }
-
-        auto& trampoline_gen = module->trampoline_gen;
-        const size_t trampoline_offset = trampoline_gen.getSize();
-        const auto trampoline_ptr = trampoline_gen.getCurr();
-
-        bool success = false;
-        try {
-            success = EmitTscWindow(trampoline_gen, w, n, begin + hi, multiplier_addr);
-        } catch (const Xbyak::Error& error) {
-            trampoline_gen.setSize(trampoline_offset);
-            HandleTrampolineError(module, error);
-            skipped_rdtsc++;
-            continue;
-        }
-
-        if (!success) {
-            trampoline_gen.setSize(trampoline_offset);
-            skipped_rdtsc++;
-            continue;
-        }
-
-        auto& patch_gen = module->patch_gen;
-        const size_t patch_offset = static_cast<size_t>((begin + lo) - patch_gen.getCode());
-        patch_gen.reset();
-        patch_gen.setSize(patch_offset);
-        patch_gen.jmp(trampoline_ptr, Xbyak::CodeGenerator::LabelType::T_NEAR);
-        patch_gen.nop(hi - lo - NearJumpSize);
-
-        module->patched.insert(const_cast<u8*>(begin + lo));
-        patched_windows++;
-        next_free = hi;
-    }
-
-    LOG_INFO(Core, "Guest TSC: {} rdtsc at {}: {} patched, {} merged, {} skipped", rdtscs.size(),
-             fmt::ptr(code), patched_windows, merged_rdtsc, skipped_rdtsc);
-}
-
-} // namespace
 
 // ============================================================================
 // Windows static guest red-zone protection
@@ -2336,13 +2179,78 @@ const PatchInfo* FindMatchingPatch(const DecodedCodeInstruction& decoded) {
 
 using AddressRanges = std::vector<std::pair<uintptr_t, uintptr_t>>;
 
+struct RdtscPatchStats {
+    u32 relocated{};
+    u32 relay{};
+    u32 trapped{};
+    u32 skipped{};
+
+    u32 Total() const {
+        return relocated + relay + trapped + skipped;
+    }
+};
+
+static bool CanRelocateRdtscNeighbor(const DecodedCodeInstruction& decoded,
+                                     bool allow_cpu_patches) {
+    if (decoded.instruction.meta.category == ZYDIS_CATEGORY_SYSCALL ||
+        decoded.instruction.meta.category == ZYDIS_CATEGORY_SYSRET ||
+        decoded.instruction.meta.category == ZYDIS_CATEGORY_INTERRUPT) {
+        return false;
+    }
+    if (!allow_cpu_patches && ((decoded.instruction.attributes &
+                                (ZYDIS_ATTRIB_HAS_SEGMENT_FS | ZYDIS_ATTRIB_HAS_SEGMENT_GS)) != 0 ||
+                               FindMatchingPatch(decoded) != nullptr)) {
+        return false;
+    }
+    return true;
+}
+
+static bool CanRelocateNeighbor(const DecodedCodeInstruction& decoded, bool rdtsc_only,
+                                const std::map<uintptr_t, InstructionRewrite>& rewrite_sites) {
+    return CanRelocateRdtscNeighbor(decoded,
+                                    !rdtsc_only || rewrite_sites.contains(decoded.address));
+}
+
+static bool TryInstallRdtscTrap(PatchModule* module, uintptr_t address,
+                                const ZydisDecodedInstruction& instruction) {
+    if (!IsRdtscMnemonic(instruction.mnemonic) || instruction.length < 2) {
+        return false;
+    }
+    auto& patch_gen = module->patch_gen;
+    patch_gen.reset();
+    patch_gen.setSize(address - reinterpret_cast<uintptr_t>(patch_gen.getCode()));
+    patch_gen.db(0x0F);
+    patch_gen.db(0x0B);
+    patch_gen.nop(instruction.length - 2);
+
+    auto* addr = reinterpret_cast<u8*>(address);
+    if (instruction.mnemonic == ZYDIS_MNEMONIC_RDTSCP) {
+        module->ud2_rdtscp.insert(addr);
+    } else {
+        module->ud2_rdtsc.insert(addr);
+    }
+    module->patched.insert(addr);
+    return true;
+}
+
+static void LogRdtscPatchSummary(u64 segment_addr, const RdtscPatchStats& stats) {
+    if (stats.Total() == 0) {
+        return;
+    }
+    LOG_INFO(Core, "Guest TSC at {:#x}: {} rdtsc ({} relocated, {} relay, {} trapped, {} skipped)",
+             segment_addr, stats.Total(), stats.relocated, stats.relay, stats.trapped,
+             stats.skipped);
+}
+
 /// Applies the CPU patches to every function of the segment. If red_zone_protection is true,
 /// the red-zone accesses of those functions are protected as well. If covered_ranges is not
 /// null, it receives the sorted address ranges of the decoded instructions.
 static RedZonePatchResult PatchSegmentStatically(u64 segment_addr, u64 segment_size,
                                                  std::span<const uintptr_t> function_starts,
                                                  bool red_zone_protection,
-                                                 AddressRanges* covered_ranges) {
+                                                 AddressRanges* covered_ranges,
+                                                 bool rdtsc_only = false,
+                                                 RdtscPatchStats* rdtsc_stats = nullptr) {
     RedZonePatchResult result{};
     auto* module = GetContainingModule(reinterpret_cast<void*>(segment_addr));
     if (module == nullptr || function_starts.empty()) {
@@ -2394,7 +2302,18 @@ static RedZonePatchResult PatchSegmentStatically(u64 segment_addr, u64 segment_s
         // instruction boundaries are being visited. Short trampoline patches are combined with
         // the relocation pass below.
         for (auto& [address, decoded] : function.instructions) {
+            const bool is_rdtsc = IsRdtscMnemonic(decoded.instruction.mnemonic);
+            if (rdtsc_only && !is_rdtsc) {
+                continue;
+            }
             const PatchInfo* matching_patch = FindMatchingPatch(decoded);
+            if (rdtsc_only) {
+                if (matching_patch != nullptr) {
+                    rewrite_sites.emplace(address, InstructionRewrite{.cpu_patch = matching_patch});
+                    ++result.cpu_patch_instruction_count;
+                }
+                continue;
+            }
             const auto [patched, _] = TryPatch(reinterpret_cast<u8*>(address), module);
             result.inplace_cpu_patch_instruction_count += patched;
             if (IsInPlaceMemoryPatch(decoded.instruction.mnemonic)) {
@@ -2490,7 +2409,10 @@ static RedZonePatchResult PatchSegmentStatically(u64 segment_addr, u64 segment_s
                         module->trampoline_gen.lea(rsp, ptr[rsp + GuestRedZoneSize]);
                     }
                 }
-                module->trampoline_gen.jmp(reinterpret_cast<void*>(span.continuation));
+                if (!span.instructions.empty() &&
+                    !IsControlFlowTerminator(span.instructions.back()->instruction)) {
+                    module->trampoline_gen.jmp(reinterpret_cast<void*>(span.continuation));
+                }
             } catch (const Xbyak::Error& error) {
                 module->trampoline_gen.setSize(trampoline_offset);
                 if (HandleTrampolineError(module, error)) {
@@ -2501,7 +2423,7 @@ static RedZonePatchResult PatchSegmentStatically(u64 segment_addr, u64 segment_s
             return trampoline_offset;
         };
 
-        const auto record_rewrites = [&](const RelocationSpan& span) {
+        const auto record_rewrites = [&](const RelocationSpan& span, bool is_relay = false) {
             for (const auto* decoded : span.instructions) {
                 const auto rewrite = rewrite_sites.find(decoded->address);
                 if (rewrite == rewrite_sites.end()) {
@@ -2512,6 +2434,13 @@ static RedZonePatchResult PatchSegmentStatically(u64 segment_addr, u64 segment_s
                 }
                 if (rewrite->second.cpu_patch != nullptr) {
                     ++result.patched_cpu_patch_instruction_count;
+                    if (rdtsc_stats != nullptr && IsRdtscMnemonic(decoded->instruction.mnemonic)) {
+                        if (is_relay) {
+                            ++rdtsc_stats->relay;
+                        } else {
+                            ++rdtsc_stats->relocated;
+                        }
+                    }
                 }
                 module->patched.insert(reinterpret_cast<u8*>(decoded->address));
             }
@@ -2539,6 +2468,9 @@ static RedZonePatchResult PatchSegmentStatically(u64 segment_addr, u64 segment_s
                     }
 
                     const auto& decoded = decoded_it->second;
+                    if (!CanRelocateNeighbor(decoded, rdtsc_only, rewrite_sites)) {
+                        return std::nullopt;
+                    }
                     span.instructions.push_back(&decoded);
                     span.patch_size += decoded.instruction.length;
                     span.continuation += decoded.instruction.length;
@@ -2571,7 +2503,8 @@ static RedZonePatchResult PatchSegmentStatically(u64 segment_addr, u64 segment_s
                     const auto& decoded = previous->second;
                     if (previous->first + decoded.instruction.length != span.patch_start ||
                         previous->first < covered_until ||
-                        IsControlFlowTerminator(decoded.instruction)) {
+                        IsControlFlowTerminator(decoded.instruction) ||
+                        !CanRelocateNeighbor(decoded, rdtsc_only, rewrite_sites)) {
                         return std::nullopt;
                     }
 
@@ -2630,8 +2563,20 @@ static RedZonePatchResult PatchSegmentStatically(u64 segment_addr, u64 segment_s
 
         const auto record_unsupported = [&](uintptr_t site) {
             const auto& rewrite = rewrite_sites.at(site);
+            const auto& decoded = function.instructions.at(site);
+            if (!rewrite.protect_red_zone &&
+                TryInstallRdtscTrap(module, site, decoded.instruction)) {
+                ++result.patched_cpu_patch_instruction_count;
+                if (rdtsc_stats != nullptr) {
+                    ++rdtsc_stats->trapped;
+                }
+                return;
+            }
             if (rewrite.cpu_patch != nullptr) {
                 ++result.unsupported_cpu_patch_instruction_count;
+                if (rdtsc_stats != nullptr && IsRdtscMnemonic(decoded.instruction.mnemonic)) {
+                    ++rdtsc_stats->skipped;
+                }
             }
             if (rewrite.protect_red_zone) {
                 ++result.unrelocatable_memory_instruction_count;
@@ -2691,7 +2636,7 @@ static RedZonePatchResult PatchSegmentStatically(u64 segment_addr, u64 segment_s
                               Xbyak::CodeGenerator::LabelType::T_SHORT);
                 patch_gen.nop(site_span.patch_size - ShortJumpSize);
 
-                record_rewrites(site_span);
+                record_rewrites(site_span, true);
                 patched_spans.emplace_back(site_span.patch_start, site_span.continuation);
                 std::erase(short_relay_slots, *relay_slot);
                 relay_slots.erase(relay_slot);
@@ -2719,6 +2664,10 @@ static RedZonePatchResult PatchSegmentStatically(u64 segment_addr, u64 segment_s
                         if (instruction == function.instructions.end() ||
                             (span.continuation != span.patch_start &&
                              function.branch_targets.contains(span.continuation))) {
+                            span.instructions.clear();
+                            break;
+                        }
+                        if (!CanRelocateNeighbor(instruction->second, rdtsc_only, rewrite_sites)) {
                             span.instructions.clear();
                             break;
                         }
@@ -2869,7 +2818,7 @@ static RedZonePatchResult PatchSegmentStatically(u64 segment_addr, u64 segment_s
                     short_relay_slots.push_back(host_span->patch_start + NearJumpSize * 2);
                 }
             }
-            record_rewrites(site_span);
+            record_rewrites(site_span, true);
             patched_spans.emplace_back(site_span.patch_start, site_span.continuation);
         }
     }
@@ -2958,19 +2907,236 @@ static void PatchUncoveredCpuInstructions(u64 segment_addr, const AddressRanges&
     }
 }
 
+static void PatchUncoveredRdtsc(u64 segment_addr, u64 segment_size,
+                                const AddressRanges& covered_ranges, RdtscPatchStats& stats) {
+    auto* module = GetContainingModule(reinterpret_cast<void*>(segment_addr));
+    if (module == nullptr || segment_size == 0) {
+        return;
+    }
+
+    std::unique_lock lock{module->mutex};
+
+    const auto scan_range = [&](uintptr_t range_start, uintptr_t range_end) {
+        if (range_end <= range_start) {
+            return;
+        }
+        const u64 range_size = range_end - range_start;
+        std::vector<u8> starts(range_size / 8 + 1);
+        std::vector<u8> targets(range_size / 8 + 1);
+        std::vector<uintptr_t> rdtscs;
+        std::vector<uintptr_t> invalid;
+
+        const auto test_bit = [&](const std::vector<u8>& bits, uintptr_t addr) {
+            const u64 off = addr - range_start;
+            return (bits[off >> 3] >> (off & 7)) & 1;
+        };
+        const auto set_bit = [&](std::vector<u8>& bits, uintptr_t addr) {
+            const u64 off = addr - range_start;
+            bits[off >> 3] |= static_cast<u8>(1u << (off & 7));
+        };
+
+        for (uintptr_t addr = range_start; addr < range_end;) {
+            const auto decoded = DecodeCodeInstruction(addr, range_end);
+            if (decoded.instruction.length == 0) {
+                invalid.push_back(addr++);
+                continue;
+            }
+            set_bit(starts, addr);
+            if (IsRdtscMnemonic(decoded.instruction.mnemonic)) {
+                rdtscs.push_back(addr);
+            }
+            const uintptr_t target = GetRelativeTarget(decoded);
+            if (target >= range_start && target < range_end) {
+                set_bit(targets, target);
+            }
+            addr += decoded.instruction.length;
+        }
+
+        if (rdtscs.empty()) {
+            return;
+        }
+
+        const auto can_relocate = [](const DecodedCodeInstruction& decoded) {
+            if (!CanRelocateRdtscNeighbor(decoded, IsRdtscMnemonic(decoded.instruction.mnemonic))) {
+                return false;
+            }
+            return decoded.instruction.meta.branch_type == ZYDIS_BRANCH_TYPE_NONE ||
+                   decoded.instruction.meta.category == ZYDIS_CATEGORY_RET ||
+                   GetRelativeTarget(decoded) != 0;
+        };
+
+        constexpr size_t MaxInsns = 16;
+        constexpr size_t MaxWindow = 32;
+        constexpr uintptr_t DataMargin = 32;
+        uintptr_t next_free = range_start;
+
+        for (const uintptr_t rdtsc_addr : rdtscs) {
+            if (rdtsc_addr < next_free) {
+                ++stats.relocated;
+                continue;
+            }
+            const auto first = DecodeCodeInstruction(rdtsc_addr, range_end);
+            if (first.instruction.length == 0) {
+                continue;
+            }
+
+            std::vector<DecodedCodeInstruction> window{first};
+            size_t emit_count = 1;
+            uintptr_t lo = rdtsc_addr;
+            uintptr_t hi = rdtsc_addr + first.instruction.length;
+            bool closed = false;
+
+            while (hi - lo < NearJumpSize && hi < range_end && window.size() < MaxInsns &&
+                   test_bit(starts, hi) && !test_bit(targets, hi)) {
+                const auto next = DecodeCodeInstruction(hi, range_end);
+                if (next.instruction.length == 0) {
+                    break;
+                }
+                if (closed) {
+                    if (next.instruction.mnemonic != ZYDIS_MNEMONIC_NOP &&
+                        next.instruction.mnemonic != ZYDIS_MNEMONIC_INT3) {
+                        break;
+                    }
+                    hi += next.instruction.length;
+                    continue;
+                }
+                if (!can_relocate(next)) {
+                    break;
+                }
+                window.push_back(next);
+                emit_count = window.size();
+                hi += next.instruction.length;
+                if (next.instruction.meta.category == ZYDIS_CATEGORY_CALL) {
+                    break;
+                }
+                closed = IsControlFlowTerminator(next.instruction);
+            }
+
+            while (hi - lo < NearJumpSize && lo > next_free && window.size() < MaxInsns &&
+                   !test_bit(targets, lo) && !test_bit(targets, rdtsc_addr)) {
+                uintptr_t prev = lo - 1;
+                while (prev > next_free && lo - prev < 15 && !test_bit(starts, prev)) {
+                    --prev;
+                }
+                if (!test_bit(starts, prev) || prev < next_free) {
+                    break;
+                }
+                const auto insn = DecodeCodeInstruction(prev, lo);
+                if (insn.instruction.length == 0 || prev + insn.instruction.length != lo ||
+                    IsControlFlowTerminator(insn.instruction) ||
+                    insn.instruction.meta.category == ZYDIS_CATEGORY_CALL || !can_relocate(insn)) {
+                    break;
+                }
+                window.insert(window.begin(), insn);
+                ++emit_count;
+                lo = prev;
+            }
+
+            const auto inv_it =
+                std::ranges::lower_bound(invalid, lo > DataMargin ? lo - DataMargin : uintptr_t{0});
+            const bool near_data = inv_it != invalid.end() && *inv_it < hi + DataMargin;
+
+            if (hi - lo < NearJumpSize || hi - lo > MaxWindow || near_data ||
+                module->trampoline_exhausted) {
+                ++stats.skipped;
+                continue;
+            }
+
+            auto& trampoline_gen = module->trampoline_gen;
+            const size_t trampoline_offset = trampoline_gen.getSize();
+            const auto trampoline_ptr = trampoline_gen.getCurr();
+            bool success = true;
+            try {
+                for (size_t i = 0; i < emit_count; ++i) {
+                    const auto& decoded = window[i];
+                    if (IsRdtscMnemonic(decoded.instruction.mnemonic)) {
+                        GenerateScaledGuestRdtsc(reinterpret_cast<void*>(decoded.address),
+                                                 decoded.instruction, decoded.operands.data(),
+                                                 trampoline_gen);
+                    } else if (!EncodeRelocatedInstruction(decoded, trampoline_gen)) {
+                        success = false;
+                        break;
+                    }
+                }
+                if (success && !IsControlFlowTerminator(window[emit_count - 1].instruction)) {
+                    trampoline_gen.jmp(reinterpret_cast<void*>(hi));
+                }
+            } catch (const Xbyak::Error& error) {
+                trampoline_gen.setSize(trampoline_offset);
+                HandleTrampolineError(module, error);
+                ++stats.skipped;
+                continue;
+            }
+
+            if (!success) {
+                trampoline_gen.setSize(trampoline_offset);
+                ++stats.skipped;
+                continue;
+            }
+
+            auto& patch_gen = module->patch_gen;
+            patch_gen.reset();
+            patch_gen.setSize(lo - reinterpret_cast<uintptr_t>(patch_gen.getCode()));
+            patch_gen.jmp(trampoline_ptr, Xbyak::CodeGenerator::LabelType::T_NEAR);
+            patch_gen.nop(hi - lo - NearJumpSize);
+
+            for (size_t i = 0; i < emit_count; ++i) {
+                if (IsRdtscMnemonic(window[i].instruction.mnemonic)) {
+                    module->patched.insert(reinterpret_cast<u8*>(window[i].address));
+                }
+            }
+            module->patched.insert(reinterpret_cast<u8*>(lo));
+            ++stats.relocated;
+            next_free = hi;
+        }
+    };
+
+    if (covered_ranges.empty()) {
+        scan_range(segment_addr, segment_addr + segment_size);
+        return;
+    }
+
+    uintptr_t cursor = segment_addr;
+    for (const auto& [range_start, range_end] : covered_ranges) {
+        if (range_start > cursor) {
+            scan_range(cursor, range_start);
+        }
+        cursor = std::max(cursor, range_end);
+    }
+}
+
 RedZonePatchResult PatchRedZoneMemoryInstructions(u64 segment_addr, u64 segment_size,
                                                   std::span<const uintptr_t> function_starts) {
-    return PatchSegmentStatically(segment_addr, segment_size, function_starts, true, nullptr);
+    AddressRanges covered_ranges;
+    RdtscPatchStats stats{};
+    auto result = PatchSegmentStatically(segment_addr, segment_size, function_starts, true,
+                                         &covered_ranges, false, &stats);
+    PatchUncoveredRdtsc(segment_addr, segment_size, covered_ranges, stats);
+    LogRdtscPatchSummary(segment_addr, stats);
+    return result;
 }
 
 RedZonePatchResult PatchCpuInstructionsStatically(u64 segment_addr, u64 segment_size,
                                                   std::span<const uintptr_t> function_starts) {
     AddressRanges covered_ranges;
-    auto result =
-        PatchSegmentStatically(segment_addr, segment_size, function_starts, false, &covered_ranges);
+    RdtscPatchStats stats{};
+    auto result = PatchSegmentStatically(segment_addr, segment_size, function_starts, false,
+                                         &covered_ranges, false, &stats);
     // The EH frame search table does not list every function of every module.
     PatchUncoveredCpuInstructions(segment_addr, covered_ranges, result);
+    PatchUncoveredRdtsc(segment_addr, segment_size, covered_ranges, stats);
+    LogRdtscPatchSummary(segment_addr, stats);
     return result;
+}
+
+void PatchGuestRdtsc(u64 segment_addr, u64 segment_size,
+                     std::span<const uintptr_t> function_starts) {
+    AddressRanges covered_ranges;
+    RdtscPatchStats stats{};
+    PatchSegmentStatically(segment_addr, segment_size, function_starts, false, &covered_ranges,
+                           true, &stats);
+    PatchUncoveredRdtsc(segment_addr, segment_size, covered_ranges, stats);
+    LogRdtscPatchSummary(segment_addr, stats);
 }
 
 // ============================================================================
@@ -2983,6 +3149,9 @@ static bool PatchesAccessViolationHandler(void* context, void* /* fault_address 
 
 static bool PatchesIllegalInstructionHandler(void* context) {
     void* code_address = Common::GetRip(context);
+    if (TryExecuteScaledRdtscTrap(context, code_address)) {
+        return true;
+    }
 #if defined(_WIN32)
     // Windows static guest red-zone protection
     const bool inspect_short_cpu_patch =
@@ -3048,7 +3217,6 @@ void PrePatchInstructions(u64 segment_addr, u64 segment_size) {
         TryPatchAot(reinterpret_cast<void*>(segment_addr), segment_size);
     }
 #endif
-    PatchGuestRdtsc(reinterpret_cast<u8*>(segment_addr), segment_size);
 }
 
 } // namespace Core
