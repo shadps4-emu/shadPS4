@@ -3,13 +3,11 @@
 
 #pragma once
 
-#include <functional>
-#include "common/polyfill_thread.h"
 #include "core/libraries/kernel/threads/pthread.h"
-#include "core/tls.h"
+#include "core/libraries/libs.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Kernel {
@@ -66,68 +64,10 @@ int PS4_SYSV_ABI posix_pthread_create_name_np(PthreadT* thread, const PthreadAtt
                                               PthreadEntryFunc start_routine, void* arg,
                                               const char* name);
 
-void RegisterThreads(Core::Loader::SymbolsResolver* sym);
-
-class Thread {
-public:
-    explicit Thread(size_t stack_size = 1_MB, bool system_stack = false)
-        : stack_size{stack_size}, system_stack{system_stack} {}
-    ~Thread() {
-        Stop();
-    }
-
-    void Run(std::function<void(std::stop_token)>&& func) {
-        this->func = std::move(func);
-        PthreadAttrT attr{};
-        posix_pthread_attr_init(&attr);
-        if (system_stack) {
-            stack_addr = AllocateSystemStack(stack_size);
-            posix_pthread_attr_setstack(&attr, stack_addr, stack_size);
-        } else {
-            posix_pthread_attr_setstacksize(&attr, stack_size);
-        }
-        posix_pthread_create(&thread, &attr, HOST_CALL(RunWrapper), this);
-        posix_pthread_attr_destroy(&attr);
-    }
-
-    void Join() {
-        if (thread) {
-            posix_pthread_join(thread, nullptr);
-            thread = nullptr;
-        }
-        if (stack_addr) {
-            FreeSystemStack(stack_addr, stack_size);
-            stack_addr = nullptr;
-        }
-    }
-
-    bool Joinable() const {
-        return thread != nullptr;
-    }
-
-    void Stop() {
-        if (Joinable()) {
-            stop.request_stop();
-            Join();
-        }
-        thread = nullptr;
-        func = nullptr;
-        stop = std::stop_source{};
-    }
-
-    static void* PS4_SYSV_ABI RunWrapper(void* arg) {
-        Thread* thr = (Thread*)arg;
-        thr->func(thr->stop.get_token());
-        return nullptr;
-    }
-
-private:
-    PthreadT thread{};
-    std::function<void(std::stop_token)> func;
-    std::stop_source stop;
-    size_t stack_size;
-    bool system_stack;
-    void* stack_addr{};
-};
+void RegisterThreads(HleModuleDefinition& module);
+void InitializePrimaryThread(Core::NativeThread& native_thread, VAddr stack_start,
+                             size_t stack_size);
+void InitializePrimaryThreadTls();
+void IncrementTlsGeneration();
 
 } // namespace Libraries::Kernel

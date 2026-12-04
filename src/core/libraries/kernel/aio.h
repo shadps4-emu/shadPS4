@@ -11,8 +11,8 @@
 
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Kernel {
@@ -39,5 +39,5 @@ struct OrbisKernelAioRWRequest {
     s32 fd;
 };
 
-void RegisterAio(Core::Loader::SymbolsResolver* sym);
+void RegisterAio(HleModuleDefinition& module);
 } // namespace Libraries::Kernel

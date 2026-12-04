@@ -4,6 +4,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <map>
+#include "core/libraries/libc_internal/libkernel_imports.h"
 
 #include <common/va_ctx.h>
 #include "common/alignment.h"
@@ -72,7 +73,7 @@ void PS4_SYSV_ABI internal__Unlockfilelock(OrbisFILE* file) {
 OrbisFILE* PS4_SYSV_ABI internal__Foprep(const char* path, const char* mode, OrbisFILE* file,
                                          s32 fd, s32 s_mode, s32 flag) {
     if (file == nullptr) {
-        *Kernel::__Error() = POSIX_ENOMEM;
+        *g_libkernel->__Error() = POSIX_ENOMEM;
         return nullptr;
     }
 
@@ -123,7 +124,7 @@ OrbisFILE* PS4_SYSV_ABI internal__Foprep(const char* path, const char* mode, Orb
             internal__Unlockfilelock(file);
         }
         internal_fclose(file);
-        *Kernel::__Error() = POSIX_EINVAL;
+        *g_libkernel->__Error() = POSIX_EINVAL;
         return nullptr;
     }
     file->_Mode = calc_mode;
@@ -163,9 +164,9 @@ OrbisFILE* PS4_SYSV_ABI internal__Foprep(const char* path, const char* mode, Orb
             file->_Mutex = mtx;
             internal__Unlockfilelock(file);
         }
-        s32 old_errno = *Kernel::__Error();
+        s32 old_errno = *g_libkernel->__Error();
         internal_fclose(file);
-        *Kernel::__Error() = old_errno;
+        *g_libkernel->__Error() = old_errno;
         return nullptr;
     }
 
@@ -193,7 +194,7 @@ s32 PS4_SYSV_ABI internal__Fopen(const char* path, u16 mode, bool flag) {
     // That array has values [0, 0, 1, 2], so this call should match the result.
     s32 access_flag = std::max<s32>((large_mode & 3) - 1, 0);
     s32 open_flags = creat_flag | misc_flags | excl_flag | access_flag;
-    return Libraries::Kernel::posix_open(path, open_flags, open_mode);
+    return g_libkernel->posix_open(path, open_flags, open_mode);
 }
 
 OrbisFILE* PS4_SYSV_ABI internal_fopen(const char* path, const char* mode) {
@@ -227,7 +228,7 @@ s32 PS4_SYSV_ABI internal_fflush(OrbisFILE* file) {
         while (file_buf_start < file_buf_end) {
             u64 size_to_write = static_cast<u64>(file_buf_end - file_buf_start);
             s32 write_bytes =
-                Libraries::Kernel::sceKernelWrite(file->_Handle, file_buf_start, size_to_write);
+                g_libkernel->sceKernelWrite(file->_Handle, file_buf_start, size_to_write);
             if (write_bytes < 1) {
                 file_buf_start = file->_Buf;
                 file->_Next = file_buf_start;
@@ -265,7 +266,7 @@ s32 PS4_SYSV_ABI internal__Fspos(OrbisFILE* file, Orbisfpos_t* file_pos, s64 off
         return -1;
     }
     if (whence >= 3) {
-        *Libraries::Kernel::__Error() = POSIX_EINVAL;
+        *g_libkernel->__Error() = POSIX_EINVAL;
         return -1;
     }
     if (file_pos != nullptr) {
@@ -283,7 +284,7 @@ s32 PS4_SYSV_ABI internal__Fspos(OrbisFILE* file, Orbisfpos_t* file_pos, s64 off
     }
     s64 result = 0;
     if (whence == 2 || (whence == 1 && offset != 0) || (whence == 0 && offset != -1)) {
-        result = Libraries::Kernel::posix_lseek(file->_Handle, offset, whence);
+        result = g_libkernel->posix_lseek(file->_Handle, offset, whence);
     }
     if (result == -1) {
         return -1;
@@ -352,8 +353,7 @@ s32 PS4_SYSV_ABI internal__Frprep(OrbisFILE* file) {
     file->_Rend = file_buf;
     file->_Wend = file_buf;
     // Intentional shrinking here, library treats value as 32-bit.
-    s32 read_result =
-        Libraries::Kernel::sceKernelRead(file->_Handle, file_buf, file->_Bend - file_buf);
+    s32 read_result = g_libkernel->sceKernelRead(file->_Handle, file_buf, file->_Bend - file_buf);
     if (read_result < 0) {
         u8* off_mode = reinterpret_cast<u8*>(&file->_Mode) + 1;
         *off_mode = *off_mode | 0x42;
@@ -448,7 +448,7 @@ s32 PS4_SYSV_ABI internal_fclose(OrbisFILE* file) {
     if ((file->_Mode & 3) == 0 || file->_Handle < 0) {
         std::scoped_lock lk{g_file_mtx};
         internal__Fofree(file);
-        *Libraries::Kernel::__Error() = POSIX_EBADF;
+        *g_libkernel->__Error() = POSIX_EBADF;
     } else {
         s32 fflush_result = internal_fflush(file);
         std::scoped_lock lk{g_file_mtx};
@@ -456,7 +456,7 @@ s32 PS4_SYSV_ABI internal_fclose(OrbisFILE* file) {
             std::free(file->_Buf);
         }
         file->_Buf = nullptr;
-        s32 close_result = Libraries::Kernel::posix_close(file->_Handle);
+        s32 close_result = g_libkernel->posix_close(file->_Handle);
         internal__Fofree(file);
         // Need to figure out what exactly this means.
         return ~-(close_result == 0) | fflush_result;
@@ -464,25 +464,24 @@ s32 PS4_SYSV_ABI internal_fclose(OrbisFILE* file) {
     return 0;
 }
 
-void RegisterlibSceLibcInternalIo(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("eLdDw6l0-bU", "libSceLibcInternal", 1, "libSceLibcInternal", internal_snprintf);
-    LIB_FUNCTION("xGT4Mc55ViQ", "libSceLibcInternal", 1, "libSceLibcInternal", internal__Fofind);
-    LIB_FUNCTION("dREVnZkAKRE", "libSceLibcInternal", 1, "libSceLibcInternal", internal__Foprep);
-    LIB_FUNCTION("sQL8D-jio7U", "libSceLibcInternal", 1, "libSceLibcInternal", internal__Fopen);
-    LIB_FUNCTION("A+Y3xfrWLLo", "libSceLibcInternal", 1, "libSceLibcInternal", internal__Fspos);
-    LIB_FUNCTION("Ss3108pBuZY", "libSceLibcInternal", 1, "libSceLibcInternal", internal__Nnl);
-    LIB_FUNCTION("9s3P+LCvWP8", "libSceLibcInternal", 1, "libSceLibcInternal", internal__Frprep);
-    LIB_FUNCTION("jVDuvE3s5Bs", "libSceLibcInternal", 1, "libSceLibcInternal", internal__Fofree);
-    LIB_FUNCTION("vZkmJmvqueY", "libSceLibcInternal", 1, "libSceLibcInternal",
-                 internal__Lockfilelock);
-    LIB_FUNCTION("0x7rx8TKy2Y", "libSceLibcInternal", 1, "libSceLibcInternal",
-                 internal__Unlockfilelock);
+void RegisterlibSceLibcInternalIo(HleModuleDefinition& module) {
 
-    LIB_FUNCTION("xeYO4u7uyJ0", "libSceLibcInternal", 1, "libSceLibcInternal", internal_fopen);
-    LIB_FUNCTION("rQFVBXp-Cxg", "libSceLibcInternal", 1, "libSceLibcInternal", internal_fseek);
-    LIB_FUNCTION("lbB+UlZqVG0", "libSceLibcInternal", 1, "libSceLibcInternal", internal_fread);
-    LIB_FUNCTION("MUjC4lbHrK4", "libSceLibcInternal", 1, "libSceLibcInternal", internal_fflush);
-    LIB_FUNCTION("uodLYyUip20", "libSceLibcInternal", 1, "libSceLibcInternal", internal_fclose);
+    auto& lib = module.AddLibrary("libSceLibcInternal", 1, "libSceLibcInternal");
+    lib.Export<&internal_snprintf>("eLdDw6l0-bU");
+    lib.Export<&internal__Fofind>("xGT4Mc55ViQ");
+    lib.Export<&internal__Foprep>("dREVnZkAKRE");
+    lib.Export<&internal__Fopen>("sQL8D-jio7U");
+    lib.Export<&internal__Fspos>("A+Y3xfrWLLo");
+    lib.Export<&internal__Nnl>("Ss3108pBuZY");
+    lib.Export<&internal__Frprep>("9s3P+LCvWP8");
+    lib.Export<&internal__Fofree>("jVDuvE3s5Bs");
+    lib.Export<&internal__Lockfilelock>("vZkmJmvqueY");
+    lib.Export<&internal__Unlockfilelock>("0x7rx8TKy2Y");
+    lib.Export<&internal_fopen>("xeYO4u7uyJ0");
+    lib.Export<&internal_fseek>("rQFVBXp-Cxg");
+    lib.Export<&internal_fread>("lbB+UlZqVG0");
+    lib.Export<&internal_fflush>("MUjC4lbHrK4");
+    lib.Export<&internal_fclose>("uodLYyUip20");
 }
 
 } // namespace Libraries::LibcInternal

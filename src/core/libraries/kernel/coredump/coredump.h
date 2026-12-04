@@ -4,8 +4,8 @@
 #pragma once
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Kernel {
@@ -42,6 +42,6 @@ struct OrbisCoredumpThreadContextInfo {
     u64 rsp;
 };
 
-void RegisterCoredump(Core::Loader::SymbolsResolver* sym);
+void RegisterCoredump(HleModuleDefinition& module);
 
 } // namespace Libraries::Kernel

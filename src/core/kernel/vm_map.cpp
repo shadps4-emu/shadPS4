@@ -3,12 +3,11 @@
 
 #include "common/assert.h"
 #include "common/elf_info.h"
-#include "core/libraries/kernel/orbis_error.h"
-#include "core/memory/address_space.h"
-#include "core/memory/blockpool.h"
-#include "core/memory/dmem_map.h"
-#include "core/memory/vm_map.h"
-#include "core/tls.h"
+#include "core/kernel/address_space.h"
+#include "core/kernel/blockpool.h"
+#include "core/kernel/dmem_map.h"
+#include "core/kernel/vm_map.h"
+#include "core/libraries/libs.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 
 namespace Core {
@@ -243,9 +242,9 @@ VmMap::Tree::iterator VmMap::ClipEnd(Tree::iterator entry, VAddr addr) {
     return m_tree.Link(entry, new_entry);
 }
 
-s32 VmMap::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryProt max_prot,
-                     MemoryMapFlags flags, std::shared_ptr<VmObject> object, u64 offset,
-                     std::string_view name) {
+KernelError VmMap::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryProt max_prot,
+                             MemoryMapFlags flags, std::shared_ptr<VmObject> object, u64 offset,
+                             std::string_view name) {
     VAddr addr = *out_addr;
 
     VmEntryFlags eflags = VmEntryFlags::None;
@@ -283,37 +282,37 @@ s32 VmMap::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryProt max_
         if (True(flags & MemoryMapFlags::Stack)) {
             if ((addr >> 47) == 0 && (addr >= 0xfc00000001ULL || addr - size >= 0xfc00000001ULL) &&
                 m_sdk_version >= Common::ElfInfo::FW_300) {
-                return ORBIS_KERNEL_ERROR_ENOMEM;
+                return KernelError::NoMem;
             }
             const auto [existing, found] = LookupEntry(addr);
             if (found) {
-                return ORBIS_KERNEL_ERROR_ENOMEM;
+                return KernelError::NoMem;
             }
             eflags |= VmEntryFlags::GrowsDown;
         } else if (True(flags & MemoryMapFlags::Fixed)) {
             if ((addr >> 47) == 0 && False(flags & MemoryMapFlags::Sanitizer) &&
                 ((addr >> 34) >= 63 || addr + size > 0xfc00000000ULL) &&
                 m_sdk_version >= Common::ElfInfo::FW_300) {
-                return ORBIS_KERNEL_ERROR_EINVAL;
+                return KernelError::Inval;
             }
             if (FindUsable(addr, size) != addr) {
-                return ORBIS_KERNEL_ERROR_ENOMEM;
+                return KernelError::NoMem;
             }
             if (False(flags & MemoryMapFlags::NoOverwrite)) {
                 Delete(addr, addr + size);
             } else {
                 const auto [existing, found] = LookupEntry(addr);
                 if (found) {
-                    return ORBIS_KERNEL_ERROR_ENOMEM;
+                    return KernelError::NoMem;
                 }
                 if (auto next = std::next(existing);
                     next != m_tree.end() && (addr + size) > next->start) {
-                    return ORBIS_KERNEL_ERROR_ENOMEM;
+                    return KernelError::NoMem;
                 }
             }
         } else {
-            const s32 ret = FindAddress(&addr, size, flags, object.get());
-            if (ret != 0) {
+            const KernelError ret = FindAddress(&addr, size, flags, object.get());
+            if (ret != KernelError::Ok) {
                 return ret;
             }
         }
@@ -325,7 +324,7 @@ s32 VmMap::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryProt max_
             CoalescePrev(prev, addr, addr + size, prot, max_prot, eflags, budget_ptype, object,
                          offset)) {
             *out_addr = addr;
-            return ORBIS_OK;
+            return KernelError::Ok;
         }
         entry = Insert(prev, addr, addr + size, object, offset, prot, max_prot, eflags, name);
         entry->budget_ptype = budget_ptype;
@@ -378,10 +377,10 @@ s32 VmMap::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryProt max_
     }
 
     *out_addr = addr;
-    return ORBIS_OK;
+    return KernelError::Ok;
 }
 
-s32 VmMap::FindAddress(VAddr* addr, u64 size, MemoryMapFlags flags, VmObject* object) {
+KernelError VmMap::FindAddress(VAddr* addr, u64 size, MemoryMapFlags flags, VmObject* object) {
     const bool is_2mb = True(flags & MemoryMapFlags::Align2MB);
     const VmFindSpace find_space = ComputeFindSpace(flags, object);
 
@@ -398,13 +397,13 @@ s32 VmMap::FindAddress(VAddr* addr, u64 size, MemoryMapFlags flags, VmObject* ob
             while (true) {
                 *addr = m_tree.FindSpace(loop_start, size);
                 if (!*addr) {
-                    return ORBIS_KERNEL_ERROR_ENOMEM;
+                    return KernelError::NoMem;
                 }
                 if (!is_2mb || find_space != VmFindSpace::Any) {
                     break;
                 }
                 if (*addr < 0x80000000ULL || *addr + size >= 0x200000000ULL) {
-                    return ORBIS_KERNEL_ERROR_ENOMEM;
+                    return KernelError::NoMem;
                 }
                 if (Common::Is2MBAligned(*addr)) {
                     break;
@@ -415,14 +414,14 @@ s32 VmMap::FindAddress(VAddr* addr, u64 size, MemoryMapFlags flags, VmObject* ob
 
         if (loop_start - 0x200000000ULL < 0x500000001ULL) {
             if (*addr >= m_heap_end) {
-                return ORBIS_KERNEL_ERROR_ENOMEM;
+                return KernelError::NoMem;
             }
         }
 
         if (False(flags & MemoryMapFlags::Sanitizer) &&
             ((loop_start >> 34) >= 63 || (loop_start + size) >= 0xfc00000001ULL) &&
             m_sdk_version >= Common::ElfInfo::FW_300) {
-            return ORBIS_KERNEL_ERROR_ENOMEM;
+            return KernelError::NoMem;
         }
 
         if (find_space == VmFindSpace::Super || find_space == VmFindSpace::OptimalSuper) {
@@ -433,7 +432,7 @@ s32 VmMap::FindAddress(VAddr* addr, u64 size, MemoryMapFlags flags, VmObject* ob
 
         if (const VAddr usable = FindUsable(*addr, size); usable != *addr) {
             if (!usable) {
-                return ORBIS_KERNEL_ERROR_ENOMEM;
+                return KernelError::NoMem;
             }
             initial_addr = usable;
             continue;
@@ -452,17 +451,17 @@ s32 VmMap::FindAddress(VAddr* addr, u64 size, MemoryMapFlags flags, VmObject* ob
             }
         }
 
-        return ORBIS_OK;
+        return KernelError::Ok;
     }
 }
 
-s32 VmMap::Delete(VAddr start, VAddr end) {
+KernelError VmMap::Delete(VAddr start, VAddr end) {
     auto [entry, found] = m_tree.LookupEntry(start);
     if (!found) {
         entry++;
     } else if (entry->start < start) {
         if (entry->IsBlockpool()) {
-            return ORBIS_KERNEL_ERROR_EINTR;
+            return KernelError::Intr;
         }
         ClipStart(entry, start);
     }
@@ -472,7 +471,7 @@ s32 VmMap::Delete(VAddr start, VAddr end) {
     for (auto temp = entry; temp != m_tree.end() && temp->start < end; ++temp) {
         // Also check for partial blockpool entries, these cannot be unmapped.
         if (end < temp->end && temp->IsBlockpool()) {
-            return ORBIS_KERNEL_ERROR_EINTR;
+            return KernelError::Intr;
         }
         if (rasterizer && temp->IsGpuMapping()) {
             gpu_unmaps.emplace_back(temp->start, std::min(temp->end, end) - temp->start);
@@ -522,7 +521,7 @@ s32 VmMap::Delete(VAddr start, VAddr end) {
         entry = next;
     }
 
-    return ORBIS_OK;
+    return KernelError::Ok;
 }
 
 bool VmMap::UpgradeLock() {
@@ -549,7 +548,8 @@ bool VmMap::UnmapFromGpu(const std::vector<std::pair<VAddr, u64>>& ranges) {
     return UpgradeLock();
 }
 
-s32 VmMap::Protect(DmemManager& dmem, VAddr start, VAddr end, MemoryProt new_prot, bool set_max) {
+KernelError VmMap::Protect(DmemManager& dmem, VAddr start, VAddr end, MemoryProt new_prot,
+                           bool set_max) {
     start = std::max(start, m_min_offset);
     end = std::min(end, m_max_offset);
 
@@ -576,7 +576,7 @@ s32 VmMap::Protect(DmemManager& dmem, VAddr start, VAddr end, MemoryProt new_pro
         // Validate each area in range
         for (auto cur = entry; cur != m_tree.end() && cur->start < end; ++cur) {
             if (set_max && cur->IsBlockpool()) {
-                return ORBIS_KERNEL_ERROR_EINTR;
+                return KernelError::Intr;
             }
             MemoryProt eff = cur->max_protection;
             if (True(cur->ext_flags & VmExtFlags::GpuOnly)) {
@@ -592,14 +592,14 @@ s32 VmMap::Protect(DmemManager& dmem, VAddr start, VAddr end, MemoryProt new_pro
                     if (entry_start <= entry_end && entry_end - entry_start != 0) {
                         if (dmem.IncludesWbGarlicMemory(entry_start - cur->start + cur->offset,
                                                         entry_end - entry_start)) {
-                            return ORBIS_KERNEL_ERROR_EACCES;
+                            return KernelError::Acces;
                         }
                     }
                 }
                 VmMap& map = *this;
                 if (True(new_prot & MemoryProt::GpuReadWrite) &&
                     dmem.CheckGpuWriteAlias(map, *cur, end)) {
-                    return ORBIS_KERNEL_ERROR_EACCES;
+                    return KernelError::Acces;
                 }
             }
         }
@@ -625,9 +625,10 @@ s32 VmMap::Protect(DmemManager& dmem, VAddr start, VAddr end, MemoryProt new_pro
                 entry_end = Common::AlignDownPow2(entry_end, Blockpool::BLOCK_SIZE);
                 if (entry_start < entry_end) {
                     const VAddr vm_start = entry->start - entry->offset;
-                    if (const s32 ret = blockpool.Protect(
-                            *entry, Blockpool::ToBlocks(entry_start - vm_start),
-                            Blockpool::ToBlocks(entry_end - vm_start), new_prot)) {
+                    if (const KernelError ret =
+                            blockpool.Protect(*entry, Blockpool::ToBlocks(entry_start - vm_start),
+                                              Blockpool::ToBlocks(entry_end - vm_start), new_prot);
+                        ret != KernelError::Ok) {
                         return ret;
                     }
                 }
@@ -647,7 +648,7 @@ s32 VmMap::Protect(DmemManager& dmem, VAddr start, VAddr end, MemoryProt new_pro
             constexpr auto WriteProt = MemoryProt::CpuWrite | MemoryProt::GpuWrite;
             if (False(old & WriteProt) && True(entry->protection & WriteProt) &&
                 True(entry->eflags & VmEntryFlags::CopyOnWrite) && entry->wired_count != 0 &&
-                entry->object->IsPageable()) {
+                entry->object->IsPageable() && entry->object->type != VmObjectType::Self) {
                 ReplaceObject(std::addressof(*entry));
                 entry->eflags &= ~(VmEntryFlags::CopyOnWrite | VmEntryFlags::NeedsCopy);
             }
@@ -662,15 +663,15 @@ s32 VmMap::Protect(DmemManager& dmem, VAddr start, VAddr end, MemoryProt new_pro
             SimplifyEntry(entry);
             ++entry;
         }
-        return 0;
+        return KernelError::Ok;
     }
 }
 
-s32 VmMap::ProtectType(DmemManager& dmem, VAddr start, VAddr end, DmemMemoryType new_mtype,
-                       MemoryProt new_prot) {
+KernelError VmMap::ProtectType(DmemManager& dmem, VAddr start, VAddr end, DmemMemoryType new_mtype,
+                               MemoryProt new_prot) {
     if (new_mtype == DmemMemoryType::WbGarlic &&
         True(new_prot & ~(MemoryProt::GpuRead | MemoryProt::CpuRead))) {
-        return ORBIS_KERNEL_ERROR_EACCES;
+        return KernelError::Acces;
     }
 
     std::scoped_lock lk{lock};
@@ -686,30 +687,30 @@ s32 VmMap::ProtectType(DmemManager& dmem, VAddr start, VAddr end, DmemMemoryType
 
         if (entry != m_tree.end() && entry->IsBlockpool()) {
             if (!Common::Is64KBAligned(start) || !Common::Is64KBAligned(end) || end > entry->end) {
-                return ORBIS_KERNEL_ERROR_EINVAL;
+                return KernelError::Inval;
             }
             if (start < end) {
                 const VAddr vm_start = entry->start - entry->offset;
                 blockpool.TypeProtect(*entry, Blockpool::ToBlocks(start - vm_start),
                                       Blockpool::ToBlocks(end - vm_start), new_mtype, new_prot);
             }
-            return ORBIS_OK;
+            return KernelError::Ok;
         }
 
         // Validate each area in range
         auto last_entry = m_tree.end();
         for (auto cur = entry; cur != m_tree.end() && cur->start < end; ++cur) {
             if (True(cur->eflags & VmEntryFlags::IsSubMap)) {
-                return ORBIS_KERNEL_ERROR_EINVAL;
+                return KernelError::Inval;
             }
             if (True(cur->ext_flags & (VmExtFlags::GpuOnly | VmExtFlags::Hide))) {
-                return ORBIS_KERNEL_ERROR_EACCES;
+                return KernelError::Acces;
             }
             if ((static_cast<u32>(new_prot) & ~static_cast<u32>(cur->max_protection)) != 0) {
-                return ORBIS_KERNEL_ERROR_EACCES;
+                return KernelError::Acces;
             }
             if (!cur->object || !cur->IsDmem()) {
-                return ORBIS_KERNEL_ERROR_ENOTSUP;
+                return KernelError::NotSup;
             }
 
             // Rmap alias check.
@@ -718,14 +719,14 @@ s32 VmMap::ProtectType(DmemManager& dmem, VAddr start, VAddr end, DmemMemoryType
             const PAddr ps = cur->offset + (vs - cur->start);
             const PAddr pe = cur->offset + (ve - cur->start);
             if (dmem.CheckRmapAlias(ps, pe, vs, ve)) {
-                return ORBIS_KERNEL_ERROR_EBUSY;
+                return KernelError::Busy;
             }
 
             last_entry = cur;
         }
 
         if (entry == m_tree.end()) {
-            return ORBIS_OK;
+            return KernelError::Ok;
         }
 
         if (entry->start < start) {
@@ -766,15 +767,15 @@ s32 VmMap::ProtectType(DmemManager& dmem, VAddr start, VAddr end, DmemMemoryType
             ++cur;
         }
 
-        return ORBIS_OK;
+        return KernelError::Ok;
     }
 }
 
-s32 VmMap::Wire(VAddr start, VAddr end, VmMapWireFlags flags) {
+KernelError VmMap::Wire(VAddr start, VAddr end, VmMapWireFlags flags) {
     start = std::max(start, m_min_offset);
     end = std::min(end, m_max_offset);
     if (end <= start) {
-        return ORBIS_OK;
+        return KernelError::Ok;
     }
 
     std::scoped_lock lk{lock};
@@ -784,7 +785,7 @@ s32 VmMap::Wire(VAddr start, VAddr end, VmMapWireFlags flags) {
     auto [entry, found] = m_tree.LookupEntry(start);
     if (!found) {
         if (False(flags & VmMapWireFlags::HolesOk)) {
-            return ORBIS_KERNEL_ERROR_EINVAL;
+            return KernelError::Inval;
         }
         ++entry;
     }
@@ -803,7 +804,7 @@ s32 VmMap::Wire(VAddr start, VAddr end, VmMapWireFlags flags) {
             if (False(flags & VmMapWireFlags::HolesOk)) {
                 auto next = std::next(entry);
                 if (next != m_tree.end() && next->start < end && next->start > entry->end) {
-                    return ORBIS_KERNEL_ERROR_EINVAL;
+                    return KernelError::Inval;
                 }
             }
             ++entry;
@@ -816,10 +817,10 @@ s32 VmMap::Wire(VAddr start, VAddr end, VmMapWireFlags flags) {
                                    entry->object->IsPageable());
             if (needs_budget && entry->budget_ptype > BudgetPtype::Invalid &&
                 entry->max_protection != MemoryProt::NoAccess) {
-                if (budget.ReserveWire(entry->budget_ptype, entry->Size())) {
+                if (budget.ReserveWire(entry->budget_ptype, entry->Size()) != KernelError::Ok) {
                     entry->wired_count = -1;
                     UnwireRange(first_entry, entry->end, flags);
-                    return ORBIS_KERNEL_ERROR_EINVAL;
+                    return KernelError::Inval;
                 }
                 entry->eflags |= VmEntryFlags::InBudget;
             }
@@ -829,7 +830,8 @@ s32 VmMap::Wire(VAddr start, VAddr end, VmMapWireFlags flags) {
         }
 
         if (!entry->object ||
-            (entry->object->IsPageable() && True(entry->eflags & VmEntryFlags::NeedsCopy) &&
+            (entry->object->IsPageable() && entry->object->type != VmObjectType::Self &&
+             True(entry->eflags & VmEntryFlags::NeedsCopy) &&
              True(entry->protection & MemoryProt::CpuWrite))) {
             ReplaceObject(std::addressof(*entry));
             entry->eflags &= ~VmEntryFlags::NeedsCopy;
@@ -839,7 +841,7 @@ s32 VmMap::Wire(VAddr start, VAddr end, VmMapWireFlags flags) {
             auto next = std::next(entry);
             if (next != m_tree.end() && entry->end < end && next->start > entry->end) {
                 UnwireRange(first_entry, entry->end, flags);
-                return ORBIS_KERNEL_ERROR_EINVAL;
+                return KernelError::Inval;
             }
         }
 
@@ -851,7 +853,7 @@ s32 VmMap::Wire(VAddr start, VAddr end, VmMapWireFlags flags) {
         ++it;
     }
 
-    return ORBIS_OK;
+    return KernelError::Ok;
 }
 
 void VmMap::UnwireRange(Tree::iterator first_entry, VAddr upto_addr, VmMapWireFlags flags) {

@@ -1208,9 +1208,11 @@ void DeregisterNpCallback(std::string key) {
     g_np_callbacks.erase(key);
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    ASSERT_MSG(Libraries::Kernel::sceKernelGetCompiledSdkVersion(&g_firmware_version) == ORBIS_OK,
-               "Failed to get compiled SDK version.");
+void RegisterLib(HleModuleDefinition& module) {
+    module.AddLibrary("libSceNpManager", 1, "libSceNpManager");
+    module.AddLibrary("libSceNpManagerForToolkit", 1, "libSceNpManager");
+    module.AddLibrary("libSceNpManagerCompat", 1, "libSceNpManager");
+    g_firmware_version = Core::GetGuestCompiledSdkVersion();
     g_shadnet_enabled = EmulatorSettings.IsShadNetEnabled();
 
     // Route live NP state changes from NpHandler into the dispatch queue so they are
@@ -1223,98 +1225,70 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
         nullptr);
     Libraries::Np::NpHandler::GetInstance().Initialize();
 
-    LIB_FUNCTION("GpLQDNKICac", "libSceNpManager", 1, "libSceNpManager", sceNpCreateRequest);
-    LIB_FUNCTION("eiqMCt9UshI", "libSceNpManager", 1, "libSceNpManager", sceNpCreateAsyncRequest);
-    LIB_FUNCTION("2rsFmlGWleQ", "libSceNpManager", 1, "libSceNpManager", sceNpCheckNpAvailability);
-    LIB_FUNCTION("8Z2Jc5GvGDI", "libSceNpManager", 1, "libSceNpManager", sceNpCheckNpAvailabilityA);
-    LIB_FUNCTION("KfGZg2y73oM", "libSceNpManager", 1, "libSceNpManager", sceNpCheckNpReachability);
-    LIB_FUNCTION("r6MyYJkryz8", "libSceNpManager", 1, "libSceNpManager", sceNpCheckPlus);
-    LIB_FUNCTION("KZ1Mj9yEGYc", "libSceNpManager", 1, "libSceNpManager", sceNpGetAccountLanguage);
-    LIB_FUNCTION("TPMbgIxvog0", "libSceNpManager", 1, "libSceNpManager", sceNpGetAccountLanguageA);
-    LIB_FUNCTION("ilwLM4zOmu4", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpGetParentalControlInfo);
-    LIB_FUNCTION("m9L3O6yst-U", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpGetParentalControlInfoA);
-    LIB_FUNCTION("OzKvTvg3ZYU", "libSceNpManager", 1, "libSceNpManager", sceNpAbortRequest);
-    LIB_FUNCTION("-QglDeRr8D8", "libSceNpManager", 1, "libSceNpManager", sceNpSetTimeout);
-    LIB_FUNCTION("jyi5p9XWUSs", "libSceNpManager", 1, "libSceNpManager", sceNpWaitAsync);
-    LIB_FUNCTION("uqcPJLWL08M", "libSceNpManager", 1, "libSceNpManager", sceNpPollAsync);
-    LIB_FUNCTION("S7QTn72PrDw", "libSceNpManager", 1, "libSceNpManager", sceNpDeleteRequest);
+    auto& lib = module.AddLibrary("libSceNpManager", 1, "libSceNpManager");
+    lib.Export<&sceNpCreateRequest>("GpLQDNKICac");
+    lib.Export<&sceNpCreateAsyncRequest>("eiqMCt9UshI");
+    lib.Export<&sceNpCheckNpAvailability>("2rsFmlGWleQ");
+    lib.Export<&sceNpCheckNpAvailabilityA>("8Z2Jc5GvGDI");
+    lib.Export<&sceNpCheckNpReachability>("KfGZg2y73oM");
+    lib.Export<&sceNpCheckPlus>("r6MyYJkryz8");
+    lib.Export<&sceNpGetAccountLanguage>("KZ1Mj9yEGYc");
+    lib.Export<&sceNpGetAccountLanguageA>("TPMbgIxvog0");
+    lib.Export<&sceNpGetParentalControlInfo>("ilwLM4zOmu4");
+    lib.Export<&sceNpGetParentalControlInfoA>("m9L3O6yst-U");
+    lib.Export<&sceNpAbortRequest>("OzKvTvg3ZYU");
+    lib.Export<&sceNpSetTimeout>("-QglDeRr8D8");
+    lib.Export<&sceNpWaitAsync>("jyi5p9XWUSs");
+    lib.Export<&sceNpPollAsync>("uqcPJLWL08M");
+    lib.Export<&sceNpDeleteRequest>("S7QTn72PrDw");
+    lib.Export<&sceNpGetAccountCountry>("Ghz9iWDUtC4");
+    lib.Export<&sceNpGetAccountCountryA>("JT+t00a3TxA");
+    lib.Export<&sceNpGetAccountDateOfBirth>("8VBTeRf1ZwI");
+    lib.Export<&sceNpGetAccountDateOfBirthA>("q3M7XzBKC3s");
+    lib.Export<&sceNpGetGamePresenceStatus>("IPb1hd1wAGc");
+    lib.Export<&sceNpGetGamePresenceStatusA>("oPO9U42YpgI");
+    lib.Export<&sceNpSetGamePresenceOnline>("KO+11cgC7N0");
+    lib.Export<&sceNpSetGamePresenceOnlineA>("C0gNCiRIi4U");
+    lib.Export<&sceNpRegisterGamePresenceCallback>("uFJpaKNBAj4");
+    lib.Export<&sceNpRegisterGamePresenceCallbackA>("KswxLxk4c1Y");
+    lib.Export<&sceNpUnregisterGamePresenceCallbackA>("aJZyCcHxzu4");
+    lib.Export<&sceNpIsPlusMember>("Ybu6AxV6S0o");
+    lib.Export<&sceNpNotifyPlusFeature>("Gaxrp3EWY-M");
+    lib.Export<&sceNpRegisterPlusEventCallback>("GImICnh+boA");
+    lib.Export<&sceNpUnregisterPlusEventCallback>("xViqJdDgKl0");
+    lib.Export<&sceNpGetNpReachabilityState>("e-ZuhGEoeC4");
+    lib.Export<&sceNpGetAccountId>("a8R9-75u4iM");
+    lib.Export<&sceNpGetAccountIdA>("rbknaUjpqWo");
+    lib.Export<&sceNpGetNpId>("p-o74CnoNzY");
+    lib.Export<&sceNpGetOnlineId>("XDncXQIJUSk");
+    lib.Export<&sceNpGetState>("eQH7nWPcAgc");
+    lib.Export<&sceNpGetUserIdByAccountId>("VgYczPGB5ss");
+    lib.Export<&sceNpGetUserIdByOnlineId>("F6E4ycq9Dbg");
+    lib.Export<&sceNpSetContentRestriction>("A2CQ3kgSopQ");
+    lib.Export<&sceNpSetNpTitleId>("Ec63y59l9tw");
+    lib.Export<&sceNpHasSignedUp>("Oad3rvY-NJQ");
+    lib.Export<&sceNpCheckCallback>("3Zl8BePTh9Y");
+    lib.Export<&sceNpCheckCallbackForLib>("JELHf4xPufo");
+    lib.Export<&sceNpRegisterStateCallback>("VfRSmPmj8Q8");
+    lib.Export<&sceNpUnregisterStateCallback>("mjjTXh+NHWY");
+    lib.Export<&sceNpRegisterStateCallbackA>("qQJfO8HAiaY");
+    lib.Export<&sceNpUnregisterStateCallbackA>("M3wFXbYQtAA");
+    lib.Export<&sceNpRegisterNpReachabilityStateCallback>("hw5KNqAAels");
+    lib.Export<&sceNpUnregisterNpReachabilityStateCallback>("cRILAEvn+9M");
 
-    LIB_FUNCTION("Ghz9iWDUtC4", "libSceNpManager", 1, "libSceNpManager", sceNpGetAccountCountry);
-    LIB_FUNCTION("JT+t00a3TxA", "libSceNpManager", 1, "libSceNpManager", sceNpGetAccountCountryA);
-    LIB_FUNCTION("8VBTeRf1ZwI", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpGetAccountDateOfBirth);
-    LIB_FUNCTION("q3M7XzBKC3s", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpGetAccountDateOfBirthA);
-    LIB_FUNCTION("IPb1hd1wAGc", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpGetGamePresenceStatus);
-    LIB_FUNCTION("oPO9U42YpgI", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpGetGamePresenceStatusA);
-    LIB_FUNCTION("KO+11cgC7N0", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpSetGamePresenceOnline);
-    LIB_FUNCTION("C0gNCiRIi4U", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpSetGamePresenceOnlineA);
-    LIB_FUNCTION("uFJpaKNBAj4", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpRegisterGamePresenceCallback);
-    LIB_FUNCTION("KswxLxk4c1Y", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpRegisterGamePresenceCallbackA);
-    LIB_FUNCTION("aJZyCcHxzu4", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpUnregisterGamePresenceCallbackA);
-    LIB_FUNCTION("Ybu6AxV6S0o", "libSceNpManager", 1, "libSceNpManager", sceNpIsPlusMember);
-    LIB_FUNCTION("Gaxrp3EWY-M", "libSceNpManager", 1, "libSceNpManager", sceNpNotifyPlusFeature);
-    LIB_FUNCTION("GImICnh+boA", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpRegisterPlusEventCallback);
-    LIB_FUNCTION("xViqJdDgKl0", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpUnregisterPlusEventCallback);
-    LIB_FUNCTION("e-ZuhGEoeC4", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpGetNpReachabilityState);
+    auto& lib_fortoolkit = module.AddLibrary("libSceNpManagerForToolkit", 1, "libSceNpManager");
+    lib_fortoolkit.Export<&sceNpCheckCallbackForLib>("JELHf4xPufo");
+    lib_fortoolkit.Export<&sceNpRegisterStateCallbackForToolkit>("0c7HbXRKUt4");
+    lib_fortoolkit.Export<&sceNpUnregisterStateCallbackForToolkit>("YIvqqvJyjEc");
 
-    LIB_FUNCTION("a8R9-75u4iM", "libSceNpManager", 1, "libSceNpManager", sceNpGetAccountId);
-    LIB_FUNCTION("rbknaUjpqWo", "libSceNpManager", 1, "libSceNpManager", sceNpGetAccountIdA);
-    LIB_FUNCTION("p-o74CnoNzY", "libSceNpManager", 1, "libSceNpManager", sceNpGetNpId);
-    LIB_FUNCTION("XDncXQIJUSk", "libSceNpManager", 1, "libSceNpManager", sceNpGetOnlineId);
-    LIB_FUNCTION("eQH7nWPcAgc", "libSceNpManager", 1, "libSceNpManager", sceNpGetState);
-    LIB_FUNCTION("VgYczPGB5ss", "libSceNpManager", 1, "libSceNpManager", sceNpGetUserIdByAccountId);
-    LIB_FUNCTION("F6E4ycq9Dbg", "libSceNpManager", 1, "libSceNpManager", sceNpGetUserIdByOnlineId);
-    LIB_FUNCTION("A2CQ3kgSopQ", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpSetContentRestriction);
-    LIB_FUNCTION("Ec63y59l9tw", "libSceNpManager", 1, "libSceNpManager", sceNpSetNpTitleId);
-    LIB_FUNCTION("Oad3rvY-NJQ", "libSceNpManager", 1, "libSceNpManager", sceNpHasSignedUp);
-    LIB_FUNCTION("3Zl8BePTh9Y", "libSceNpManager", 1, "libSceNpManager", sceNpCheckCallback);
-    LIB_FUNCTION("JELHf4xPufo", "libSceNpManager", 1, "libSceNpManager", sceNpCheckCallbackForLib);
-    LIB_FUNCTION("VfRSmPmj8Q8", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpRegisterStateCallback);
-    LIB_FUNCTION("mjjTXh+NHWY", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpUnregisterStateCallback);
-    LIB_FUNCTION("qQJfO8HAiaY", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpRegisterStateCallbackA);
-    LIB_FUNCTION("M3wFXbYQtAA", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpUnregisterStateCallbackA);
-    LIB_FUNCTION("hw5KNqAAels", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpRegisterNpReachabilityStateCallback);
-    LIB_FUNCTION("cRILAEvn+9M", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpUnregisterNpReachabilityStateCallback);
-    LIB_FUNCTION("JELHf4xPufo", "libSceNpManagerForToolkit", 1, "libSceNpManager",
-                 sceNpCheckCallbackForLib);
-    LIB_FUNCTION("0c7HbXRKUt4", "libSceNpManagerForToolkit", 1, "libSceNpManager",
-                 sceNpRegisterStateCallbackForToolkit);
-    LIB_FUNCTION("YIvqqvJyjEc", "libSceNpManagerForToolkit", 1, "libSceNpManager",
-                 sceNpUnregisterStateCallbackForToolkit);
-
-    LIB_FUNCTION("2rsFmlGWleQ", "libSceNpManagerCompat", 1, "libSceNpManager",
-                 sceNpCheckNpAvailability);
-    LIB_FUNCTION("a8R9-75u4iM", "libSceNpManagerCompat", 1, "libSceNpManager", sceNpGetAccountId);
-    LIB_FUNCTION("KZ1Mj9yEGYc", "libSceNpManagerCompat", 1, "libSceNpManager",
-                 sceNpGetAccountLanguage);
-    LIB_FUNCTION("Ghz9iWDUtC4", "libSceNpManagerCompat", 1, "libSceNpManager",
-                 sceNpGetAccountCountry);
-    LIB_FUNCTION("8VBTeRf1ZwI", "libSceNpManagerCompat", 1, "libSceNpManager",
-                 sceNpGetAccountDateOfBirth);
-    LIB_FUNCTION("IPb1hd1wAGc", "libSceNpManagerCompat", 1, "libSceNpManager",
-                 sceNpGetGamePresenceStatus);
-    LIB_FUNCTION("ilwLM4zOmu4", "libSceNpManagerCompat", 1, "libSceNpManager",
-                 sceNpGetParentalControlInfo);
+    auto& lib_compat = module.AddLibrary("libSceNpManagerCompat", 1, "libSceNpManager");
+    lib_compat.Export<&sceNpCheckNpAvailability>("2rsFmlGWleQ");
+    lib_compat.Export<&sceNpGetAccountId>("a8R9-75u4iM");
+    lib_compat.Export<&sceNpGetAccountLanguage>("KZ1Mj9yEGYc");
+    lib_compat.Export<&sceNpGetAccountCountry>("Ghz9iWDUtC4");
+    lib_compat.Export<&sceNpGetAccountDateOfBirth>("8VBTeRf1ZwI");
+    lib_compat.Export<&sceNpGetGamePresenceStatus>("IPb1hd1wAGc");
+    lib_compat.Export<&sceNpGetParentalControlInfo>("ilwLM4zOmu4");
 };
 
 } // namespace Libraries::Np::NpManager

@@ -308,28 +308,28 @@ s32 PS4_SYSV_ABI sceKernelAioInitializeParam() {
     return ORBIS_OK;
 }
 
-void RegisterAio(Core::Loader::SymbolsResolver* sym) {
+void RegisterAio(HleModuleDefinition& module) {
+    module.AddLibrary("libkernel", 1, "libkernel");
     id_index = 1;
     id_state = reinterpret_cast<s32*>(malloc(sizeof(s32) * ORBIS_KERNEL_AIO_MAX_QUEUES));
     memset(id_state, 0, sizeof(s32) * ORBIS_KERNEL_AIO_MAX_QUEUES);
 
-    LIB_FUNCTION("fR521KIGgb8", "libkernel", 1, "libkernel", sceKernelAioCancelRequest);
-    LIB_FUNCTION("3Lca1XBrQdY", "libkernel", 1, "libkernel", sceKernelAioCancelRequests);
-    LIB_FUNCTION("5TgME6AYty4", "libkernel", 1, "libkernel", sceKernelAioDeleteRequest);
-    LIB_FUNCTION("Ft3EtsZzAoY", "libkernel", 1, "libkernel", sceKernelAioDeleteRequests);
-    LIB_FUNCTION("vYU8P9Td2Zo", "libkernel", 1, "libkernel", sceKernelAioInitializeImpl);
-    LIB_FUNCTION("nu4a0-arQis", "libkernel", 1, "libkernel", sceKernelAioInitializeParam);
-    LIB_FUNCTION("2pOuoWoCxdk", "libkernel", 1, "libkernel", sceKernelAioPollRequest);
-    LIB_FUNCTION("o7O4z3jwKzo", "libkernel", 1, "libkernel", sceKernelAioPollRequests);
-    LIB_FUNCTION("9WK-vhNXimw", "libkernel", 1, "libkernel", sceKernelAioSetParam);
-    LIB_FUNCTION("HgX7+AORI58", "libkernel", 1, "libkernel", sceKernelAioSubmitReadCommands);
-    LIB_FUNCTION("lXT0m3P-vs4", "libkernel", 1, "libkernel",
-                 sceKernelAioSubmitReadCommandsMultiple);
-    LIB_FUNCTION("XQ8C8y+de+E", "libkernel", 1, "libkernel", sceKernelAioSubmitWriteCommands);
-    LIB_FUNCTION("xT3Cpz0yh6Y", "libkernel", 1, "libkernel",
-                 sceKernelAioSubmitWriteCommandsMultiple);
-    LIB_FUNCTION("KOF-oJbQVvc", "libkernel", 1, "libkernel", sceKernelAioWaitRequest);
-    LIB_FUNCTION("lgK+oIWkJyA", "libkernel", 1, "libkernel", sceKernelAioWaitRequests);
+    auto& lib = module.AddLibrary("libkernel", 1, "libkernel");
+    lib.Export<&sceKernelAioCancelRequest>("fR521KIGgb8");
+    lib.Export<&sceKernelAioCancelRequests>("3Lca1XBrQdY");
+    lib.Export<&sceKernelAioDeleteRequest>("5TgME6AYty4");
+    lib.Export<&sceKernelAioDeleteRequests>("Ft3EtsZzAoY");
+    lib.Export<&sceKernelAioInitializeImpl>("vYU8P9Td2Zo");
+    lib.Export<&sceKernelAioInitializeParam>("nu4a0-arQis");
+    lib.Export<&sceKernelAioPollRequest>("2pOuoWoCxdk");
+    lib.Export<&sceKernelAioPollRequests>("o7O4z3jwKzo");
+    lib.Export<&sceKernelAioSetParam>("9WK-vhNXimw");
+    lib.Export<&sceKernelAioSubmitReadCommands>("HgX7+AORI58");
+    lib.Export<&sceKernelAioSubmitReadCommandsMultiple>("lXT0m3P-vs4");
+    lib.Export<&sceKernelAioSubmitWriteCommands>("XQ8C8y+de+E");
+    lib.Export<&sceKernelAioSubmitWriteCommandsMultiple>("xT3Cpz0yh6Y");
+    lib.Export<&sceKernelAioWaitRequest>("KOF-oJbQVvc");
+    lib.Export<&sceKernelAioWaitRequests>("lgK+oIWkJyA");
 }
 
 } // namespace Libraries::Kernel
