@@ -346,24 +346,25 @@ s32 PS4_SYSV_ABI sceVdecswGetHevcPictureInfo(const OrbisVdecswOutputInfo* output
     return sceVdecswGetPictureInfo(output_info_in, picture_info_out, nullptr);
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("hIgrg5h4V6s", "libSceVdecsw", 1, "libSceVdecsw", sceVdecswAllocateComputeQueue);
-    LIB_FUNCTION("+L5ArV1tPGA", "libSceVdecsw", 1, "libSceVdecsw", sceVdecswCreateDecoder);
-    LIB_FUNCTION("ecUtPX+dBYk", "libSceVdecsw", 1, "libSceVdecsw", sceVdecswDeleteDecoder);
-    LIB_FUNCTION("5Y6nZqIZvBg", "libSceVdecsw", 1, "libSceVdecsw", sceVdecswFinalizeDecodeSequence);
-    LIB_FUNCTION("ihNT-uuEAr4", "libSceVdecsw", 1, "libSceVdecsw", sceVdecswGetAvcPictureInfo);
-    LIB_FUNCTION("PzF+L5zXoyg", "libSceVdecsw", 1, "libSceVdecsw", sceVdecswGetHevcPictureInfo);
-    LIB_FUNCTION("FzECy3Wxxas", "libSceVdecsw", 1, "libSceVdecsw", sceVdecswGetPictureInfo);
-    LIB_FUNCTION("0moTubWCsTM", "libSceVdecsw", 1, "libSceVdecsw", sceVdecswQueryComputeMemoryInfo);
-    LIB_FUNCTION("A+2M7EivuOU", "libSceVdecsw", 1, "libSceVdecsw", sceVdecswQueryDecoderMemoryInfo);
-    LIB_FUNCTION("fX-zOOefbbs", "libSceVdecsw", 1, "libSceVdecsw", sceVdecswReleaseComputeQueue);
-    LIB_FUNCTION("veb-YBrOqo0", "libSceVdecsw", 1, "libSceVdecsw", sceVdecswResetDecoder);
-    LIB_FUNCTION("aqMiF0AgUYI", "libSceVdecsw", 1, "libSceVdecsw", sceVdecswSetDecodeInput);
-    LIB_FUNCTION("rgtMCOpyBSc", "libSceVdecsw", 1, "libSceVdecsw", sceVdecswSetDecodeOutput);
-    LIB_FUNCTION("AAMM-Q1X0g0", "libSceVdecsw", 1, "libSceVdecsw", sceVdecswSyncDecodeInput);
-    LIB_FUNCTION("tWiSgXov8GM", "libSceVdecsw", 1, "libSceVdecsw", sceVdecswSyncDecodeOutput);
-    LIB_FUNCTION("l4sQYy5wPkc", "libSceVdecsw", 1, "libSceVdecsw", sceVdecswTrySyncDecodeInput);
-    LIB_FUNCTION("kMBw37oH8nI", "libSceVdecsw", 1, "libSceVdecsw", sceVdecswTrySyncDecodeOutput);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceVdecsw", 1, "libSceVdecsw");
+    lib.Export<&sceVdecswAllocateComputeQueue>("hIgrg5h4V6s");
+    lib.Export<&sceVdecswCreateDecoder>("+L5ArV1tPGA");
+    lib.Export<&sceVdecswDeleteDecoder>("ecUtPX+dBYk");
+    lib.Export<&sceVdecswFinalizeDecodeSequence>("5Y6nZqIZvBg");
+    lib.Export<&sceVdecswGetAvcPictureInfo>("ihNT-uuEAr4");
+    lib.Export<&sceVdecswGetHevcPictureInfo>("PzF+L5zXoyg");
+    lib.Export<&sceVdecswGetPictureInfo>("FzECy3Wxxas");
+    lib.Export<&sceVdecswQueryComputeMemoryInfo>("0moTubWCsTM");
+    lib.Export<&sceVdecswQueryDecoderMemoryInfo>("A+2M7EivuOU");
+    lib.Export<&sceVdecswReleaseComputeQueue>("fX-zOOefbbs");
+    lib.Export<&sceVdecswResetDecoder>("veb-YBrOqo0");
+    lib.Export<&sceVdecswSetDecodeInput>("aqMiF0AgUYI");
+    lib.Export<&sceVdecswSetDecodeOutput>("rgtMCOpyBSc");
+    lib.Export<&sceVdecswSyncDecodeInput>("AAMM-Q1X0g0");
+    lib.Export<&sceVdecswSyncDecodeOutput>("tWiSgXov8GM");
+    lib.Export<&sceVdecswTrySyncDecodeInput>("l4sQYy5wPkc");
+    lib.Export<&sceVdecswTrySyncDecodeOutput>("kMBw37oH8nI");
 }
 
 } // namespace Libraries::Vdecsw

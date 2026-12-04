@@ -9,8 +9,8 @@
 #include "core/libraries/np/np_types.h"
 #include "core/libraries/system/userservice.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Np::NpUtility {
@@ -162,5 +162,5 @@ s32 PS4_SYSV_ABI sceNpWordFilterSetTimeout(s32 id, s32 resolveRetry, u32 resolve
                                            u32 connTimeout, u32 sendTimeout, u32 recvTimeout);
 s32 PS4_SYSV_ABI sceNpWordFilterWaitAsync(OrbisNpWordFilterRequestId reqId, s32* result);
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Np::NpUtility

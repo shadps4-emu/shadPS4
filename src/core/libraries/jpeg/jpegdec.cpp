@@ -343,14 +343,16 @@ s32 PS4_SYSV_ABI sceJpegDecDecodeWithInputControl(OrbisJpegDecHandle handle,
     return sceJpegDecDecode(handle, param, image_info);
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("uNAUmANZMEw", "libSceJpegDec", 1, "libSceJpegDec", sceJpegDecQueryMemorySize);
-    LIB_FUNCTION("JPh3Zgg0Zwc", "libSceJpegDec", 1, "libSceJpegDec", sceJpegDecCreate);
-    LIB_FUNCTION("Hwh11+m5KoI", "libSceJpegDec", 1, "libSceJpegDec", sceJpegDecDelete);
-    LIB_FUNCTION("1kzQRoWEgSA", "libSceJpegDec", 1, "libSceJpegDec", sceJpegDecDecode);
-    LIB_FUNCTION("LSinoSQH790", "libSceJpegDec", 1, "libSceJpegDec", sceJpegDecParseHeader);
-    LIB_FUNCTION("919MhccOiII", "libSceJpegDec_jvm", 1, "libSceJpegDec",
-                 sceJpegDecDecodeWithInputControl);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceJpegDec", 1, "libSceJpegDec");
+    lib.Export<&sceJpegDecQueryMemorySize>("uNAUmANZMEw");
+    lib.Export<&sceJpegDecCreate>("JPh3Zgg0Zwc");
+    lib.Export<&sceJpegDecDelete>("Hwh11+m5KoI");
+    lib.Export<&sceJpegDecDecode>("1kzQRoWEgSA");
+    lib.Export<&sceJpegDecParseHeader>("LSinoSQH790");
+
+    auto& lib_jvm = module.AddLibrary("libSceJpegDec_jvm", 1, "libSceJpegDec");
+    lib_jvm.Export<&sceJpegDecDecodeWithInputControl>("919MhccOiII");
 }
 
 } // namespace Libraries::JpegDec

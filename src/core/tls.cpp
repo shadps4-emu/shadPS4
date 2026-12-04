@@ -175,13 +175,16 @@ void SetTcbBase(void* image_address) {
 }
 #else
 void SetTcbBase(void* image_address) {
+    ASSERT(image_address);
     const int ret = syscall(SYS_arch_prctl, ARCH_SET_GS, (unsigned long)image_address);
     ASSERT_MSG(ret == 0, "Failed to set GS base: errno {}", errno);
 }
 #endif
 
 Tcb* GetTcbBase() {
-    return Libraries::Kernel::g_curthread->tcb;
+    Tcb* tcb;
+    asm volatile("mov %%gs:0x0, %0" : "=r"(tcb));
+    return tcb;
 }
 
 #else

@@ -48,21 +48,15 @@ s32 PS4_SYSV_ABI sceHmdSetupDialogTerminate() {
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("nmHzU4Gh0xs", "libSceHmdSetupDialog", 1, "libSceHmdSetupDialog",
-                 sceHmdSetupDialogClose);
-    LIB_FUNCTION("6lVRHMV5LY0", "libSceHmdSetupDialog", 1, "libSceHmdSetupDialog",
-                 sceHmdSetupDialogGetResult);
-    LIB_FUNCTION("J9eBpW1udl4", "libSceHmdSetupDialog", 1, "libSceHmdSetupDialog",
-                 sceHmdSetupDialogGetStatus);
-    LIB_FUNCTION("NB1Y2kA2jCY", "libSceHmdSetupDialog", 1, "libSceHmdSetupDialog",
-                 sceHmdSetupDialogInitialize);
-    LIB_FUNCTION("NNgiV4T+akU", "libSceHmdSetupDialog", 1, "libSceHmdSetupDialog",
-                 sceHmdSetupDialogOpen);
-    LIB_FUNCTION("+z4OJmFreZc", "libSceHmdSetupDialog", 1, "libSceHmdSetupDialog",
-                 sceHmdSetupDialogTerminate);
-    LIB_FUNCTION("Ud7j3+RDIBg", "libSceHmdSetupDialog", 1, "libSceHmdSetupDialog",
-                 sceHmdSetupDialogUpdateStatus);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceHmdSetupDialog", 1, "libSceHmdSetupDialog");
+    lib.Export<&sceHmdSetupDialogClose>("nmHzU4Gh0xs");
+    lib.Export<&sceHmdSetupDialogGetResult>("6lVRHMV5LY0");
+    lib.Export<&sceHmdSetupDialogGetStatus>("J9eBpW1udl4");
+    lib.Export<&sceHmdSetupDialogInitialize>("NB1Y2kA2jCY");
+    lib.Export<&sceHmdSetupDialogOpen>("NNgiV4T+akU");
+    lib.Export<&sceHmdSetupDialogTerminate>("+z4OJmFreZc");
+    lib.Export<&sceHmdSetupDialogUpdateStatus>("Ud7j3+RDIBg");
 };
 
 } // namespace Libraries::HmdSetupDialog

@@ -24,7 +24,7 @@ u32 g_current_user_context_id{};
 u64 g_current_request_id{};
 
 void LibraryContext::CheckTimeout() {
-    u64 time = Libraries::Kernel::sceKernelGetProcessTime();
+    u64 time = Core::GetGuestProcessTime();
     std::scoped_lock lk{this->lock};
     for (auto& [user_ctx_id, user_ctx] : this->user_contexts) {
         user_ctx->CheckTimeout();
@@ -92,7 +92,7 @@ s32 LibraryContext::DeletePushEventHandle(PushEventHandle* handle) {
     while (handle->IsBusy()) {
         handle->RemoveUser();
         this->Unlock();
-        Libraries::Kernel::sceKernelUsleep(50000);
+        Core::SleepGuestHost(50000);
         this->Lock();
         handle->AddUser();
     }
@@ -260,7 +260,7 @@ s32 UserContext::DeletePushEventCallback(s32 callback_id) {
     PushEventCallback* callback = this->push_event_callbacks[callback_id];
     while (callback->is_busy) {
         this->Unlock();
-        Libraries::Kernel::sceKernelUsleep(100000);
+        Core::SleepGuestHost(100000);
         this->Lock();
     }
 
@@ -274,7 +274,7 @@ void UserContext::CreatePushContext(OrbisNpWebApi2PushEventPushContextId* push_c
     this->Lock();
     while (this->push_contexts_busy) {
         this->Unlock();
-        Libraries::Kernel::sceKernelUsleep(10000);
+        Core::SleepGuestHost(10000);
         this->Lock();
     }
     this->push_contexts_busy = true;
@@ -307,14 +307,14 @@ void UserContext::DeletePushContext(PushEventPushContext* push_ctx) {
     this->Lock();
     while (this->push_contexts_busy) {
         this->Unlock();
-        Libraries::Kernel::sceKernelUsleep(10000);
+        Core::SleepGuestHost(10000);
         this->Lock();
     }
     this->push_contexts_busy = true;
 
     while (push_ctx->CallbackRunning()) {
         this->Unlock();
-        Libraries::Kernel::sceKernelUsleep(100000);
+        Core::SleepGuestHost(100000);
         this->Lock();
     }
 
@@ -353,7 +353,7 @@ s32 UserContext::DeletePushContextCallback(s32 callback_id) {
     PushEventPushContextCallback* callback = this->push_context_callbacks[callback_id];
     while (callback->is_busy) {
         this->Unlock();
-        Libraries::Kernel::sceKernelUsleep(100000);
+        Core::SleepGuestHost(100000);
         this->Lock();
     }
 
@@ -719,7 +719,7 @@ s32 Request::Delete(s32* http_request) {
         *http_request = this->http_request_id;
     }
     while (this->user_count > 0) {
-        Libraries::Kernel::sceKernelUsleep(50000);
+        Core::SleepGuestHost(50000);
     }
     delete this;
     return ORBIS_OK;

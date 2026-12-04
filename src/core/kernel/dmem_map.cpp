@@ -5,11 +5,10 @@
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "common/elf_info.h"
-#include "core/libraries/kernel/orbis_error.h"
-#include "core/memory/address_space.h"
-#include "core/memory/dmem_map.h"
-#include "core/memory/kernel.h"
-#include "core/memory/vm_map.h"
+#include "core/kernel/address_space.h"
+#include "core/kernel/dmem_map.h"
+#include "core/kernel/kernel.h"
+#include "core/kernel/vm_map.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 
 namespace Core {
@@ -29,28 +28,28 @@ void DmemManager::Init(u64 dmem_size) {
     m_dmem_object->flags |= VmObjectFlags::Dmem;
 }
 
-s32 DmemManager::Allocate(PAddr search_start, PAddr search_end, u64 size, u64 alignment, u32 mtype,
-                          PAddr* out_addr) {
+KernelError DmemManager::Allocate(PAddr search_start, PAddr search_end, u64 size, u64 alignment,
+                                  u32 mtype, PAddr* out_addr) {
     if (s64(search_start) < 0 || s64(search_end) < 0 || s64(size) < 1 || 10 < mtype ||
         1 < std::popcount(alignment)) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     }
     if (s64(alignment) < 0 || !Common::Is16KBAligned(alignment) || !Common::Is16KBAligned(size)) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     }
     if (alignment == 0) {
         alignment = 1;
     }
     search_end = std::min(search_end, DMEM_MAX_ADDRESS);
     if (search_end <= search_start || search_end < size || search_end < (search_start + size)) {
-        return ORBIS_KERNEL_ERROR_EAGAIN;
+        return KernelError::Again;
     }
 
     std::scoped_lock lock{m_mutex};
 
     auto [prev, addr] = m_tree.FindSpaceAligned(search_start, search_end, size, alignment);
     if (addr == -1) {
-        return ORBIS_KERNEL_ERROR_EAGAIN;
+        return KernelError::Again;
     }
 
     auto* entry = new DmemEntry{};
@@ -64,20 +63,20 @@ s32 DmemManager::Allocate(PAddr search_start, PAddr search_end, u64 size, u64 al
     SimplifyDmemEntry(std::next(it));
     m_entry_count++;
     *out_addr = addr;
-    return ORBIS_OK;
+    return KernelError::Ok;
 }
 
-s32 DmemManager::Free(PAddr start, u64 size, bool is_checked) {
+KernelError DmemManager::Free(PAddr start, u64 size, bool is_checked) {
     if (start < 0 || size < 0 || !Common::Is16KBAligned(start) || !Common::Is16KBAligned(size)) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     }
     if (start >= DMEM_MAX_ADDRESS) {
-        return ORBIS_OK;
+        return KernelError::Ok;
     }
     size = std::min<s64>(DMEM_MAX_ADDRESS - start, size);
     const PAddr end = start + size;
     if (size == 0) {
-        return ORBIS_OK;
+        return KernelError::Ok;
     }
 
     if (is_checked) {
@@ -86,7 +85,7 @@ s32 DmemManager::Free(PAddr start, u64 size, bool is_checked) {
         PAddr cursor = start;
         while (temp != m_tree.end() && cursor < end) {
             if (temp->start > cursor || temp->end <= cursor || !temp->IsAllocated()) {
-                return ORBIS_KERNEL_ERROR_ENOENT;
+                return KernelError::NoEnt;
             }
             cursor = temp->end;
             ++temp;
@@ -121,16 +120,17 @@ s32 DmemManager::Free(PAddr start, u64 size, bool is_checked) {
             entry = next;
         }
     }
-    return ORBIS_OK;
+    return KernelError::Ok;
 }
 
-s32 DmemManager::MapDirectMemory(VmMap& map, VAddr* out_addr, u64 length,
-                                 DmemMemoryType mtype_override, MemoryProt prot,
-                                 MemoryMapFlags flags, PAddr phys_addr, u32 alignment_shift) {
+KernelError DmemManager::MapDirectMemory(VmMap& map, VAddr* out_addr, u64 length,
+                                         DmemMemoryType mtype_override, MemoryProt prot,
+                                         MemoryMapFlags flags, PAddr phys_addr,
+                                         u32 alignment_shift) {
     const PAddr phys_end = phys_addr + length;
 
     if ((phys_addr >> 36) > 4 || phys_end < phys_addr) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     }
 
     std::scoped_lock lk{map.lock};
@@ -177,22 +177,22 @@ s32 DmemManager::MapDirectMemory(VmMap& map, VAddr* out_addr, u64 length,
         if (has_alias) {
             if (False(m_aliasing_mode & (DmemAliasingMode::AllowGpuReadAliases |
                                          DmemAliasingMode::AllowCpuAliases))) {
-                return ORBIS_KERNEL_ERROR_EBUSY;
+                return KernelError::Busy;
             }
             if (True(m_aliasing_mode & DmemAliasingMode::AllowGpuReadAliases) && gpu_prot &&
                 gpu_conflict) {
-                return ORBIS_KERNEL_ERROR_EBUSY;
+                return KernelError::Busy;
             }
             if (True(m_aliasing_mode & DmemAliasingMode::AllowCpuAliases) &&
                 (gpu_prot || has_gpu_alias(MemoryProt::GpuReadWrite))) {
-                return ORBIS_KERNEL_ERROR_EBUSY;
+                return KernelError::Busy;
             }
         }
     }
 
     MemoryProt max_prot = MemoryProt::All;
     if (!IsDmemBackingValid(phys_addr, length, mtype_override, prot, flags, &max_prot)) {
-        return ORBIS_KERNEL_ERROR_EACCES;
+        return KernelError::Acces;
     }
 
     VAddr vaddr = *out_addr;
@@ -202,18 +202,18 @@ s32 DmemManager::MapDirectMemory(VmMap& map, VAddr* out_addr, u64 length,
     {
         if (True(flags & MemoryMapFlags::Fixed)) {
             if (vaddr == 0 || end < vaddr || end > map.MaxOffset()) {
-                return ORBIS_KERNEL_ERROR_EINVAL;
+                return KernelError::Inval;
             }
             if (False(flags & MemoryMapFlags::NoOverwrite)) {
                 map.Delete(vaddr, end);
             } else {
                 const auto [existing, found] = map.LookupEntry(vaddr);
                 if (found) {
-                    return ORBIS_KERNEL_ERROR_ENOMEM;
+                    return KernelError::NoMem;
                 }
                 if (const auto next = std::next(existing);
                     next != map.GetTree().end() && next->start < end) {
-                    return ORBIS_KERNEL_ERROR_ENOMEM;
+                    return KernelError::NoMem;
                 }
             }
         } else {
@@ -224,15 +224,14 @@ s32 DmemManager::MapDirectMemory(VmMap& map, VAddr* out_addr, u64 length,
 
             vaddr = map.FindSpaceAligned(vaddr ? vaddr : DEFAULT_MAPPING_BASE, length, align);
             if (!vaddr) {
-                return ORBIS_KERNEL_ERROR_ENOMEM;
+                return KernelError::NoMem;
             }
             end = vaddr + length;
         }
 
         if (False(flags & MemoryMapFlags::Sanitizer) && (vaddr >> 47) == 0 &&
             end > 0xfc00000000ULL && map.SdkVersion() >= Common::ElfInfo::FW_300) {
-            return True(flags & MemoryMapFlags::Fixed) ? ORBIS_KERNEL_ERROR_EINVAL
-                                                       : ORBIS_KERNEL_ERROR_ENOMEM;
+            return True(flags & MemoryMapFlags::Fixed) ? KernelError::Inval : KernelError::NoMem;
         }
 
         auto [prev, found] = map.LookupEntry(vaddr);
@@ -285,7 +284,7 @@ s32 DmemManager::MapDirectMemory(VmMap& map, VAddr* out_addr, u64 length,
     map.SimplifyEntry(entry);
 
     *out_addr = vaddr;
-    return ORBIS_OK;
+    return KernelError::Ok;
 }
 
 void DmemManager::RmapInsert(VmMap* vmspace, VAddr start, VAddr end, PAddr phys_offset) {
@@ -348,18 +347,18 @@ void DmemManager::RmapDelete(VmMap* vmspace, VAddr start, VAddr end, PAddr phys_
     }
 }
 
-s32 DmemManager::Query(PAddr addr, bool find_next, PAddr* start_out, PAddr* end_out,
-                       s32* mtype_out) {
+KernelError DmemManager::Query(PAddr addr, bool find_next, PAddr* start_out, PAddr* end_out,
+                               s32* mtype_out) {
     std::scoped_lock lock{m_mutex};
     auto [entry, found] = m_tree.LookupEntry(addr);
     if (found && entry->IsAllocated()) {
         *start_out = entry->start;
         *end_out = entry->end;
         *mtype_out = static_cast<s32>(entry->mtype);
-        return ORBIS_OK;
+        return KernelError::Ok;
     }
     if (!find_next) {
-        return ORBIS_KERNEL_ERROR_EACCES;
+        return KernelError::Acces;
     }
     auto next = std::next(entry);
     while (next != m_tree.end()) {
@@ -367,17 +366,17 @@ s32 DmemManager::Query(PAddr addr, bool find_next, PAddr* start_out, PAddr* end_
             *start_out = next->start;
             *end_out = next->end;
             *mtype_out = static_cast<s32>(next->mtype);
-            return ORBIS_OK;
+            return KernelError::Ok;
         }
         ++next;
     }
-    return ORBIS_KERNEL_ERROR_EACCES;
+    return KernelError::Acces;
 }
 
-s32 DmemManager::QueryAvailable(PAddr search_start, PAddr search_end, u64 alignment,
-                                PAddr* phys_addr_out, u64* size_out) {
+KernelError DmemManager::QueryAvailable(PAddr search_start, PAddr search_end, u64 alignment,
+                                        PAddr* phys_addr_out, u64* size_out) {
     if (alignment & (alignment - 1)) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     }
     alignment = std::max(alignment, PAGE_SIZE);
 
@@ -476,11 +475,11 @@ s32 DmemManager::QueryAvailable(PAddr search_start, PAddr search_end, u64 alignm
     }
 
     if (best_size == 0) {
-        return ORBIS_KERNEL_ERROR_ENOMEM;
+        return KernelError::NoMem;
     }
     *phys_addr_out = best_addr;
     *size_out = best_size;
-    return ORBIS_OK;
+    return KernelError::Ok;
 }
 
 void DmemManager::UpdateMtype(PAddr phys_start, PAddr phys_end, DmemMemoryType new_mtype) {
@@ -513,15 +512,16 @@ void DmemManager::UpdateMtype(PAddr phys_start, PAddr phys_end, DmemMemoryType n
     }
 }
 
-s32 DmemManager::GetDirectMemoryType(PAddr addr, s32* mtype_out, PAddr* start_out, PAddr* end_out) {
+KernelError DmemManager::GetDirectMemoryType(PAddr addr, s32* mtype_out, PAddr* start_out,
+                                             PAddr* end_out) {
     if (s64(addr) < 0) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     }
     std::scoped_lock lock{m_mutex};
     auto [entry, found] = m_tree.LookupEntry(addr);
     auto& ent = *entry;
     if (!found || !entry->IsAllocated()) {
-        return ORBIS_KERNEL_ERROR_ENOENT;
+        return KernelError::NoEnt;
     }
     *mtype_out = static_cast<s32>(entry->mtype);
     if (start_out) {
@@ -530,14 +530,14 @@ s32 DmemManager::GetDirectMemoryType(PAddr addr, s32* mtype_out, PAddr* start_ou
     if (end_out) {
         *end_out = entry->end;
     }
-    return ORBIS_OK;
+    return KernelError::Ok;
 }
 
-s32 DmemManager::SetDirectMemoryType(PAddr addr, u64 size, s32 mtype) {
+KernelError DmemManager::SetDirectMemoryType(PAddr addr, u64 size, s32 mtype) {
     std::scoped_lock lock{m_mutex};
     auto [entry, found] = m_tree.LookupEntry(addr);
     if (!found || !entry->IsAllocated()) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     }
     const PAddr end = addr + size;
     if (entry->start < addr) {
@@ -551,7 +551,7 @@ s32 DmemManager::SetDirectMemoryType(PAddr addr, u64 size, s32 mtype) {
         entry->mtype = static_cast<DmemMemoryType>(mtype);
         ++entry;
     }
-    return ORBIS_OK;
+    return KernelError::Ok;
 }
 
 bool DmemManager::IsDmemBackingValid(PAddr addr, u64 size, DmemMemoryType mtype_override,
@@ -757,7 +757,7 @@ void DmemManager::UnmapPhysical(PAddr start, PAddr end) {
                     unmap_end = hit->vaddr + (overlap_end - entry_start) * PAGE_SIZE;
                 }
 
-                if (rmap->vmspace->Delete(unmap_start, unmap_end) != ORBIS_OK) {
+                if (rmap->vmspace->Delete(unmap_start, unmap_end) != KernelError::Ok) {
                     break;
                 }
             }
