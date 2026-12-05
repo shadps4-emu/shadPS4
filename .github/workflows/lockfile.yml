@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 shadPS4 Emulator Project
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+name: Verify actions lockfile
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lockfile-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  lockfile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify actions lockfile
+        uses: github/gh-actions-lock@verify/v0.5.1

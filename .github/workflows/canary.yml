@@ -32,14 +32,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     # PR code is only merged and pushed, never run, in this job.
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v6.1.0
       with:
         ref: main
         fetch-depth: 0
         persist-credentials: false
 
     - name: Merge labelled pull requests and push canary
-      uses: actions/github-script@v8
+      uses: actions/github-script@v8.0.0
       env:
         CANARY_PUSH_TOKEN: ${{ secrets.CANARY_PUSH_TOKEN }}
         CANARY_REPO: shadps4-emu/shadPS4-canary
