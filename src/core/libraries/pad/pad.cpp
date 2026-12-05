@@ -82,9 +82,28 @@ int PS4_SYSV_ABI scePadDeviceClassParseData(s32 handle, const OrbisPadData* pDat
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI scePadDeviceOpen() {
-    LOG_ERROR(Lib_Pad, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI scePadDeviceOpen(u64 deviceId, s32 type, s32 index) {
+    LOG_DEBUG(Lib_Pad, "deviceId={:#x}, type={}, index={}", deviceId, type, index);
+    if (!g_initialized) {
+        return ORBIS_PAD_ERROR_NOT_INITIALIZED;
+    }
+    if (deviceId < ORBIS_PAD_DEVICE_ID_BASE || deviceId >= ORBIS_PAD_DEVICE_ID_BASE + 4) {
+        return ORBIS_PAD_ERROR_INVALID_ARG;
+    }
+    const size_t slot = static_cast<size_t>(deviceId - ORBIS_PAD_DEVICE_ID_BASE);
+    auto& controllers = *Common::Singleton<GameControllers>::Instance();
+    auto* controller = controllers[slot];
+    for (const auto& [existing_handle, existing_ctrl] : handle_to_controller_map) {
+        if (existing_ctrl == controller) {
+            return existing_handle;
+        }
+    }
+    const s32 new_handle = static_cast<s32>(pad_handle_counter++);
+    handle_to_controller_map[new_handle] = controller;
+    if (controller->user_id != Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID) {
+        pad_handle_map[{controller->user_id, type, index}] = new_handle;
+    }
+    return new_handle;
 }
 
 int PS4_SYSV_ABI scePadDisableVibration() {
@@ -127,8 +146,15 @@ int PS4_SYSV_ABI scePadGetBluetoothAddress() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI scePadGetCapability() {
-    LOG_ERROR(Lib_Pad, "(STUBBED) called");
+int PS4_SYSV_ABI scePadGetCapability(u32 handle, u32* pCapability) {
+    LOG_DEBUG(Lib_Pad, "handle={:#x}", handle);
+    if (!g_initialized) {
+        return ORBIS_PAD_ERROR_NOT_INITIALIZED;
+    }
+    if (pCapability == nullptr) {
+        return ORBIS_PAD_ERROR_INVALID_ARG;
+    }
+    *pCapability = 0;
     return ORBIS_OK;
 }
 
@@ -296,7 +322,8 @@ int PS4_SYSV_ABI scePadIsValidHandle() {
 }
 
 int PS4_SYSV_ABI scePadMbusInit() {
-    LOG_ERROR(Lib_Pad, "(STUBBED) called");
+    g_initialized = true;
+    Common::Singleton<GameControllers>::Instance()->TryOpenSDLControllers();
     return ORBIS_OK;
 }
 

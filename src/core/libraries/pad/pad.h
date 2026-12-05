@@ -23,6 +23,8 @@ constexpr int ORBIS_PAD_PORT_TYPE_REMOTE_CONTROL = 16;
 
 constexpr int ORBIS_PAD_CONNECTION_TYPE_LOCAL = 0;
 
+constexpr u64 ORBIS_PAD_DEVICE_ID_BASE = 0x10000001ULL;
+
 enum class OrbisPadDeviceClass {
     Invalid = -1,
     Standard = 0,
@@ -145,6 +147,7 @@ enum class OrbisPadButtonDataOffset : u32 {
     Circle = 0x2000,
     Cross = 0x4000,
     Square = 0x8000,
+    PS = 0x10000,
     TouchPad = 0x100000,
     Intercepted = 0x80000000,
 };
@@ -274,7 +277,7 @@ int PS4_SYSV_ABI scePadDeviceClassGetExtendedInformation(
     s32 handle, OrbisPadDeviceClassExtendedInformation* pExtInfo);
 int PS4_SYSV_ABI scePadDeviceClassParseData(s32 handle, const OrbisPadData* pData,
                                             OrbisPadDeviceClassData* pDeviceClassData);
-int PS4_SYSV_ABI scePadDeviceOpen();
+int PS4_SYSV_ABI scePadDeviceOpen(u64 deviceId, s32 type, s32 index);
 int PS4_SYSV_ABI scePadDisableVibration();
 int PS4_SYSV_ABI scePadDisconnectDevice();
 int PS4_SYSV_ABI scePadDisconnectPort();
@@ -283,7 +286,7 @@ int PS4_SYSV_ABI scePadEnableExtensionPort();
 int PS4_SYSV_ABI scePadEnableSpecificDeviceClass();
 int PS4_SYSV_ABI scePadEnableUsbConnection();
 int PS4_SYSV_ABI scePadGetBluetoothAddress();
-int PS4_SYSV_ABI scePadGetCapability();
+int PS4_SYSV_ABI scePadGetCapability(u32 handle, u32* pCapability);
 int PS4_SYSV_ABI scePadGetControllerInformation(s32 handle, OrbisPadControllerInformation* pInfo);
 int PS4_SYSV_ABI scePadGetDataInternal();
 int PS4_SYSV_ABI scePadGetDeviceId();
