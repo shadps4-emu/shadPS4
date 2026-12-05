@@ -316,6 +316,7 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
              {"libSceAbstractTwitter.sprx", nullptr},
              {"libSceAbstractDailymotion.sprx", nullptr},
              {"libSceImageUtil.sprx", nullptr},
+             {"libSceVisionManager.sprx", nullptr},
              {"libSceMetadataReaderWriter.sprx", nullptr},
              {"libSceAsyncStorageInternal.sprx", nullptr},
              {"libScePigletv2VSH.sprx", nullptr},
