@@ -6,12 +6,14 @@
 #include <unordered_set>
 #include "common/assert.h"
 #include "common/logging/log.h"
+#include "common/singleton.h"
 #include "common/string_util.h"
 #include "core/file_sys/backends/host_fs.h"
 #include "core/file_sys/backends/zarchive_fs.h"
 #include "core/file_sys/devices/logger.h"
 #include "core/file_sys/devices/nop_device.h"
 #include "core/file_sys/fs.h"
+#include "core/memory/dynlib.h"
 
 namespace Core::FileSys {
 
@@ -199,6 +201,27 @@ std::optional<std::string> MntPoints::SanitizeGuestPath(std::string_view path) {
     std::string normalized = p.lexically_normal().generic_string();
     if (normalized.length() >= 1024) {
         return std::nullopt;
+    }
+    if (!normalized.empty() && normalized.front() == '/') {
+        if (const auto* proc = Core::TryCurProc(); proc != nullptr && !proc->sandbox_root.empty()) {
+            const std::string& root = proc->sandbox_root;
+            if (normalized != root && !normalized.starts_with(root + "/")) {
+                std::string sandboxed = (normalized == "/") ? root : (root + normalized);
+                if (sandboxed.length() >= 1024) {
+                    return std::nullopt;
+                }
+                if (normalized == "/sys" || normalized.starts_with("/sys/") ||
+                    normalized == "/system" || normalized.starts_with("/system/")) {
+                    auto* mnt = Common::Singleton<MntPoints>::Instance();
+                    const auto* sb_mount = mnt->GetMount(sandboxed);
+                    if ((!sb_mount || sb_mount->mount.size() <= root.size()) &&
+                        mnt->GetMount(normalized) != nullptr) {
+                        return normalized;
+                    }
+                }
+                return sandboxed;
+            }
+        }
     }
     return normalized;
 }

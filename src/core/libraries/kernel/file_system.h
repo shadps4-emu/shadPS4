@@ -209,6 +209,9 @@ s32 PS4_SYSV_ABI sceKernelFlock(s32 fd, s32 operation);
 s32 PS4_SYSV_ABI posix_poll(OrbisPollFd* fds, u32 nfds, s32 timeout_ms);
 s32 PS4_SYSV_ABI posix_pselect(s32 nfds, void* readfds, void* writefds, void* exceptfds,
                                const OrbisKernelTimespec* timeout, const Sigset* sigmask);
+s32 PS4_SYSV_ABI posix_nmount(const OrbisKernelIovec* iov, u32 iovcnt, s32 flags);
+s32 PS4_SYSV_ABI posix_unmount(const char* dir, s32 flags);
+s32 PS4_SYSV_ABI posix_symlink(const char* name1, const char* name2);
 void PS4_SYSV_ABI posix_sync();
 void PS4_SYSV_ABI sceKernelSync();
 void RegisterFileSystem(Core::Loader::SymbolsResolver* sym);
