@@ -746,6 +746,13 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     const auto host_system_data_dir = user_dir / "system_data";
     if (std::filesystem::exists(host_system_data_dir)) {
         mnt->Mount(host_system_data_dir, "/system_data");
+        const auto sys_data_common_mms_dir = host_system_data_dir / "common" / "mms";
+        std::filesystem::create_directories(sys_data_common_mms_dir, ec_sandbox);
+        mnt->Mount(sys_data_common_mms_dir, fmt::format("/{}/common/mms", sandbox_root));
+        const auto sys_data_sqlite_dir =
+            host_system_data_dir / "nobackup" / "temp" / "sqlite" / "system";
+        std::filesystem::create_directories(sys_data_sqlite_dir, ec_sandbox);
+        mnt->Mount(sys_data_sqlite_dir, fmt::format("/{}/sqlite", sandbox_root));
     }
 
     const auto& sys_modules_dir = EmulatorSettings.GetSysModulesDir();
