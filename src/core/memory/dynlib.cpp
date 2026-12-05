@@ -26,6 +26,7 @@
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/kernel/threads.h"
+#include "core/libraries/libs.h"
 #include "core/libraries/sysmodule/sysmodule_internal.h"
 #include "core/memory/dynlib.h"
 #include "core/memory/kernel.h"
@@ -285,6 +286,50 @@ LibraryInfo* DynlibsInfo::LinkObject(PendingObject obj) {
     return lib;
 }
 
+namespace {
+
+bool IsSystemLibVfsPath(std::string_view p) {
+    const char* sandbox_word = Libraries::Kernel::sceKernelGetFsSandboxRandomWord();
+    const std::string sandbox_prefix = (sandbox_word != nullptr && sandbox_word[0] != '\0')
+                                           ? fmt::format("/{}/", sandbox_word)
+                                           : std::string{};
+    for (const std::string_view root :
+         {std::string_view{"/system/"}, std::string_view{"/system_ex/"}, std::string_view{"/sys/"},
+          std::string_view{sandbox_prefix}}) {
+        if (root.empty() || !p.starts_with(root)) {
+            continue;
+        }
+        const auto rel = p.substr(root.size());
+        for (const std::string_view subdir :
+             {"common/lib/", "priv/lib/", "common_ex/lib/", "priv_ex/lib/"}) {
+            if (rel.starts_with(subdir)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+bool LibraryInfo::IsSystemLib() const {
+    if (is_sysmodule) {
+        return true;
+    }
+    auto system_path = EmulatorSettings.GetSysModulesDir().lexically_normal();
+    if (!system_path.empty() && system_path.filename().empty()) {
+        system_path = system_path.parent_path();
+    }
+    const auto sys_str = system_path.generic_string();
+    const auto lib_str = lib_path.lexically_normal().generic_string();
+    if (!sys_str.empty() &&
+        (lib_str == sys_str || (lib_str.starts_with(sys_str) && lib_str.size() > sys_str.size() &&
+                                lib_str[sys_str.size()] == '/'))) {
+        return true;
+    }
+    return IsSystemLibVfsPath(lib_str);
+}
+
 std::filesystem::path DynlibsInfo::ResolveModulePath(const std::filesystem::path& path) const {
     auto* mnt = Common::Singleton<FileSys::MntPoints>::Instance();
     const std::string raw = path.generic_string();
@@ -300,32 +345,11 @@ std::filesystem::path DynlibsInfo::ResolveModulePath(const std::filesystem::path
         return std::filesystem::exists(candidate);
     };
 
-    const char* sandbox_word = Libraries::Kernel::sceKernelGetFsSandboxRandomWord();
-    const std::string sandbox_prefix = (sandbox_word != nullptr && sandbox_word[0] != '\0')
-                                           ? fmt::format("/{}/", sandbox_word)
-                                           : std::string{};
-    const auto is_sysmodule_vfs_path = [&](std::string_view p) -> bool {
-        for (const std::string_view root :
-             {std::string_view{"/system/"}, std::string_view{sandbox_prefix}}) {
-            if (root.empty() || !p.starts_with(root)) {
-                continue;
-            }
-            const auto rel = p.substr(root.size());
-            for (const std::string_view subdir :
-                 {"common/lib/", "priv/lib/", "common_ex/lib/", "priv_ex/lib/"}) {
-                if (rel.starts_with(subdir)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    };
-
     if (raw.front() == '/') {
         if (exists_in_vfs_or_host(path)) {
             return path;
         }
-        if (is_sysmodule_vfs_path(raw)) {
+        if (IsSystemLibVfsPath(raw)) {
             const auto sys_candidate = EmulatorSettings.GetSysModulesDir() / path.filename();
             if (std::filesystem::exists(sys_candidate)) {
                 return sys_candidate;
@@ -344,6 +368,13 @@ std::filesystem::path DynlibsInfo::ResolveModulePath(const std::filesystem::path
         const auto sys_candidate = EmulatorSettings.GetSysModulesDir() / path;
         if (std::filesystem::exists(sys_candidate)) {
             return sys_candidate;
+        }
+        if (is_system_proc && (path == "libSceNpCommon.prx" || path == "libSceNpManager.prx")) {
+            auto sprx_candidate = sys_candidate;
+            sprx_candidate.replace_extension(".sprx");
+            if (std::filesystem::exists(sprx_candidate)) {
+                return sprx_candidate;
+            }
         }
     }
     return path;
@@ -381,13 +412,14 @@ static s32 DynlibInitializePltGotEach(const LibraryInfo& obj) {
 }
 
 LibraryInfo* DynlibsInfo::DoLoadObject(const std::filesystem::path& path, s32 handle,
-                                       bool is_dynamic, s32& error) {
+                                       bool is_dynamic, s32& error, bool is_sysmodule) {
     const u32 max_modules = MaxModulesExtended;
     if (obj_count >= max_modules) {
         error = ORBIS_KERNEL_ERROR_ENOMEM;
         return nullptr;
     }
     auto obj = ObjNew(path, handle, is_dynamic);
+    obj->is_sysmodule = is_sysmodule;
     error = SelfLoadSharedObject(*obj, is_dynamic);
     if (error != 0) {
         return nullptr;
@@ -481,11 +513,10 @@ s32 DynlibsInfo::LoadPrx(const std::filesystem::path& path, LibraryInfo*& obj, b
     needs_init = obj == nullptr;
     if (!obj) {
         s32 error;
-        obj = DoLoadObject(resolved_path, AllocateHandle(true), true, error);
+        obj = DoLoadObject(resolved_path, AllocateHandle(true), true, error, is_sysmodule);
         if (!obj) {
             return error;
         }
-        obj->is_sysmodule = is_sysmodule;
         obj->is_initializing = true;
         list_global.push_back(*new ObjListEntry{}).obj = obj;
 
@@ -517,6 +548,9 @@ void DynlibsInfo::LoadDependencies(LibraryInfo& obj, std::unordered_set<std::str
     auto* mnt = Common::Singleton<FileSys::MntPoints>::Instance();
     for (const auto& needed_name : needed_names) {
         const auto dep_path = ResolveModulePath(needed_name);
+        if (dep_path.filename() == "libSceComposite.sprx" && Libraries::IsCompositeHleEnabled()) {
+            continue;
+        }
         const std::string dep_key = dep_path.generic_string();
         if (loading.contains(dep_key)) {
             continue;
@@ -636,7 +670,9 @@ s32 DynlibsInfo::StopUnloadModule(s32 handle, u64 args, const void* argp, int* r
 }
 
 void DynlibsInfo::UnloadObjLocked(LibraryInfo& obj, std::vector<s32>& deps_to_release) {
+    ChangeRelroProtectionAll(MemoryProt::CpuRead | MemoryProt::CpuWrite);
     UnlinkRelocationsLocked(obj);
+    ChangeRelroProtectionAll(MemoryProt::CpuRead);
     deps_to_release = std::move(obj.dependencies);
     if (obj.tls.modid != 0) {
         tls_objects.erase(obj.tls.modid);
@@ -804,22 +840,59 @@ void DynlibsInfo::RelocateObject(LibraryInfo* root) {
         return;
     }
     LoadNeededSharedObjects();
-    if (ChangeRelroProtectionAll(MemoryProt::CpuRead | MemoryProt::CpuWrite) != 0) {
-        return;
-    }
 
-    RelocateOneObject(*root);
     const bool prev_suppress = s_suppress_stub_log;
-    s_suppress_stub_log = (root != libprogram);
-    for (auto& entry : objects) {
-        auto* object = &entry;
-        if (object != root) {
-            RelocateOneObject(*object);
+    for (int pass = 0; pass < 2; ++pass) {
+        s_suppress_stub_log = (pass == 1) && (root != libprogram);
+        for (auto& entry : objects) {
+            if ((pass == 0) != (&entry == root)) {
+                continue;
+            }
+            const bool full = (&entry == root) || !entry.relocated;
+            if (!full && entry.unresolved_relocs.empty()) {
+                continue;
+            }
+            if (entry.relro_addr != 0 && entry.relro_size != 0) {
+                const auto error = p_vmspace->GetVmMap().Protect(
+                    p_vmspace->GetDmemManager(), entry.relro_addr,
+                    entry.relro_addr + entry.relro_size, MemoryProt::CpuRead | MemoryProt::CpuWrite,
+                    false);
+                if (error != 0) {
+                    LOG_ERROR(Core_Linker, "Could not change RELRO protection for {}: {:#x}",
+                              entry.name, error);
+                    continue;
+                }
+            }
+            if (full) {
+                RelocateOneObject(entry);
+            } else {
+                std::vector<u32> pending;
+                pending.swap(entry.unresolved_relocs);
+                const auto& rel = entry.rel_data;
+                const u32 num_non_plt =
+                    static_cast<u32>(rel.relocation_table_size / sizeof(elf_relocation));
+                for (const u32 index : pending) {
+                    const auto& rela = index < num_non_plt
+                                           ? rel.relocation_table[index]
+                                           : rel.jmp_relocation_table[index - num_non_plt];
+                    RelocEntry(entry, rela, index);
+                    if (!entry.TestReloBit(index)) {
+                        entry.unresolved_relocs.push_back(index);
+                    }
+                }
+            }
+            if (entry.relro_addr != 0 && entry.relro_size != 0) {
+                const auto error = p_vmspace->GetVmMap().Protect(
+                    p_vmspace->GetDmemManager(), entry.relro_addr,
+                    entry.relro_addr + entry.relro_size, MemoryProt::CpuRead, false);
+                if (error != 0) {
+                    LOG_ERROR(Core_Linker, "Could not change RELRO protection for {}: {:#x}",
+                              entry.name, error);
+                }
+            }
         }
     }
     s_suppress_stub_log = prev_suppress;
-
-    ChangeRelroProtectionAll(MemoryProt::CpuRead);
 }
 
 s32 DynlibsInfo::ChangeRelroProtectionAll(MemoryProt protection) {
@@ -843,6 +916,9 @@ void DynlibsInfo::RelocNonPlt(LibraryInfo& obj) {
     const auto& rel = obj.rel_data;
     for (u32 i = 0; i < rel.relocation_table_size / sizeof(elf_relocation); ++i) {
         RelocEntry(obj, rel.relocation_table[i], i);
+        if (!obj.TestReloBit(i)) {
+            obj.unresolved_relocs.push_back(i);
+        }
     }
 }
 
@@ -855,12 +931,17 @@ void DynlibsInfo::RelocJmpSlots(LibraryInfo& obj) {
             continue;
         }
         RelocEntry(obj, rel.jmp_relocation_table[i], offset + i);
+        if (!obj.TestReloBit(offset + i)) {
+            obj.unresolved_relocs.push_back(offset + i);
+        }
     }
 }
 
 void DynlibsInfo::RelocateOneObject(LibraryInfo& obj) {
+    obj.unresolved_relocs.clear();
     RelocNonPlt(obj);
     RelocJmpSlots(obj);
+    obj.relocated = true;
 }
 
 static std::optional<u16> DecodeId(std::string_view encoded) {
@@ -972,6 +1053,16 @@ static void InitSymLookHash(SymLook& req, bool hash_nid_separator = false) {
 static const elf_symbol* SymLookObj(const SymLook& req, LibraryInfo& obj) {
     const bool dlsym = req.mode != SymLookMode::Relocation;
     const bool any_library = req.mode == SymLookMode::DlsymByAnyLibrary;
+    if (req.mangled && !any_library) {
+        const auto has_export = [&](const auto& list, std::string_view name) {
+            return std::ranges::any_of(list, [&](const LibraryEntry& entry) {
+                return entry.exported && obj.ObjGetStr(entry.name_offset) == name;
+            });
+        };
+        if (!has_export(obj.lib_table, req.library) || !has_export(obj.lib_modules, req.module)) {
+            return nullptr;
+        }
+    }
     const auto matches = [&](const elf_symbol& sym) {
         const auto visibility = sym.GetVisibility();
         const auto type = sym.GetType();
@@ -1043,18 +1134,11 @@ static const elf_symbol* SymLookObj(const SymLook& req, LibraryInfo& obj) {
                 }
             }
         }
-    }
-
-    if (req.mangled) {
-        const auto has_name = [&](const auto& list, std::string_view name) {
-            return std::ranges::any_of(list, [&](const LibraryEntry& entry) {
-                return obj.ObjGetStr(entry.name_offset) == name;
-            });
-        };
-        if (!has_name(obj.lib_table, req.library) || !has_name(obj.lib_modules, req.module)) {
+        if (!any_library) {
             return weak;
         }
     }
+
     for (const auto& symbol : symbols) {
         if (consider(symbol)) {
             return &symbol;
@@ -1390,6 +1474,15 @@ void DynlibsInfo::RelocEntry(LibraryInfo& object, const elf_relocation& rela, u3
     }
 }
 
+bool DynlibsInfo::ShouldSkipHleSymbol(std::string_view module) const {
+    if (!is_system_proc || (module != "libSceNpCommon" && module != "libSceNpManager")) {
+        return false;
+    }
+    const auto& sys_dir = EmulatorSettings.GetSysModulesDir();
+    return std::filesystem::exists(sys_dir / "libSceNpCommon.sprx") &&
+           std::filesystem::exists(sys_dir / "libSceNpManager.sprx");
+}
+
 bool DynlibsInfo::ResolveHleSymbol(std::string_view name, Loader::SymbolType sym_type,
                                    LibraryInfo& object, Loader::SymbolRecord& result,
                                    bool allow_stub) {
@@ -1405,7 +1498,7 @@ bool DynlibsInfo::ResolveHleSymbol(std::string_view name, Loader::SymbolType sym
     sr.module = parsed->module;
     sr.type = sym_type;
 
-    const auto* record = hle_symbols.FindSymbol(sr);
+    const auto* record = ShouldSkipHleSymbol(sr.module) ? nullptr : hle_symbols.FindSymbol(sr);
     if (record) {
         result = *record;
         Core::Devtools::Widget::ModuleList::AddModule(sr.library);
@@ -1489,7 +1582,7 @@ void DynlibsInfo::UnlinkRelocationsLocked(const LibraryInfo& target) {
             } else {
                 sr.type = Loader::SymbolType::NoType;
             }
-            if (hle_symbols.FindSymbol(sr) != nullptr) {
+            if (!ShouldSkipHleSymbol(sr.module) && hle_symbols.FindSymbol(sr) != nullptr) {
                 return;
             }
             SymLook req{
@@ -1516,6 +1609,7 @@ void DynlibsInfo::UnlinkRelocationsLocked(const LibraryInfo& target) {
                     const u64 stub_slot = 0xeffffffe00000000ULL | static_cast<u64>(slot_idx);
                     std::memcpy(reinterpret_cast<void*>(where), &stub_slot, sizeof(u64));
                     other.ClearReloBit(bit_idx);
+                    other.unresolved_relocs.push_back(bit_idx);
                 }
                 return;
             }
@@ -1526,12 +1620,14 @@ void DynlibsInfo::UnlinkRelocationsLocked(const LibraryInfo& target) {
                 constexpr u64 UnlinkedAddr = 0x840000000ULL;
                 std::memcpy(reinterpret_cast<void*>(where), &UnlinkedAddr, sizeof(u64));
                 other.ClearReloBit(bit_idx);
+                other.unresolved_relocs.push_back(bit_idx);
                 break;
             }
             case R_X86_64_PC32: {
                 constexpr u32 UnlinkedAddr32 = 0x40000000U;
                 std::memcpy(reinterpret_cast<void*>(where), &UnlinkedAddr32, sizeof(u32));
                 other.ClearReloBit(bit_idx);
+                other.unresolved_relocs.push_back(bit_idx);
                 break;
             }
             case R_X86_64_DTPMOD64:
@@ -1539,6 +1635,7 @@ void DynlibsInfo::UnlinkRelocationsLocked(const LibraryInfo& target) {
                 constexpr u64 Zero = 0;
                 std::memcpy(reinterpret_cast<void*>(where), &Zero, sizeof(u64));
                 other.ClearReloBit(bit_idx);
+                other.unresolved_relocs.push_back(bit_idx);
                 break;
             }
             default:
@@ -1952,7 +2049,7 @@ s32 DigestDynamic(LibraryInfo& obj) {
             entry.name_offset = static_cast<u32>(value);
             entry.version = static_cast<u16>(value >> 32);
             entry.id = static_cast<u16>(value >> 48);
-            entry.exported = dyn->d_tag == DT_SCE_EXPORT_LIB;
+            entry.exported = dyn->d_tag == DT_SCE_EXPORT_LIB || dyn->d_tag == DT_SCE_MODULE_INFO;
             if (dyn->d_tag == DT_SCE_MODULE_INFO && (obj.is_dynamic || obj.name != "eboot.bin")) {
                 std::string full_name(obj.ObjGetStr(entry.name_offset));
                 full_name += ".sprx";

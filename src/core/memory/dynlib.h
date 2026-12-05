@@ -216,20 +216,7 @@ struct LibraryInfo {
         return relocbase != 0;
     }
 
-    bool IsSystemLib() const {
-        if (is_sysmodule) {
-            return true;
-        }
-        auto system_path = EmulatorSettings.GetSysModulesDir().lexically_normal();
-        if (!system_path.empty() && system_path.filename().empty()) {
-            system_path = system_path.parent_path();
-        }
-        const auto sys_str = system_path.generic_string();
-        const auto lib_str = lib_path.lexically_normal().generic_string();
-        return !sys_str.empty() && (lib_str == sys_str || (lib_str.starts_with(sys_str) &&
-                                                           lib_str.size() > sys_str.size() &&
-                                                           lib_str[sys_str.size()] == '/'));
-    }
+    bool IsSystemLib() const;
 
     [[nodiscard]] bool ContainsSegmentAddress(VAddr addr, u32 flags) const;
 
@@ -299,6 +286,8 @@ struct LibraryInfo {
     std::array<OrbisKernelModuleSegmentInfo, SCE_DBG_MAX_SEGMENTS> ex_segments{};
     u32 ex_segment_count{};
     std::vector<u64> relo_bits_process;
+    bool relocated{false};
+    std::vector<u32> unresolved_relocs;
     ForwardList<NeededEntry> needed;
     ForwardList<LibraryEntry> lib_table;
     ForwardList<LibraryEntry> lib_modules;
@@ -370,6 +359,7 @@ public:
     size_t tls_static_space{};
     void* primary_tls_base{};
     bool dags_dirty{true};
+    bool is_system_proc{false};
     AppHeapAPI heap_api{};
     Loader::SymbolsResolver hle_symbols{};
 
@@ -387,12 +377,13 @@ private:
     void* DoDlsym(LibraryInfo& object, std::string_view name);
     bool ResolveHleSymbol(std::string_view name, Loader::SymbolType sym_type, LibraryInfo& object,
                           Loader::SymbolRecord& result, bool allow_stub);
+    bool ShouldSkipHleSymbol(std::string_view module) const;
     LibraryInfo* FindObjByHandleLocked(s32 handle);
     LibraryInfo* FindObjByPath(const std::filesystem::path& path);
     PendingObject ObjNew(const std::filesystem::path& path, s32 handle, bool is_dynamic);
     LibraryInfo* LinkObject(PendingObject obj);
     LibraryInfo* DoLoadObject(const std::filesystem::path& path, s32 handle, bool is_dynamic,
-                              s32& error);
+                              s32& error, bool is_sysmodule = false);
     s32 LoadPrx(const std::filesystem::path& path, LibraryInfo*& obj, bool& needs_init,
                 bool is_sysmodule);
     void RelocNonPlt(LibraryInfo& obj);
@@ -415,9 +406,11 @@ struct Proc {
     s32 ppid{38};
     s32 app_id{0x60000001};
     s32 process_type{0};
+    u64 auth_id{0};
     u32 compiled_sdk_version{0};
     std::string process_name{"eboot.bin"};
     std::string cusa_name{};
+    std::string sandbox_root{};
     s32 has_param_sfo{1};
     bool has_custom_app_info{false};
     std::array<u8, 0x48> raw_app_info{};

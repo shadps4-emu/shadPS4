@@ -227,7 +227,13 @@ s32 SelfLoadSharedObject(LibraryInfo& obj, bool is_dynamic) {
     auto& vm_map = obj.memory->GetVmMap();
     auto& address_space = obj.memory->GetAddressSpace();
 
-    const auto mod_info = ClassifyModule(obj, BudgetPtype::BigApp);
+    const auto* proc = Core::TryCurProc();
+    const BudgetPtype process_budget =
+        (proc != nullptr &&
+         proc->process_type == Libraries::Kernel::ORBIS_KERNEL_PROCESS_TYPE_SYSTEM)
+            ? BudgetPtype::System
+            : BudgetPtype::BigApp;
+    const auto mod_info = ClassifyModule(obj, process_budget);
     if (is_dynamic) {
         obj.relocbase =
             mod_info.budget_ptype == BudgetPtype::System ? 0x800000000ULL : 0x80000000ULL;
@@ -622,9 +628,48 @@ static PS4_SYSV_ABI void* RunMainEntry [[noreturn]](EntryParams* params) {
 #endif
 }
 
+static u64 ResolveExecAuthId(const Proc& p, const LibraryInfo* exe) {
+    if (exe != nullptr) {
+        if (const u64 self_auth_id = exe->elf.GetSelfAuthId(); self_auth_id != 0) {
+            return self_auth_id;
+        }
+    }
+    if (exe != nullptr && !exe->lib_path.empty()) {
+        auto host_path = exe->lib_path;
+        const auto guest_str = host_path.generic_string();
+        if (!guest_str.empty() && guest_str.front() == '/') {
+            if (const auto resolved =
+                    Common::Singleton<FileSys::MntPoints>::Instance()->GetHostPath(guest_str);
+                !resolved.empty()) {
+                host_path = resolved;
+            }
+        }
+        const auto& user_dir = Common::FS::GetUserPath(Common::FS::PathType::UserDir);
+        const auto is_under = [&](const std::filesystem::path& dir) {
+            std::error_code ec;
+            const auto rel = std::filesystem::relative(host_path, dir, ec);
+            return !ec && !rel.empty() && *rel.begin() != "..";
+        };
+        if (is_under(user_dir / "system_ex")) {
+            return 0x380000000000000fULL;
+        }
+        if (is_under(user_dir / "system")) {
+            return 0x3800000000000001ULL;
+        }
+    }
+    if (p.process_type == Libraries::Kernel::ORBIS_KERNEL_PROCESS_TYPE_SYSTEM ||
+        p.p_dynlib.is_system_proc) {
+        return 0x3800000000000001ULL;
+    }
+    return 0;
+}
+
 void ExecSelfImgact(Proc& p, const std::vector<std::string>& args) {
     ScopedCurProc proc_scope{&p};
     auto& dl = p.p_dynlib;
+    if (p.auth_id == 0) {
+        p.auth_id = ResolveExecAuthId(p, dl.libprogram);
+    }
     if (EmulatorSettings.IsDebugDump()) {
         dl.DebugDump();
     }

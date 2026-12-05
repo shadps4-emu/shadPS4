@@ -6,9 +6,11 @@
 #include "common/elf_info.h"
 #include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
+#include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/memory.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
+#include "core/memory/dynlib.h"
 #include "core/memory/kernel.h"
 #include "core/tls.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
@@ -29,6 +31,7 @@ MemoryManager::MemoryManager()
     vm_map.Init(impl.GetUsableRegions(), sdk_version);
     flex_pool.Init(ORBIS_KERNEL_TOTAL_MEM, 8_GB - ORBIS_KERNEL_TOTAL_MEM);
     budget.mlock_limit.fill(ORBIS_KERNEL_FLEXIBLE_MEMORY_SIZE);
+    budget.mlock_limit[static_cast<u8>(BudgetPtype::System)] = flex_pool.GetTotalSize();
 }
 
 MemoryManager::~MemoryManager() = default;
@@ -70,6 +73,7 @@ void MemoryManager::SetupMemoryRegions(u64 flexible_size, bool use_extended_mem1
     // Initialize dmem and flexible allocators to match limits
     dmem.Init(total_direct_size);
     budget.mlock_limit.fill(total_flexible_size);
+    budget.mlock_limit[static_cast<u8>(BudgetPtype::System)] = flex_pool.GetTotalSize();
 
     LOG_INFO(Kernel_Vmm, "Configured memory regions: flexible size = {:#x}, direct size = {:#x}",
              total_flexible_size, total_direct_size);
@@ -305,13 +309,18 @@ s32 MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryM
     std::shared_ptr<VmObject> object = nullptr;
     std::unique_lock<std::mutex> vnode_lock;
 
+    const auto* proc = Core::TryCurProc();
+    const bool is_system_proc =
+        proc != nullptr &&
+        proc->process_type == Libraries::Kernel::ORBIS_KERNEL_PROCESS_TYPE_SYSTEM;
+
     if (True(flags & MemoryMapFlags::Void)) {
         prot = MemoryProt::NoAccess;
         max_prot = MemoryProt::NoAccess;
     } else if (True(flags & MemoryMapFlags::Anon)) {
         max_prot = MemoryProt::All;
         const BudgetPtype budget_ptype =
-            True(flags & (MemoryMapFlags::System | MemoryMapFlags::Sanitizer))
+            (is_system_proc || True(flags & (MemoryMapFlags::System | MemoryMapFlags::Sanitizer)))
                 ? BudgetPtype::System
                 : BudgetPtype::BigApp;
         object = std::make_shared<VmObject>();
@@ -368,7 +377,8 @@ s32 MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryM
             if (!object) {
                 object = std::make_shared<VmObject>();
                 object->type = VmObjectType::Vnode;
-                object->budget_ptype = is_app_file ? BudgetPtype::BigApp : BudgetPtype::Invalid;
+                object->budget_ptype =
+                    (is_app_file && !is_system_proc) ? BudgetPtype::BigApp : BudgetPtype::Invalid;
                 vnode_object = object;
             }
             object->ExtendSize(offset + size);

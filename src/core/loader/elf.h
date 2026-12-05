@@ -486,6 +486,10 @@ public:
         return m_self;
     }
 
+    [[nodiscard]] u64 GetSelfAuthId() const noexcept {
+        return is_self ? m_self_id_header.authid : 0;
+    }
+
     [[nodiscard]] elf_header GetElfHeader() const {
         return m_elf_header;
     }

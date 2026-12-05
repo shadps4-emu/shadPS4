@@ -792,6 +792,7 @@ struct AddressSpace::Impl {
         if ((prot & PROT_EXEC) != 0) {
             ASSERT_MSG(fd == -1, "Requested execute permissions for file mapping");
             phys_addr = -1;
+            flag = MAP_PRIVATE | MAP_ANONYMOUS;
         }
 #endif
         const int handle = fd != -1 ? fd : (phys_addr != -1 ? backing_fd : -1);
@@ -856,6 +857,11 @@ AddressSpace::AddressSpace() : impl{std::make_unique<Impl>()} {
 AddressSpace::~AddressSpace() = default;
 
 void* AddressSpace::Map(VAddr virtual_addr, u64 size, PAddr phys_addr, bool is_exec) {
+#ifdef __APPLE__
+    if (is_exec) {
+        phys_addr = -1;
+    }
+#endif
     const VAddr end_addr = virtual_addr + size - 1;
     if (phys_addr != -1 && std::bit_width(end_addr) <= Traits::ADDRESS_SPACE_BITS) {
         const u64 base_page = virtual_addr >> Traits::PAGE_BITS;
