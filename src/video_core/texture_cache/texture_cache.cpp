@@ -122,7 +122,7 @@ void TextureCache::DownloadImageMemory(ImageId image_id, DownloadMemoryFlags fla
 
     u32 copy_size = 0;
     boost::container::small_vector<vk::BufferImageCopy, 8> buffer_copies;
-    for (u32 mip = 0; mip < image_mips; ++mip) {
+    for (u32 mip = image.info.first_level; mip < image_mips; ++mip) {
         const u32 width = std::max(image.info.size.width >> mip, 1u);
         const u32 height = std::max(image.info.size.height >> mip, 1u);
         const u32 depth =
@@ -346,7 +346,7 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
         scheduler.CurrentTick() - cache_image.tick_accessed_last > NUM_FRAMES_BEFORE_REMOVAL;
 
     // Equal address
-    if (image_info.guest_address == cache_image.info.guest_address) {
+    if (image_info.BaseAddress() == cache_image.info.BaseAddress()) {
         const u32 lhs_block_size = image_info.num_bits * image_info.num_samples;
         const u32 rhs_block_size = cache_image.info.num_bits * cache_image.info.num_samples;
         if (image_info.BlockDim() != cache_image.info.BlockDim() ||
@@ -360,6 +360,18 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
 
         if (const auto depth_image_id = ResolveDepthOverlap(image_info, binding, cache_image_id)) {
             return {depth_image_id, -1, -1};
+        }
+
+        // The same mip chain from a lower level.
+        if (image_info.first_level < cache_image.info.first_level) {
+            if (!merged_image_id) {
+                return {ExpandImage(image_info, cache_image_id), -1, -1};
+            }
+            if (cache_image.HasGpuValidData()) {
+                runtime.CopyImage(&cache_image, &slot_images[merged_image_id]);
+            }
+            FreeImage(cache_image_id);
+            return {merged_image_id, -1, -1};
         }
 
         // Compressed view of uncompressed image with same block size.
@@ -524,7 +536,7 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
     }
 
     // Right overlap, the image requested is a possible subresource of the image from cache.
-    if (image_info.guest_address > cache_image.info.guest_address) {
+    if (image_info.BaseAddress() > cache_image.info.BaseAddress()) {
         if (auto mip = image_info.MipOf(cache_image.info); mip >= 0) {
             if (auto slice = image_info.SliceOf(cache_image.info, mip); slice >= 0) {
                 return {cache_image_id, mip, slice};
@@ -597,6 +609,10 @@ ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId image_id) {
 }
 
 ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
+    // A guest may not back the levels that min_lod hides with memory.
+    if (desc.type == BindingType::Texture && instance.IsImageViewMinLodSupported()) {
+        desc.info.SetFirstLevel(desc.view_info.min_lod >> 8);
+    }
     const auto& info = desc.info;
 
     ASSERT(info.guest_address != 0);
@@ -890,7 +906,7 @@ void TextureCache::RefreshImage(Image& image) {
     const u32 num_mips = image.info.resources.levels;
 
     SmallVector<vk::BufferImageCopy, 14> image_copies;
-    for (u32 m = 0; m < num_mips; m++) {
+    for (u32 m = image.info.first_level; m < num_mips; m++) {
         const u32 width = std::max(image.info.size.width >> m, 1u);
         const u32 height = std::max(image.info.size.height >> m, 1u);
         const u32 depth =
