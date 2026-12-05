@@ -609,9 +609,13 @@ ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId image_id) {
 }
 
 ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
-    // A guest may not back the levels that min_lod hides with memory.
-    if (desc.type == BindingType::Texture && instance.IsImageViewMinLodSupported()) {
-        desc.info.SetFirstLevel(desc.view_info.min_lod >> 8);
+    // A guest may not back the levels that base_level or min_lod hide with memory.
+    if (desc.type == BindingType::Texture) {
+        u32 first_level = desc.view_info.range.base.level;
+        if (instance.IsImageViewMinLodSupported()) {
+            first_level = std::max(first_level, desc.view_info.min_lod >> 8);
+        }
+        desc.info.SetFirstLevel(first_level);
     }
     const auto& info = desc.info;
 
