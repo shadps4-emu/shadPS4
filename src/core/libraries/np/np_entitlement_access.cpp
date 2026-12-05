@@ -168,7 +168,7 @@ void PS4_SYSV_ABI dummy() {}
 int PS4_SYSV_ABI sceNpEntitlementAccessInitialize(const void* param, const void* reserved) {
     LOG_INFO(Lib_NpCommon, "called");
     if (is_initialized.exchange(true)) {
-        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_ALREADY_INITIALIZED;
+        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_BUSY;
     }
     return ORBIS_OK;
 }
@@ -178,7 +178,7 @@ int PS4_SYSV_ABI sceNpEntitlementAccessGetSkuFlag(u32* flag) {
         return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_NOT_INITIALIZED;
     }
     if (!flag) {
-        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_INVALID_ARGUMENT;
+        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_PARAMETER;
     }
 
     auto sku = QueryLicenseSkuFlag();
@@ -199,7 +199,7 @@ int PS4_SYSV_ABI sceNpEntitlementAccessGetAddcontEntitlementInfoList(int user_id
         return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_NOT_INITIALIZED;
     }
     if (!out_list) {
-        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_INVALID_ARGUMENT;
+        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_PARAMETER;
     }
     return ORBIS_OK;
 }
@@ -213,7 +213,7 @@ int PS4_SYSV_ABI sceNpEntitlementAccessGetAddcontEntitlementInfo(int user_id,
         return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_NOT_INITIALIZED;
     }
     if (!entitlement_label || !out_info) {
-        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_INVALID_ARGUMENT;
+        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_PARAMETER;
     }
 
     if (!QueryLicenseEntitlementExists(entitlement_label)) {
@@ -233,7 +233,7 @@ int PS4_SYSV_ABI sceNpEntitlementAccessGetEntitlementKey(int user_id, const char
         return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_NOT_INITIALIZED;
     }
     if (!entitlement_label || !out_key) {
-        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_INVALID_ARGUMENT;
+        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_PARAMETER;
     }
 
     std::span<u8, 16> key_span(reinterpret_cast<u8*>(out_key), 16);
@@ -251,7 +251,7 @@ int PS4_SYSV_ABI sceNpEntitlementAccessGenerateTransactionId(char* out_transacti
         return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_NOT_INITIALIZED;
     }
     if (!out_transaction_id) {
-        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_INVALID_ARGUMENT;
+        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_PARAMETER;
     }
 
     static std::mt19937_64 rng(std::random_device{}());
@@ -279,7 +279,7 @@ int PS4_SYSV_ABI sceNpEntitlementAccessRequestConsumeEntitlement(int user_id, u3
         return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_NOT_INITIALIZED;
     }
     if (!request_id || !entitlement_label || !transaction_id) {
-        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_INVALID_ARGUMENT;
+        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_PARAMETER;
     }
     *request_id = next_request_id++;
     return ORBIS_OK;
@@ -295,7 +295,7 @@ int PS4_SYSV_ABI sceNpEntitlementAccessRequestConsumeUnifiedEntitlement(
         return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_NOT_INITIALIZED;
     }
     if (!request_id || !entitlement_label || !transaction_id) {
-        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_INVALID_ARGUMENT;
+        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_PARAMETER;
     }
     *request_id = next_request_id++;
     return ORBIS_OK;
@@ -313,7 +313,7 @@ int PS4_SYSV_ABI sceNpEntitlementAccessRequestConsumeServiceEntitlement(int user
         return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_NOT_INITIALIZED;
     }
     if (!request_id || !service_label || !transaction_id) {
-        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_INVALID_ARGUMENT;
+        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_PARAMETER;
     }
     *request_id = next_request_id++;
     return ORBIS_OK;
@@ -342,7 +342,7 @@ int PS4_SYSV_ABI sceNpEntitlementAccessRequestConsumableEntitlementInfo(
         return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_NOT_INITIALIZED;
     }
     if (!request_id || !entitlement_label) {
-        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_INVALID_ARGUMENT;
+        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_PARAMETER;
     }
     *request_id = next_request_id++;
     return ORBIS_OK;
@@ -373,7 +373,7 @@ int PS4_SYSV_ABI sceNpEntitlementAccessRequestUnifiedEntitlementInfo(int user_id
         return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_NOT_INITIALIZED;
     }
     if (!request_id || !entitlement_label) {
-        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_INVALID_ARGUMENT;
+        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_PARAMETER;
     }
     *request_id = next_request_id++;
     return ORBIS_OK;
@@ -401,7 +401,7 @@ int PS4_SYSV_ABI sceNpEntitlementAccessRequestUnifiedEntitlementInfoList(
         return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_NOT_INITIALIZED;
     }
     if (!request_id) {
-        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_INVALID_ARGUMENT;
+        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_PARAMETER;
     }
     *request_id = next_request_id++;
     return ORBIS_OK;
@@ -435,7 +435,7 @@ int PS4_SYSV_ABI sceNpEntitlementAccessRequestServiceEntitlementInfo(int user_id
         return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_NOT_INITIALIZED;
     }
     if (!request_id || !service_label) {
-        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_INVALID_ARGUMENT;
+        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_PARAMETER;
     }
     *request_id = next_request_id++;
     return ORBIS_OK;
@@ -463,7 +463,7 @@ int PS4_SYSV_ABI sceNpEntitlementAccessRequestServiceEntitlementInfoList(
         return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_NOT_INITIALIZED;
     }
     if (!request_id) {
-        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_INVALID_ARGUMENT;
+        return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_PARAMETER;
     }
     *request_id = next_request_id++;
     return ORBIS_OK;

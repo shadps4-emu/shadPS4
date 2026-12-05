@@ -1706,7 +1706,7 @@ int PS4_SYSV_ABI sceShellCoreUtilWriteSmrHddDummyData() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI Func_1E5CA5A71FA7F028() {
+int PS4_SYSV_ABI sceShellCoreUtilNpDebugSpecialNotification() {
     LOG_ERROR(Lib_SystemService, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -2291,7 +2291,7 @@ int PS4_SYSV_ABI sceSystemServiceLaunchWebApp() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI Func_B8495C766861FDCF() {
+int PS4_SYSV_ABI sceSystemServicePushEventToWebApp() {
     LOG_ERROR(Lib_SystemService, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -2666,12 +2666,12 @@ int PS4_SYSV_ABI sceSystemServiceReenableVoiceRecognition() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI Func_6B1CDB955F0EBD65() {
+int PS4_SYSV_ABI sceSystemServiceDisableYouTubeAccountLinkNotification() {
     LOG_ERROR(Lib_SystemService, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI Func_CB5E885E225F69F0() {
+int PS4_SYSV_ABI sceSystemServiceEnableYouTubeAccountLinkNotification() {
     LOG_ERROR(Lib_SystemService, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -3281,7 +3281,7 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("JTctYix8NXU", "libSceShellCoreUtil", 1, "libSceSystemService",
                  sceShellCoreUtilWriteSmrHddDummyData);
     LIB_FUNCTION("Hlylpx+n8Cg", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 Func_1E5CA5A71FA7F028);
+                 sceShellCoreUtilNpDebugSpecialNotification);
     LIB_FUNCTION("bUNkT3XDg0Y", "libSceShellCoreUtil", 1, "libSceSystemService",
                  Func_6D43644F75C38346);
     LIB_FUNCTION("c5+4Scso9EU", "libSceShellCoreUtil", 1, "libSceSystemService",
@@ -3457,7 +3457,7 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("f34qn7XA3QE", "libSceSystemServiceWebApp", 1, "libSceSystemService",
                  sceSystemServiceLaunchWebApp);
     LIB_FUNCTION("uElcdmhh-c8", "libSceSystemServiceWebApp", 1, "libSceSystemService",
-                 Func_B8495C766861FDCF);
+                 sceSystemServicePushEventToWebApp);
     LIB_FUNCTION("0TDfP7R4fiQ", "libSceSystemServiceDbg", 1, "libSceSystemService",
                  sceSystemServiceGetDbgExecutablePath);
     LIB_FUNCTION("+2uXfrrQCyk", "libSceSystemServiceActivateHevc", 1, "libSceSystemService",
@@ -3611,9 +3611,9 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("-+3hY+y8bNo", "libSceSystemServiceWebBrowser", 1, "libSceSystemService",
                  sceSystemServiceLaunchWebBrowser);
     LIB_FUNCTION("axzblV8OvWU", "libSceSystemServiceYouTubeAccountLinkStatus", 1,
-                 "libSceSystemService", Func_6B1CDB955F0EBD65);
+                 "libSceSystemService", sceSystemServiceDisableYouTubeAccountLinkNotification);
     LIB_FUNCTION("y16IXiJfafA", "libSceSystemServiceYouTubeAccountLinkStatus", 1,
-                 "libSceSystemService", Func_CB5E885E225F69F0);
+                 "libSceSystemService", sceSystemServiceEnableYouTubeAccountLinkNotification);
 };
 
 } // namespace Libraries::SystemService

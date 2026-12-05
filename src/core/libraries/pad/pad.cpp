@@ -198,11 +198,11 @@ int PS4_SYSV_ABI scePadGetHandle(Libraries::UserService::OrbisUserServiceUserId 
         return ORBIS_PAD_ERROR_NOT_INITIALIZED;
     }
     if (userId == -1) {
-        return ORBIS_PAD_ERROR_DEVICE_NO_HANDLE;
+        return ORBIS_PAD_ERROR_NO_HANDLE;
     }
     auto it = pad_handle_map.find({userId, type, index});
     if (it == pad_handle_map.end()) {
-        return ORBIS_PAD_ERROR_DEVICE_NO_HANDLE;
+        return ORBIS_PAD_ERROR_NO_HANDLE;
     }
     s32 pad_handle = it->second;
     LOG_DEBUG(Lib_Pad, "called, userid: {}, out pad handle: {}", userId, pad_handle);
@@ -730,7 +730,7 @@ int PS4_SYSV_ABI Func_298D21481F94C9FA() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI Func_51E514BCD3A05CA5() {
+int PS4_SYSV_ABI scePadIsChargingCableConnected() {
     LOG_ERROR(Lib_Pad, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -842,7 +842,7 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("LKXfw7VJYqg", "libScePad", 1, "libScePad", scePadVirtualDeviceGetRemoteSetting);
     LIB_FUNCTION("IWOyO5jKuZg", "libScePad", 1, "libScePad", scePadVirtualDeviceInsertData);
     LIB_FUNCTION("KY0hSB+Uyfo", "libScePad", 1, "libScePad", Func_298D21481F94C9FA);
-    LIB_FUNCTION("UeUUvNOgXKU", "libScePad", 1, "libScePad", Func_51E514BCD3A05CA5);
+    LIB_FUNCTION("UeUUvNOgXKU", "libScePad", 1, "libScePad", scePadIsChargingCableConnected);
     LIB_FUNCTION("ickjfjk9okM", "libScePad", 1, "libScePad", Func_89C9237E393DA243);
     LIB_FUNCTION("7xA+hFtvBCA", "libScePad", 1, "libScePad", Func_EF103E845B6F0420);
 };
