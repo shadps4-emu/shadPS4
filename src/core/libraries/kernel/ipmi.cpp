@@ -1243,10 +1243,16 @@ s32 PS4_SYSV_ABI ipmimgr_call(u32 op, u32 kid, s32* out_ret, void* args, u64 arg
         if (req->out_bits != nullptr) {
             *req->out_bits = cur;
         }
+        // WaitMode bits match ORBIS_KERNEL_EVF_WAITMODE_* (AND = 0x01, OR = 0x02).
         const bool matched =
-            (req->mode & 2u) != 0 ? ((cur & req->bits) == req->bits) : ((cur & req->bits) != 0);
+            (req->mode & 2u) != 0 ? ((cur & req->bits) != 0) : ((cur & req->bits) == req->bits);
         if (!matched) {
             return SetPosixErr(POSIX_EBUSY);
+        }
+        if ((req->mode & 0x10u) != 0) {
+            cli->event_flags[req->index] = 0;
+        } else if ((req->mode & 0x20u) != 0) {
+            cli->event_flags[req->index] &= ~req->bits;
         }
         *out_ret = 0;
         return 0;
@@ -1269,8 +1275,8 @@ s32 PS4_SYSV_ABI ipmimgr_call(u32 op, u32 kid, s32* out_ret, void* args, u64 arg
             cli = it->second;
         }
         auto evf_matched = [&](u64 cur) {
-            return (req->mode & 2u) != 0 ? ((cur & req->bits) == req->bits)
-                                         : ((cur & req->bits) != 0);
+            return (req->mode & 2u) != 0 ? ((cur & req->bits) != 0)
+                                         : ((cur & req->bits) == req->bits);
         };
         std::unique_lock clk{cli->mutex};
         auto ready = [&] { return !cli->connected || evf_matched(cli->event_flags[req->index]); };
