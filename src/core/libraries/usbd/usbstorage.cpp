@@ -24,8 +24,8 @@ namespace Libraries::UsbStorage {
 constexpr s32 ORBIS_AUTO_MOUNTER_ERROR_INVAL = static_cast<s32>(0x80f40002);
 constexpr s32 ORBIS_AUTO_MOUNTER_ERROR_NOENT = static_cast<s32>(0x80f40004);
 constexpr s32 ORBIS_AUTO_MOUNTER_ERROR_NOTSUP = static_cast<s32>(0x80f40005);
-constexpr s32 ORBIS_AUTO_MOUNTER_ERROR_NO_DEVICE = static_cast<s32>(0x80f40007);
-constexpr s32 ORBIS_AUTO_MOUNTER_ERROR_LIMIT_EXCEEDED = static_cast<s32>(0x80f40015);
+constexpr s32 ORBIS_AUTO_MOUNTER_ERROR_NODEV = static_cast<s32>(0x80f40007);
+constexpr s32 ORBIS_USB_STORAGE_ERROR_ENFILE = static_cast<s32>(0x80f40015);
 
 constexpr size_t MaxConcurrentUsbMaps = 4;
 
@@ -256,7 +256,7 @@ static s32 PS4_SYSV_ABI sceUsbStorageGetDeviceList(u32* device_ids, u32* count) 
 
 static s32 PS4_SYSV_ABI sceUsbStorageGetDeviceInfo(u32 device_id, OrbisUsbStorageDeviceInfo* info) {
     if (!UsbDeviceExists(device_id)) {
-        return ORBIS_AUTO_MOUNTER_ERROR_NO_DEVICE;
+        return ORBIS_AUTO_MOUNTER_ERROR_NODEV;
     }
     if (!info) {
         LOG_ERROR(Lib_Usbd, "info pointer is null");
@@ -328,7 +328,7 @@ static s32 PS4_SYSV_ABI sceUsbStorageRequestMapWSB(u32 device_id, const char* di
         return ORBIS_AUTO_MOUNTER_ERROR_INVAL;
     }
     if (!UsbDeviceExists(device_id)) {
-        return ORBIS_AUTO_MOUNTER_ERROR_NO_DEVICE;
+        return ORBIS_AUTO_MOUNTER_ERROR_NODEV;
     }
     if (!ValidateUsbDirectory(directory)) {
         return ORBIS_AUTO_MOUNTER_ERROR_INVAL;
@@ -337,7 +337,7 @@ static s32 PS4_SYSV_ABI sceUsbStorageRequestMapWSB(u32 device_id, const char* di
     {
         std::scoped_lock lk{g_usb_state_mutex};
         if (g_active_usb_maps.size() >= MaxConcurrentUsbMaps) {
-            return ORBIS_AUTO_MOUNTER_ERROR_LIMIT_EXCEEDED;
+            return ORBIS_USB_STORAGE_ERROR_ENFILE;
         }
         g_active_usb_maps.push_back({device_id, directory});
     }
@@ -374,7 +374,7 @@ static s32 PS4_SYSV_ABI sceUsbStorageRequestUnmap(u32 device_id, const char* dir
         return ORBIS_AUTO_MOUNTER_ERROR_INVAL;
     }
     if (!UsbDeviceExists(device_id)) {
-        return ORBIS_AUTO_MOUNTER_ERROR_NO_DEVICE;
+        return ORBIS_AUTO_MOUNTER_ERROR_NODEV;
     }
     std::scoped_lock lk{g_usb_state_mutex};
     const auto it = std::find_if(

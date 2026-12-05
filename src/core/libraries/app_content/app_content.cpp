@@ -662,7 +662,7 @@ int PS4_SYSV_ABI sceAppContentGetPftFlag() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI Func_C59A36FF8D7C59DA() {
+int PS4_SYSV_ABI sceAppContentCheckBundleLicenseOnDisc() {
     LOG_ERROR(Lib_AppContent, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -760,7 +760,7 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("xmhnAoxN3Wk", "libSceAppContentPft", 1, "libSceAppContent",
                  sceAppContentGetPftFlag);
     LIB_FUNCTION("xZo2-418Wdo", "libSceAppContentBundle", 1, "libSceAppContent",
-                 Func_C59A36FF8D7C59DA);
+                 sceAppContentCheckBundleLicenseOnDisc);
     LIB_FUNCTION("kJmjt81mXKQ", "libSceAppContentIro", 1, "libSceAppContent",
                  sceAppContentAddcontEnqueueDownloadByEntitlementId);
     LIB_FUNCTION("efX3lrPwdKA", "libSceAppContentIro", 1, "libSceAppContent",

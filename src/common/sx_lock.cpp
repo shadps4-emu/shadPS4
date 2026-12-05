@@ -106,6 +106,7 @@ void SxLock::xlock_hard(u64 tid) {
             if (!raw_atomic.compare_exchange_weak(x, x | ExclusiveWaiters)) {
                 continue;
             }
+            x |= ExclusiveWaiters;
         }
 
         /*
@@ -192,6 +193,7 @@ void SxLock::slock_hard() {
             if (!raw_atomic.compare_exchange_weak(x, x | SharedWaiters)) {
                 continue;
             }
+            x |= SharedWaiters;
         }
 
         /*
