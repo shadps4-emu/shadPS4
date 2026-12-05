@@ -30,8 +30,8 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
-    - uses: actions/checkout@v6
-    - uses: fsfe/reuse-action@v6
+    - uses: actions/checkout@v6.1.0
+    - uses: fsfe/reuse-action@v6.0.0
 
   clang-format:
     runs-on: ubuntu-latest
@@ -39,7 +39,7 @@ jobs:
     permissions:
       contents: read
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v6.1.0
       with:
         fetch-depth: 0
     - name: Install
@@ -62,7 +62,7 @@ jobs:
       shorthash: ${{ steps.vars.outputs.shorthash }}
       fullhash: ${{ steps.vars.outputs.fullhash }}
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v6.1.0
     - name: Get date and git hash
       id: vars
       run: |
@@ -93,7 +93,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
         with:
           submodules: recursive
 
@@ -102,7 +102,7 @@ jobs:
 
       - name: Setup Visual Studio shell (Windows only)
         if: runner.os == 'Windows'
-        uses: egor-tensin/vs-shell@v2
+        uses: egor-tensin/vs-shell@v2.3.0
         with:
           arch: x64
 
@@ -167,7 +167,7 @@ jobs:
     runs-on: windows-2025-vs2026
     needs: get-info
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v6.1.0
       with:
         submodules: recursive
 
@@ -202,7 +202,7 @@ jobs:
       run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --parallel $env:NUMBER_OF_PROCESSORS
 
     - name: Upload Windows SDL artifact
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@v7.0.2
       with:
         name: shadps4-win64-sdl-${{ needs.get-info.outputs.date }}-${{ needs.get-info.outputs.shorthash }}
         path: ${{github.workspace}}/build/shadPS4.exe
@@ -211,12 +211,12 @@ jobs:
     runs-on: macos-26
     needs: get-info
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v6.1.0
       with:
         submodules: recursive
 
     - name: Setup latest Xcode
-      uses: maxim-lobanov/setup-xcode@v1
+      uses: maxim-lobanov/setup-xcode@v1.7.0
       with:
         xcode-version: latest
 
@@ -252,7 +252,7 @@ jobs:
         mv ${{github.workspace}}/build/libvulkan.dylib upload
         mv ${{github.workspace}}/build/libvulkan_kosmickrisp.dylib upload
         mv ${{github.workspace}}/build/kosmickrisp_mesa_icd.json upload
-    - uses: actions/upload-artifact@v7
+    - uses: actions/upload-artifact@v7.0.2
       with:
         name: shadps4-macos-sdl-${{ needs.get-info.outputs.date }}-${{ needs.get-info.outputs.shorthash }}
         path: upload/
@@ -261,7 +261,7 @@ jobs:
     runs-on: ubuntu-24.04
     needs: get-info
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v6.1.0
       with:
         submodules: recursive
 
@@ -294,7 +294,7 @@ jobs:
       run: |
         ls -la ${{ github.workspace }}/build/shadps4
 
-    - uses: actions/upload-artifact@v7
+    - uses: actions/upload-artifact@v7.0.2
       with:
         name: shadps4-ubuntu64-${{ needs.get-info.outputs.date }}-${{ needs.get-info.outputs.shorthash }}
         path: ${{ github.workspace }}/build/shadps4
@@ -305,7 +305,7 @@ jobs:
     - name: Package and Upload Linux SDL artifact
       run: |
         tar cf shadps4-linux-sdl.tar.gz -C ${{github.workspace}}/build shadps4
-    - uses: actions/upload-artifact@v7
+    - uses: actions/upload-artifact@v7.0.2
       with:
         name: shadps4-linux-sdl-${{ needs.get-info.outputs.date }}-${{ needs.get-info.outputs.shorthash }}
         path: Shadps4-sdl.AppImage
@@ -314,7 +314,7 @@ jobs:
     runs-on: ubuntu-24.04
     needs: get-info
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v6.1.0
       with:
         submodules: recursive
 
@@ -344,7 +344,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - name: Download all artifacts
-      uses: actions/download-artifact@v8
+      uses: actions/download-artifact@v8.0.2
       with:
         path: ./artifacts
 
@@ -375,7 +375,7 @@ jobs:
 
     - name: Create Pre-Release on GitHub
       id: create_release
-      uses: ncipollo/release-action@v1
+      uses: ncipollo/release-action@v1.21.0
       with:
         token: ${{ secrets.SHADPS4_TOKEN_REPO }}
         name: "Pre-release-shadPS4-${{ needs.get-info.outputs.date }}-${{ needs.get-info.outputs.shorthash }}"
@@ -504,10 +504,10 @@ jobs:
     permissions:
       contents: write
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v6.1.0
 
     - name: Download all artifacts
-      uses: actions/download-artifact@v8
+      uses: actions/download-artifact@v8.0.2
       with:
         path: ./artifacts
 
