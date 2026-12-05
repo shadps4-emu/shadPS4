@@ -103,7 +103,8 @@ static IR::Value LoadBufferFormat(IR::IREmitter& ir, const IR::Value handle, con
             components.push_back(ir.Imm32(0.f));
         }
     }
-    const bool is_integer = AmdGpu::IsInteger(format_info.num_format);
+    const bool is_integer = AmdGpu::IsInteger(format_info.num_format) &&
+                            format_info.num_conversion == AmdGpu::NumberConversion::None;
     const auto swizzled =
         ApplySwizzle(ir, ir.CompositeConstruct(components), format_info.load_swizzle, is_integer);
     return swizzled;
@@ -113,7 +114,8 @@ static void StoreBufferFormat(IR::IREmitter& ir, const IR::Value handle, const I
                               const IR::Value& value, const IR::BufferInstInfo info,
                               const FormatInfo& format_info) {
     // Extract actual number of components and apply additional modifications.
-    const bool is_integer = AmdGpu::IsInteger(format_info.num_format);
+    const bool is_integer = AmdGpu::IsInteger(format_info.num_format) &&
+                            format_info.num_conversion == AmdGpu::NumberConversion::None;
     const auto swizzled = ApplySwizzle(ir, value, format_info.store_swizzle, is_integer);
     boost::container::static_vector<IR::Value, 4> components;
     for (u32 i = 0; i < format_info.num_components; i++) {
