@@ -491,19 +491,24 @@ s32 PS4_SYSV_ABI sceKernelGettimezone(OrbisKernelTimezone* tz) {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceKernelConvertLocaltimeToUtc(time_t param_1, int64_t param_2, time_t* seconds,
-                                                OrbisKernelTimezone* timezone, s32* dst_seconds) {
-    if (timezone) {
-        sceKernelGettimezone(timezone);
-        param_1 -= (timezone->tz_minuteswest + timezone->tz_dsttime) * 60;
-        if (seconds) {
-            *seconds = param_1;
-        }
-        if (dst_seconds) {
-            *dst_seconds = timezone->tz_dsttime * 60;
-        }
-    } else {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+s32 PS4_SYSV_ABI sceKernelConvertLocaltimeToUtc(time_t local_time, int64_t param_2,
+                                                time_t* utc_time, OrbisTimesec* st,
+                                                s32* dst_seconds) {
+    OrbisKernelTimezone tz{};
+    if (const s32 ret = sceKernelGettimezone(&tz); ret != ORBIS_OK) {
+        return ret;
+    }
+    const time_t utc = local_time - static_cast<time_t>(tz.tz_minuteswest + tz.tz_dsttime) * 60;
+    if (utc_time != nullptr) {
+        *utc_time = utc;
+    }
+    if (st != nullptr) {
+        st->t = utc;
+        st->west_sec = static_cast<u32>(tz.tz_minuteswest * 60);
+        st->dst_sec = static_cast<u32>(tz.tz_dsttime * 60);
+    }
+    if (dst_seconds != nullptr) {
+        *dst_seconds = tz.tz_dsttime * 60;
     }
     return ORBIS_OK;
 }
@@ -690,6 +695,109 @@ s32 PS4_SYSV_ABI posix_getrusage(s32 who, OrbisKernelRusage* ru) {
     return 0;
 }
 
+struct OrbisKernelRlimit {
+    s64 rlim_cur;
+    s64 rlim_max;
+};
+static_assert(sizeof(OrbisKernelRlimit) == 16);
+
+constexpr s32 ORBIS_RLIMIT_CPU = 0;
+constexpr s32 ORBIS_RLIMIT_FSIZE = 1;
+constexpr s32 ORBIS_RLIMIT_DATA = 2;
+constexpr s32 ORBIS_RLIMIT_STACK = 3;
+constexpr s32 ORBIS_RLIMIT_CORE = 4;
+constexpr s32 ORBIS_RLIMIT_RSS = 5;
+constexpr s32 ORBIS_RLIMIT_MEMLOCK = 6;
+constexpr s32 ORBIS_RLIMIT_NPROC = 7;
+constexpr s32 ORBIS_RLIMIT_NOFILE = 8;
+constexpr s32 ORBIS_RLIMIT_SBSIZE = 9;
+constexpr s32 ORBIS_RLIMIT_AS = 10;
+constexpr s32 ORBIS_RLIMIT_NPTS = 11;
+constexpr s32 ORBIS_RLIMIT_SWAP = 12;
+constexpr s32 ORBIS_RLIMIT_KQUEUES = 13;
+constexpr s32 ORBIS_RLIMIT_UMTXP = 14;
+constexpr s32 ORBIS_RLIM_NLIMITS = 15;
+// FreeBSD/Orbis rlim_t is signed 64-bit with RLIM_INFINITY == INT64_MAX.
+constexpr s64 ORBIS_RLIM_INFINITY = 0x7fffffffffffffffLL;
+
+s32 PS4_SYSV_ABI posix_getrlimit(s32 resource, OrbisKernelRlimit* rlp) {
+    if (rlp == nullptr) {
+        *__Error() = POSIX_EFAULT;
+        return -1;
+    }
+    if (resource < 0 || resource >= ORBIS_RLIM_NLIMITS) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    if (resource == ORBIS_RLIMIT_NOFILE) {
+        // Align with Core::FileSys::HandleTable's 1024-fd limit.
+        rlp->rlim_cur = 1024;
+        rlp->rlim_max = 1024;
+        return 0;
+    }
+#ifndef _WIN64
+    auto map_host_rlimit = [](s32 res, int& host_res) -> bool {
+        switch (res) {
+        case ORBIS_RLIMIT_CPU:
+            host_res = RLIMIT_CPU;
+            return true;
+        case ORBIS_RLIMIT_FSIZE:
+            host_res = RLIMIT_FSIZE;
+            return true;
+        case ORBIS_RLIMIT_DATA:
+            host_res = RLIMIT_DATA;
+            return true;
+        case ORBIS_RLIMIT_STACK:
+            host_res = RLIMIT_STACK;
+            return true;
+        case ORBIS_RLIMIT_CORE:
+            host_res = RLIMIT_CORE;
+            return true;
+#ifdef RLIMIT_RSS
+        case ORBIS_RLIMIT_RSS:
+            host_res = RLIMIT_RSS;
+            return true;
+#endif
+#ifdef RLIMIT_MEMLOCK
+        case ORBIS_RLIMIT_MEMLOCK:
+            host_res = RLIMIT_MEMLOCK;
+            return true;
+#endif
+#ifdef RLIMIT_NPROC
+        case ORBIS_RLIMIT_NPROC:
+            host_res = RLIMIT_NPROC;
+            return true;
+#endif
+        case ORBIS_RLIMIT_AS:
+            host_res = RLIMIT_AS;
+            return true;
+        default:
+            return false;
+        }
+    };
+    int host_res{};
+    if (map_host_rlimit(resource, host_res)) {
+        struct rlimit host_rl{};
+        if (::getrlimit(host_res, &host_rl) != 0) {
+            SetPosixErrno(errno);
+            return -1;
+        }
+        const auto to_orbis_rlim = [](rlim_t val) -> s64 {
+            if (val == RLIM_INFINITY || val > static_cast<rlim_t>(ORBIS_RLIM_INFINITY)) {
+                return ORBIS_RLIM_INFINITY;
+            }
+            return static_cast<s64>(val);
+        };
+        rlp->rlim_cur = to_orbis_rlim(host_rl.rlim_cur);
+        rlp->rlim_max = to_orbis_rlim(host_rl.rlim_max);
+        return 0;
+    }
+#endif
+    rlp->rlim_cur = ORBIS_RLIM_INFINITY;
+    rlp->rlim_max = ORBIS_RLIM_INFINITY;
+    return 0;
+}
+
 void RegisterTime(Core::Loader::SymbolsResolver* sym) {
     clock = std::make_unique<Common::NativeClock>();
     initial_host_uptime = clock->GetUptime();
@@ -714,6 +822,9 @@ void RegisterTime(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("n88vx3C5nW8", "libScePosix", 1, "libkernel", posix_gettimeofday);
     LIB_FUNCTION("hHlZQUnlxSM", "libkernel", 1, "libkernel", posix_getrusage);
     LIB_FUNCTION("hHlZQUnlxSM", "libScePosix", 1, "libkernel", posix_getrusage);
+    LIB_FUNCTION("Wh7HbV7JFqc", "libkernel", 1, "libkernel", posix_getrlimit);
+    LIB_FUNCTION("Wh7HbV7JFqc", "libScePosix", 1, "libkernel", posix_getrlimit);
+    LIB_FUNCTION("Wh7HbV7JFqc", "libkernel_jvm", 1, "libkernel", posix_getrlimit);
     LIB_FUNCTION("ChCOChPU-YM", "libkernel", 1, "libkernel", sceKernelSettimeofday);
     LIB_FUNCTION("VdXIDAbJ3tQ", "libScePosix", 1, "libkernel", posix_settimeofday);
     LIB_FUNCTION("d7nUj1LOdDU", "libScePosix", 1, "libkernel", posix_clock_settime);
