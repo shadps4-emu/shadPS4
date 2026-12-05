@@ -51,6 +51,7 @@
 #include "core/libraries/kernel/threads/exception.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/net/net_kernel.h"
+#include "core/memory/dynlib.h"
 #include "core/memory/kernel.h"
 #include "kernel.h"
 
@@ -1756,6 +1757,10 @@ s32 PS4_SYSV_ABI posix_fstatfs(s32 fd, OrbisKernelStatfs* buf) {
     if (file->type == Core::FileSys::FileType::Socket) {
         *__Error() = POSIX_EBADF;
         return -1;
+    }
+    if (const auto* proc = Core::TryCurProc();
+        proc != nullptr && proc->process_type == ORBIS_KERNEL_PROCESS_TYPE_SYSTEM) {
+        return FillStatfs(file->m_guest_name, buf);
     }
     *__Error() = POSIX_EPERM;
     return -1;
