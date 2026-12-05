@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <chrono>
 #include <climits>
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <unordered_map>
@@ -203,6 +205,13 @@ struct FlockKeyHash {
     }
 };
 
+struct PosixRecordLock {
+    s32 pid = 0;
+    s16 type = 0;
+    s64 start = 0;
+    s64 end = 0;
+};
+
 struct FlockState {
     std::mutex mtx;
     std::condition_variable cv;
@@ -210,6 +219,13 @@ struct FlockState {
     Core::FileSys::File* exclusive_owner = nullptr;
     std::unordered_map<Core::FileSys::File*, u32> shared_holders;
     u32 total_waiters = 0;
+    std::vector<PosixRecordLock> record_locks;
+    u32 record_waiters = 0;
+
+    bool IsIdle() const {
+        return !is_exclusive && shared_holders.empty() && total_waiters == 0 &&
+               record_locks.empty() && record_waiters == 0;
+    }
 };
 
 std::mutex g_flock_map_mtx;
@@ -223,6 +239,95 @@ FlockKey GetFileLockKey(Core::FileSys::File* file) {
         return FlockKey{.fallback_name = file->m_host_name.string()};
     }
     return FlockKey{.fallback_name = file->m_guest_name};
+}
+
+std::shared_ptr<FlockState> GetOrCreateFlockState(const FlockKey& key) {
+    std::scoped_lock lock{g_flock_map_mtx};
+    auto it = g_flock_states.find(key);
+    if (it != g_flock_states.end()) {
+        return it->second;
+    }
+    auto state = std::make_shared<FlockState>();
+    g_flock_states.emplace(key, state);
+    return state;
+}
+
+void EraseIfIdleLocked(const FlockKey& key, const std::shared_ptr<FlockState>& state) {
+    if (!state->IsIdle()) {
+        return;
+    }
+    std::scoped_lock map_lock{g_flock_map_mtx};
+    if (state->IsIdle()) {
+        auto it = g_flock_states.find(key);
+        if (it != g_flock_states.end() && it->second == state) {
+            g_flock_states.erase(it);
+        }
+    }
+}
+
+void ReleaseRecordLocks(Core::FileSys::File* file, s32 owner_pid) {
+    if (file->type != Core::FileSys::FileType::Regular) {
+        return;
+    }
+    const FlockKey key = GetFileLockKey(file);
+    std::shared_ptr<FlockState> state;
+    {
+        std::scoped_lock lock{g_flock_map_mtx};
+        auto it = g_flock_states.find(key);
+        if (it != g_flock_states.end()) {
+            state = it->second;
+        }
+    }
+    if (!state) {
+        return;
+    }
+    std::scoped_lock lock{state->mtx};
+    const auto erased = std::erase_if(
+        state->record_locks, [owner_pid](const PosixRecordLock& r) { return r.pid == owner_pid; });
+    if (erased > 0) {
+        state->cv.notify_all();
+    }
+    EraseIfIdleLocked(key, state);
+}
+
+void ApplyRecordLockLocked(FlockState& state, s32 owner_pid, s16 req_type, s64 start, s64 end) {
+    std::vector<PosixRecordLock> updated;
+    updated.reserve(state.record_locks.size() + 2);
+    for (const auto& r : state.record_locks) {
+        if (r.pid != owner_pid || r.end <= start || r.start >= end) {
+            updated.push_back(r);
+            continue;
+        }
+        if (r.start < start) {
+            updated.push_back({owner_pid, r.type, r.start, start});
+        }
+        if (r.end > end) {
+            updated.push_back({owner_pid, r.type, end, r.end});
+        }
+    }
+    if (req_type != ORBIS_KERNEL_F_UNLCK) {
+        updated.push_back({owner_pid, req_type, start, end});
+    }
+    std::ranges::sort(updated, [](const PosixRecordLock& a, const PosixRecordLock& b) {
+        if (a.pid != b.pid) {
+            return a.pid < b.pid;
+        }
+        if (a.start != b.start) {
+            return a.start < b.start;
+        }
+        return a.end < b.end;
+    });
+    state.record_locks.clear();
+    for (const auto& r : updated) {
+        if (!state.record_locks.empty()) {
+            auto& prev = state.record_locks.back();
+            if (prev.pid == r.pid && prev.type == r.type && prev.end >= r.start) {
+                prev.end = std::max(prev.end, r.end);
+                continue;
+            }
+        }
+        state.record_locks.push_back(r);
+    }
 }
 
 void ReleaseFlockState(Core::FileSys::File* file) {
@@ -249,13 +354,7 @@ void ReleaseFlockState(Core::FileSys::File* file) {
         if (changed) {
             state->cv.notify_all();
         }
-        if (!state->is_exclusive && state->shared_holders.empty() && state->total_waiters == 0) {
-            std::scoped_lock map_lock{g_flock_map_mtx};
-            if (!state->is_exclusive && state->shared_holders.empty() &&
-                state->total_waiters == 0) {
-                g_flock_states.erase(key);
-            }
-        }
+        EraseIfIdleLocked(key, state);
     }
 }
 
@@ -574,6 +673,8 @@ s32 PS4_SYSV_ABI close(s32 fd) {
         return Libraries::Net::KernelClose(fd);
     }
     LOG_INFO(Kernel_Fs, "Closing {}", file->m_guest_name);
+    const auto* cur_proc = Core::TryCurProc();
+    ReleaseRecordLocks(file, cur_proc ? cur_proc->pid : 1);
     if (auto* to_delete = h->UnrefHandle(fd)) {
         ReleaseFlockState(to_delete);
         if (to_delete->type == Core::FileSys::FileType::Regular) {
@@ -685,17 +786,144 @@ s32 PS4_SYSV_ABI posix_fcntl(s32 fd, s32 cmd, s64 arg) {
         return 0;
     }
     case ORBIS_KERNEL_F_OGETLK:
-    case ORBIS_KERNEL_F_GETLK: {
-        if (arg != 0) {
-            auto* fl = reinterpret_cast<OrbisKernelFlock*>(arg);
-            fl->l_type = ORBIS_KERNEL_F_UNLCK;
-        }
-        return 0;
-    }
+    case ORBIS_KERNEL_F_GETLK:
     case ORBIS_KERNEL_F_OSETLK:
     case ORBIS_KERNEL_F_OSETLKW:
     case ORBIS_KERNEL_F_SETLK:
     case ORBIS_KERNEL_F_SETLKW: {
+        if (arg == 0) {
+            *__Error() = POSIX_EFAULT;
+            return -1;
+        }
+        auto* fl = reinterpret_cast<OrbisKernelFlock*>(arg);
+        if (fl->l_type != ORBIS_KERNEL_F_RDLCK && fl->l_type != ORBIS_KERNEL_F_WRLCK &&
+            fl->l_type != ORBIS_KERNEL_F_UNLCK) {
+            *__Error() = POSIX_EINVAL;
+            return -1;
+        }
+        const bool is_get = (cmd == ORBIS_KERNEL_F_GETLK || cmd == ORBIS_KERNEL_F_OGETLK);
+        const bool is_wait = (cmd == ORBIS_KERNEL_F_SETLKW || cmd == ORBIS_KERNEL_F_OSETLKW);
+        if (is_get && fl->l_type == ORBIS_KERNEL_F_UNLCK) {
+            *__Error() = POSIX_EINVAL;
+            return -1;
+        }
+        if (!is_get) {
+            const s32 accmode = file->m_flags.load() & ORBIS_KERNEL_O_ACCMODE;
+            if (fl->l_type == ORBIS_KERNEL_F_RDLCK && accmode == ORBIS_KERNEL_O_WRONLY) {
+                *__Error() = POSIX_EBADF;
+                return -1;
+            }
+            if (fl->l_type == ORBIS_KERNEL_F_WRLCK && accmode != ORBIS_KERNEL_O_WRONLY &&
+                accmode != ORBIS_KERNEL_O_RDWR) {
+                *__Error() = POSIX_EBADF;
+                return -1;
+            }
+        }
+        s64 base = 0;
+        switch (fl->l_whence) {
+        case 0: // SEEK_SET
+            base = 0;
+            break;
+        case 1: // SEEK_CUR
+            if (file->type == Core::FileSys::FileType::Regular) {
+                std::scoped_lock file_lk{file->m_mutex};
+                base = file->Tell();
+            }
+            break;
+        case 2: // SEEK_END
+            if (file->type == Core::FileSys::FileType::Regular) {
+                std::scoped_lock file_lk{file->m_mutex};
+                base = file->GetSize();
+            }
+            break;
+        default:
+            *__Error() = POSIX_EINVAL;
+            return -1;
+        }
+        constexpr s64 kMaxEnd = std::numeric_limits<s64>::max();
+        s64 start = 0;
+        s64 end = 0;
+        if (fl->l_len == 0) {
+            start = base + fl->l_start;
+            end = kMaxEnd;
+        } else if (fl->l_len > 0) {
+            start = base + fl->l_start;
+            end = (start > kMaxEnd - fl->l_len) ? kMaxEnd : (start + fl->l_len);
+        } else {
+            end = base + fl->l_start;
+            start = end + fl->l_len;
+        }
+        if (start < 0 || end < start) {
+            *__Error() = POSIX_EINVAL;
+            return -1;
+        }
+        if (file->type != Core::FileSys::FileType::Regular) {
+            if (is_get) {
+                fl->l_type = ORBIS_KERNEL_F_UNLCK;
+            }
+            return 0;
+        }
+
+        const auto* cur_proc = Core::TryCurProc();
+        const s32 owner_pid = cur_proc ? cur_proc->pid : 1;
+        const FlockKey key = GetFileLockKey(file);
+        auto state = GetOrCreateFlockState(key);
+
+        std::unique_lock lk{state->mtx};
+        const auto find_conflict = [&]() -> const PosixRecordLock* {
+            for (const auto& r : state->record_locks) {
+                if (r.pid == owner_pid || r.end <= start || r.start >= end) {
+                    continue;
+                }
+                if (fl->l_type == ORBIS_KERNEL_F_WRLCK || r.type == ORBIS_KERNEL_F_WRLCK) {
+                    return &r;
+                }
+            }
+            return nullptr;
+        };
+
+        if (is_get) {
+            if (const auto* conflict = find_conflict()) {
+                fl->l_type = conflict->type;
+                fl->l_whence = 0;
+                fl->l_start = conflict->start;
+                fl->l_len = (conflict->end == kMaxEnd) ? 0 : (conflict->end - conflict->start);
+                fl->l_pid = conflict->pid;
+                fl->l_sysid = 0;
+            } else {
+                fl->l_type = ORBIS_KERNEL_F_UNLCK;
+            }
+            EraseIfIdleLocked(key, state);
+            return 0;
+        }
+
+        if (fl->l_type == ORBIS_KERNEL_F_UNLCK) {
+            ApplyRecordLockLocked(*state, owner_pid, ORBIS_KERNEL_F_UNLCK, start, end);
+            state->cv.notify_all();
+            EraseIfIdleLocked(key, state);
+            return 0;
+        }
+
+        if (find_conflict() != nullptr) {
+            if (!is_wait) {
+                *__Error() = POSIX_EAGAIN;
+                return -1;
+            }
+            state->record_waiters++;
+            while (find_conflict() != nullptr) {
+                if (cur_proc && cur_proc->exited) {
+                    state->record_waiters--;
+                    EraseIfIdleLocked(key, state);
+                    *__Error() = POSIX_EINTR;
+                    return -1;
+                }
+                state->cv.wait_for(lk, std::chrono::milliseconds(50));
+            }
+            state->record_waiters--;
+        }
+
+        ApplyRecordLockLocked(*state, owner_pid, fl->l_type, start, end);
+        state->cv.notify_all();
         return 0;
     }
     case ORBIS_KERNEL_F_READAHEAD:
@@ -712,7 +940,9 @@ s32 PS4_SYSV_ABI posix_fcntl(s32 fd, s32 cmd, s64 arg) {
 s32 PS4_SYSV_ABI sceKernelFcntl(s32 fd, s32 cmd, s64 arg) {
     s32 result = posix_fcntl(fd, cmd, arg);
     if (result < 0) {
-        LOG_ERROR(Kernel_Fs, "fd = {}, cmd = {}, error = {}", fd, cmd, *__Error());
+        if (*__Error() != POSIX_EAGAIN) {
+            LOG_ERROR(Kernel_Fs, "fd = {}, cmd = {}, error = {}", fd, cmd, *__Error());
+        }
         return ErrnoToSceKernelError(*__Error());
     }
     return result;
@@ -2558,13 +2788,7 @@ s32 PS4_SYSV_ABI posix_flock(s32 fd, s32 operation) {
         if (changed) {
             state->cv.notify_all();
         }
-        if (!state->is_exclusive && state->shared_holders.empty() && state->total_waiters == 0) {
-            std::scoped_lock map_lock{g_flock_map_mtx};
-            if (!state->is_exclusive && state->shared_holders.empty() &&
-                state->total_waiters == 0) {
-                g_flock_states.erase(key);
-            }
-        }
+        EraseIfIdleLocked(key, state);
         return ORBIS_OK;
     }
 
