@@ -223,13 +223,12 @@ struct GeneralSettings {
 };
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(GeneralSettings, install_dirs, addon_install_dir, home_dir,
-                                   sys_modules_dir, font_dir, ime_dictionary_dir, volume_slider,
-                                   neo_mode, dev_kit_mode, extra_dmem_in_mbytes,
-                                   extra_fmem_in_mbytes, trophy_popup_disabled,
-                                   trophy_notification_duration, show_splash,
+                                   sys_modules_dir, font_dir, volume_slider, neo_mode, dev_kit_mode,
+                                   extra_dmem_in_mbytes, extra_fmem_in_mbytes,
+                                   trophy_popup_disabled, trophy_notification_duration, show_splash,
                                    trophy_notification_side, discord_rpc_enabled, show_fps_counter,
                                    console_language, big_picture_scale, big_picture_folder_depth,
-                                   redzone_patches)
+                                   redzone_patches, ime_dictionary_dir)
 
 // -------------------------------
 // Network settings
