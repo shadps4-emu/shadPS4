@@ -229,8 +229,11 @@ int PS4_SYSV_ABI sceUserServiceGetFileSelectorSortTitle() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceUserServiceGetForegroundUser() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
+s32 PS4_SYSV_ABI sceUserServiceGetForegroundUser(OrbisUserServiceUserId* user_id) {
+    if (user_id == nullptr) {
+        return ORBIS_USER_SERVICE_ERROR_INVALID_ARGUMENT;
+    }
+    *user_id = UserManagement.GetDefaultUser().user_id;
     return ORBIS_OK;
 }
 
@@ -938,13 +941,33 @@ int PS4_SYSV_ABI sceUserServiceGetPsnPasswordForDebug() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceUserServiceGetRegisteredHomeUserIdList() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
+s32 PS4_SYSV_ABI
+sceUserServiceGetRegisteredHomeUserIdList(OrbisUserServiceRegisteredHomeUserIdList* user_id_list) {
+    if (user_id_list == nullptr) {
+        return ORBIS_USER_SERVICE_ERROR_INVALID_ARGUMENT;
+    }
+    for (int i = 0; i < ORBIS_USER_SERVICE_MAX_REGISTER_HOME_USERS; ++i) {
+        user_id_list->userId[i] = ORBIS_USER_SERVICE_USER_ID_INVALID;
+    }
+    const auto& users = UserManagement.GetUsers().user;
+    for (size_t i = 0; i < users.size() && i < ORBIS_USER_SERVICE_MAX_REGISTER_HOME_USERS; ++i) {
+        user_id_list->userId[i] = users[i].user_id;
+    }
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceUserServiceGetRegisteredUserIdList() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
+s32 PS4_SYSV_ABI
+sceUserServiceGetRegisteredUserIdList(OrbisUserServiceRegisteredUserIdList* user_id_list) {
+    if (user_id_list == nullptr) {
+        return ORBIS_USER_SERVICE_ERROR_INVALID_ARGUMENT;
+    }
+    for (int i = 0; i < ORBIS_USER_SERVICE_MAX_REGISTER_USERS; ++i) {
+        user_id_list->userId[i] = ORBIS_USER_SERVICE_USER_ID_INVALID;
+    }
+    const auto& users = UserManagement.GetUsers().user;
+    for (size_t i = 0; i < users.size() && i < ORBIS_USER_SERVICE_MAX_REGISTER_USERS; ++i) {
+        user_id_list->userId[i] = users[i].user_id;
+    }
     return ORBIS_OK;
 }
 

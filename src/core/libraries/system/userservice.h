@@ -14,8 +14,10 @@ namespace Libraries::UserService {
 
 // Maximum number of users that can be logged in at once
 constexpr int ORBIS_USER_SERVICE_MAX_LOGIN_USERS = 4;
-// Maximum number of users that can be registered in the system
-constexpr int ORBIS_USER_SERVICE_MAX_REGISTER_USERS = 16;
+// Maximum number of home users that can be registered in the system
+constexpr int ORBIS_USER_SERVICE_MAX_REGISTER_HOME_USERS = 16;
+// Maximum number of users (home + guest) that can be registered in the system
+constexpr int ORBIS_USER_SERVICE_MAX_REGISTER_USERS = 20;
 // Maximum user name length
 constexpr int ORBIS_USER_SERVICE_MAX_USER_NAME_LENGTH = 16;
 
@@ -34,6 +36,10 @@ struct OrbisUserServiceInitializeParams {
 
 struct OrbisUserServiceLoginUserIdList {
     int user_id[ORBIS_USER_SERVICE_MAX_LOGIN_USERS];
+};
+
+struct OrbisUserServiceRegisteredHomeUserIdList {
+    OrbisUserServiceUserId userId[ORBIS_USER_SERVICE_MAX_REGISTER_HOME_USERS];
 };
 
 struct OrbisUserServiceRegisteredUserIdList {
@@ -96,7 +102,7 @@ int PS4_SYSV_ABI sceUserServiceGetFileBrowserSortTitle();
 int PS4_SYSV_ABI sceUserServiceGetFileSelectorFilter();
 int PS4_SYSV_ABI sceUserServiceGetFileSelectorSortContent();
 int PS4_SYSV_ABI sceUserServiceGetFileSelectorSortTitle();
-int PS4_SYSV_ABI sceUserServiceGetForegroundUser();
+s32 PS4_SYSV_ABI sceUserServiceGetForegroundUser(OrbisUserServiceUserId* user_id);
 int PS4_SYSV_ABI sceUserServiceGetFriendCustomListLastFocus();
 int PS4_SYSV_ABI sceUserServiceGetFriendFlag();
 int PS4_SYSV_ABI sceUserServiceGetGlsAccessTokenNiconicoLive();
@@ -233,8 +239,10 @@ int PS4_SYSV_ABI sceUserServiceGetPbtcWednesdayHoursEnd();
 int PS4_SYSV_ABI sceUserServiceGetPbtcWednesdayHoursStart();
 int PS4_SYSV_ABI sceUserServiceGetPlayTogetherFlags();
 int PS4_SYSV_ABI sceUserServiceGetPsnPasswordForDebug();
-int PS4_SYSV_ABI sceUserServiceGetRegisteredHomeUserIdList();
-int PS4_SYSV_ABI sceUserServiceGetRegisteredUserIdList();
+s32 PS4_SYSV_ABI
+sceUserServiceGetRegisteredHomeUserIdList(OrbisUserServiceRegisteredHomeUserIdList* user_id_list);
+s32 PS4_SYSV_ABI
+sceUserServiceGetRegisteredUserIdList(OrbisUserServiceRegisteredUserIdList* user_id_list);
 int PS4_SYSV_ABI sceUserServiceGetSaveDataAutoUpload();
 int PS4_SYSV_ABI sceUserServiceGetSaveDataSort();
 int PS4_SYSV_ABI sceUserServiceGetSaveDataTutorialFlag();
