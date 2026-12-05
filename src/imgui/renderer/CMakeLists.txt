@@ -8,6 +8,9 @@ add_executable(Dear_ImGui_FontEmbed ${CMAKE_SOURCE_DIR}/externals/imgui/misc/fon
 set(FONT_LIST
     NotoSansArabic-Regular.ttf
     NotoSansCJK-Regular.ttc
+    NotoSans-Bold.ttf
+    NotoSans-Light.ttf
+    NotoSans-Medium.ttf
     NotoSans-Regular.ttf
     NotoSansSymbols2-Regular.ttf
     NotoSansThai-Regular.ttf

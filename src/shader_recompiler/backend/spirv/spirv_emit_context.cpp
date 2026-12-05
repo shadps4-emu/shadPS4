@@ -8,6 +8,7 @@
 #include "shader_recompiler/ir/attribute.h"
 #include "shader_recompiler/ir/microinstruction.h"
 #include "shader_recompiler/runtime_info.h"
+#include "video_core/amdgpu/pixel_format.h"
 
 #include <boost/container/static_vector.hpp>
 #include <fmt/format.h>
@@ -178,40 +179,50 @@ void EmitContext::DefineArithmeticTypes() {
     }
 }
 
+void EmitContext::DefinePrivateVars() {
+    if (info.uses_ordered_count) {
+        current_counter_var = DefineVar(U32[1], spv::StorageClass::Private, u32_zero_value);
+        Name(current_counter_var, "current_counter");
+        interfaces.push_back(current_counter_var);
+
+        if (info.uses_ordered_count_acquire_only) {
+            holding_ordered_counter_flag =
+                DefineVar(U1[1], spv::StorageClass::Private, false_value);
+            Name(holding_ordered_counter_flag, "holding_ordered_counter");
+            interfaces.push_back(holding_ordered_counter_flag);
+        }
+    }
+}
+
 void EmitContext::DefineInterfaces() {
     DefinePushDataBlock();
     DefineInputs();
     DefineOutputs();
+    DefinePrivateVars();
 }
 
-const VectorIds& GetAttributeType(EmitContext& ctx, AmdGpu::NumberFormat fmt) {
-    switch (GetNumberClass(fmt)) {
+const VectorIds& GetAttributeType(EmitContext& ctx, AmdGpu::NumberClass num_class) {
+    switch (num_class) {
     case AmdGpu::NumberClass::Float:
         return ctx.F32;
     case AmdGpu::NumberClass::Sint:
         return ctx.S32;
     case AmdGpu::NumberClass::Uint:
         return ctx.U32;
-    default:
-        break;
     }
-    UNREACHABLE_MSG("Invalid attribute type {}", fmt);
 }
 
-EmitContext::SpirvAttribute EmitContext::GetAttributeInfo(AmdGpu::NumberFormat fmt, Id id,
+EmitContext::SpirvAttribute EmitContext::GetAttributeInfo(AmdGpu::NumberClass num_class, Id id,
                                                           u32 num_components, bool output,
                                                           bool loaded, bool array) {
-    switch (GetNumberClass(fmt)) {
+    switch (num_class) {
     case AmdGpu::NumberClass::Float:
         return {id, output ? output_f32 : input_f32, F32[1], num_components, false, loaded, array};
     case AmdGpu::NumberClass::Uint:
         return {id, output ? output_u32 : input_u32, U32[1], num_components, true, loaded, array};
     case AmdGpu::NumberClass::Sint:
         return {id, output ? output_s32 : input_s32, S32[1], num_components, true, loaded, array};
-    default:
-        break;
     }
-    UNREACHABLE_MSG("Invalid attribute type {}", fmt);
 }
 
 Id EmitContext::GetBufferSize(const u32 sharp_idx) {
@@ -296,6 +307,7 @@ void EmitContext::DefineAmdPerVertexAttribs() {
 }
 
 void EmitContext::DefineWorkgroupIndex() {
+    ASSERT(!info.uses_ordered_count);
     const Id workgroup_id_val{OpLoad(U32[3], workgroup_id)};
     const Id workgroup_x{OpCompositeExtract(U32[1], workgroup_id_val, 0)};
     const Id workgroup_y{OpCompositeExtract(U32[1], workgroup_id_val, 1)};
@@ -346,14 +358,15 @@ void EmitContext::DefineInputs() {
         for (u32 semantic = 0; semantic < fetch_shader.attributes.size(); ++semantic) {
             const auto& attrib = fetch_shader.attributes[semantic];
             const auto sharp = attrib.GetSharp(info);
-            const Id type{GetAttributeType(*this, sharp.GetNumberFmt())[4]};
+            const auto num_class = AmdGpu::GetNumberClass(sharp.GetNumberFmt());
+            const Id type{GetAttributeType(*this, num_class)[4]};
             Id id{DefineInput(type, semantic)};
             if (attrib.GetStepRate() != Gcn::VertexAttribute::InstanceIdType::None) {
                 Name(id, fmt::format("vs_instance_attr{}", semantic));
             } else {
                 Name(id, fmt::format("vs_in_attr{}", semantic));
             }
-            input_params[semantic] = GetAttributeInfo(sharp.GetNumberFmt(), id, 4, false);
+            input_params[semantic] = GetAttributeInfo(num_class, id, 4, false);
         }
         break;
     }
@@ -481,25 +494,26 @@ void EmitContext::DefineInputs() {
                 Decorate(attr_id, auxiliary == Qualifier::Centroid ? spv::Decoration::Centroid
                                                                    : spv::Decoration::Sample);
             }
-            input_params[i] = GetAttributeInfo(AmdGpu::NumberFormat::Float, attr_id, num_components,
+            input_params[i] = GetAttributeInfo(AmdGpu::NumberClass::Float, attr_id, num_components,
                                                false, false, primary == Qualifier::PerVertex);
         }
 
         if (has_clip_distance_inputs) {
             const auto type = F32[MaxEmulatedClipDistances];
             const auto attr_id = Name(DefineInput(type, 0), fmt::format("cldist_attr{}", 0));
-            input_params[num_inputs] = GetAttributeInfo(AmdGpu::NumberFormat::Float, attr_id,
+            input_params[num_inputs] = GetAttributeInfo(AmdGpu::NumberClass::Float, attr_id,
                                                         MaxEmulatedClipDistances, false);
         }
         break;
     }
     case SwStage::Compute:
-        if (info.loads.GetAny(IR::Attribute::WorkgroupIndex) ||
-            info.loads.GetAny(IR::Attribute::WorkgroupId)) {
+        if ((info.loads.GetAny(IR::Attribute::WorkgroupIndex) ||
+             info.loads.GetAny(IR::Attribute::WorkgroupId)) &&
+            !info.uses_ordered_count) {
             workgroup_id =
                 DefineVariable(U32[3], spv::BuiltIn::WorkgroupId, spv::StorageClass::Input);
         }
-        if (info.loads.GetAny(IR::Attribute::WorkgroupIndex)) {
+        if (info.loads.GetAny(IR::Attribute::WorkgroupIndex) || info.uses_ordered_count) {
             num_workgroups_id =
                 DefineVariable(U32[3], spv::BuiltIn::NumWorkgroups, spv::StorageClass::Input);
         }
@@ -507,7 +521,7 @@ void EmitContext::DefineInputs() {
             local_invocation_id =
                 DefineVariable(U32[3], spv::BuiltIn::LocalInvocationId, spv::StorageClass::Input);
         }
-        if (info.loads.Get(IR::Attribute::LocalInvocationIndex)) {
+        if (info.loads.Get(IR::Attribute::LocalInvocationIndex) || info.uses_ordered_count) {
             local_invocation_index = DefineVariable(U32[1], spv::BuiltIn::LocalInvocationIndex,
                                                     spv::StorageClass::Input);
         }
@@ -537,7 +551,7 @@ void EmitContext::DefineInputs() {
             const Id id{DefineInput(type, param_id)};
             Name(id, fmt::format("gs_in_attr{}", param_id));
             input_params[param_id] =
-                GetAttributeInfo(AmdGpu::NumberFormat::Float, id, 4, false, false, true);
+                GetAttributeInfo(AmdGpu::NumberClass::Float, id, 4, false, false, true);
         }
         break;
     }
@@ -649,14 +663,14 @@ void EmitContext::DefineOutputs() {
                     DefineOutput(F32[num_components], i + (needs_clip_distance_emulation ? 1 : 0))};
                 Name(id, fmt::format("out_attr{}", i));
                 output_params[i] =
-                    GetAttributeInfo(AmdGpu::NumberFormat::Float, id, num_components, true);
+                    GetAttributeInfo(AmdGpu::NumberClass::Float, id, num_components, true);
                 ++num_attrs;
             }
 
             if (needs_clip_distance_emulation) {
                 clip_distances = Id{DefineOutput(F32[MaxEmulatedClipDistances], 0)};
                 output_params[num_attrs] = GetAttributeInfo(
-                    AmdGpu::NumberFormat::Float, clip_distances, MaxEmulatedClipDistances, true);
+                    AmdGpu::NumberClass::Float, clip_distances, MaxEmulatedClipDistances, true);
                 Name(clip_distances, fmt::format("cldist_attr{}", 0));
             }
         }
@@ -710,7 +724,7 @@ void EmitContext::DefineOutputs() {
             const Id id{DefineOutput(F32[num_components], i)};
             Name(id, fmt::format("out_attr{}", i));
             output_params[i] =
-                GetAttributeInfo(AmdGpu::NumberFormat::Float, id, num_components, true);
+                GetAttributeInfo(AmdGpu::NumberClass::Float, id, num_components, true);
         }
         break;
     }
@@ -733,8 +747,9 @@ void EmitContext::DefineOutputs() {
                 continue;
             }
             const u32 num_components = info.stores.NumComponents(mrt);
-            const AmdGpu::NumberFormat num_format{runtime_info.hw.fs.color_buffers[i].num_format};
-            const Id type{GetAttributeType(*this, num_format)[num_components]};
+            const auto num_class =
+                AmdGpu::NumberClass(runtime_info.hw.fs.color_buffers[i].num_class);
+            const Id type{GetAttributeType(*this, num_class)[num_components]};
             Id id;
             if (runtime_info.hw.fs.dual_source_blending) {
                 id = DefineOutput(type, 0);
@@ -743,7 +758,7 @@ void EmitContext::DefineOutputs() {
                 id = DefineOutput(type, i);
             }
             Name(id, fmt::format("frag_color{}", i));
-            frag_outputs[i] = GetAttributeInfo(num_format, id, num_components, true);
+            frag_outputs[i] = GetAttributeInfo(num_class, id, num_components, true);
             ++num_render_targets;
         }
         // Dual source blending allows at most 2 render targets, one for each source.
@@ -758,7 +773,7 @@ void EmitContext::DefineOutputs() {
         for (u32 attr_id = 0; attr_id < info.gs_copy_data.num_attrs; attr_id++) {
             const Id id{DefineOutput(F32[4], attr_id)};
             Name(id, fmt::format("out_attr{}", attr_id));
-            output_params[attr_id] = GetAttributeInfo(AmdGpu::NumberFormat::Float, id, 4, true);
+            output_params[attr_id] = GetAttributeInfo(AmdGpu::NumberClass::Float, id, 4, true);
         }
         break;
     }
@@ -824,6 +839,7 @@ EmitContext::BufferSpv EmitContext::DefineBuffer(bool is_written, bool is_cohere
     switch (buffer_type) {
     case BufferType::GdsBuffer:
         Name(id, "gds_buffer");
+        gds_buffer_binding = binding.unified;
         break;
     case BufferType::Flatbuf:
         Name(id, "srt_flatbuf");
@@ -839,6 +855,10 @@ EmitContext::BufferSpv EmitContext::DefineBuffer(bool is_written, bool is_cohere
         break;
     case BufferType::SharedMemory:
         Name(id, "ssbo_shmem");
+        break;
+    case BufferType::OrderedCountUtility:
+        ordered_count_utility_buffer_binding = binding.unified;
+        Name(id, "ordered_count_utility");
         break;
     default:
         Name(id, fmt::format("ssbo_{}", binding.buffer));
@@ -997,8 +1017,8 @@ void EmitContext::DefineImagesAndSamplers() {
         const auto nfmt = sharp.GetNumberFmt();
         const bool is_integer = AmdGpu::IsInteger(nfmt);
         const bool is_storage = image_desc.is_written;
-        const MipStorageFallbackMode mip_fallback_mode = image_desc.mip_fallback_mode;
-        const VectorIds& data_types = GetAttributeType(*this, nfmt);
+        const auto mip_fallback_mode = image_desc.mip_fallback_mode;
+        const auto& data_types = GetAttributeType(*this, AmdGpu::GetNumberClass(nfmt));
         const Id sampled_type = data_types[1];
         const Id image_type{ImageType(*this, image_desc, sampled_type)};
 
@@ -1098,11 +1118,10 @@ void EmitContext::DefineSharedMemory() {
 
     auto define_segment = [&](const Info::SharedMemorySegment& segment_info, SharedDefinition& def,
                               std::string_view segment_name) {
-        if (segment_info.size == 0) {
+        if (segment_info.size == 0 || segment_info.used_types == IR::Type::Void) {
             return;
         }
         ASSERT(segment_info.alignment != 0);
-        ASSERT(static_cast<u64>(segment_info.used_types) != 0);
 
         offset = Common::AlignUp(offset, segment_info.alignment);
         IR::Type remaining_types = segment_info.used_types;
@@ -1326,6 +1345,11 @@ void EmitContext::DefineFunctions() {
     if (True(info.readconst_types & Info::ReadConstType::Dynamic)) {
         LOG_DEBUG(Render_Recompiler, "Shader {:#x} uses dynamic ReadConst", info.pgm_hash);
         read_const_dynamic = DefineReadConst(true);
+    }
+    if (info.uses_ordered_count) {
+        for (auto [op, release] : info.ordered_count_permutations) {
+            DefineOrderedCountFunction(op, release);
+        }
     }
 }
 

@@ -3,11 +3,12 @@
 
 #include "common/logging/log.h"
 #include "core/libraries/error_codes.h"
+#include "core/libraries/kernel/memory.h"
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/vr_tracker/vr_tracker.h"
 #include "core/libraries/vr_tracker/vr_tracker_error.h"
-#include "core/memory.h"
+#include "core/memory/kernel.h"
 #include "video_core/amdgpu/liverpool.h"
 
 namespace Libraries::VrTracker {
@@ -381,7 +382,7 @@ s32 PS4_SYSV_ABI Func_9A6CDB2103664F8A() {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_B4D26B7D8B18DF06() {
+s32 PS4_SYSV_ABI sceVrTrackerRegisterDeviceFor4thDS4() {
     LOG_ERROR(Lib_VrTracker, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -517,7 +518,8 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("D6TJSfjTAk4", "libSceVrTracker", 1, "libSceVrTracker", Func_0FA4C949F8D3024E);
     LIB_FUNCTION("KFxq-AnEL34", "libSceVrTracker", 1, "libSceVrTracker", Func_285C6AFC09C42F7E);
     LIB_FUNCTION("mmzbIQNmT4o", "libSceVrTracker", 1, "libSceVrTracker", Func_9A6CDB2103664F8A);
-    LIB_FUNCTION("tNJrfYsY3wY", "libSceVrTracker", 1, "libSceVrTracker", Func_B4D26B7D8B18DF06);
+    LIB_FUNCTION("tNJrfYsY3wY", "libSceVrTracker", 1, "libSceVrTracker",
+                 sceVrTrackerRegisterDeviceFor4thDS4);
     LIB_FUNCTION("jGqEkPy0iLU", "libSceVrTrackerDeviceRejection", 1, "libSceVrTracker",
                  sceVrTrackerSetDeviceRejection);
     LIB_FUNCTION("ERmwvjmfN+c", "libSceVrTrackerGpuTest", 1, "libSceVrTracker",
