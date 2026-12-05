@@ -6,6 +6,7 @@ path = [
     "CMakeSettings.json",
     "CMakePresets.json",
     ".github/FUNDING.yml",
+    ".github/workflows/actions.lock",
     ".github/shadps4.png",
     ".gitmodules",
     "cmake/CMakeDarwinPresets.json",
