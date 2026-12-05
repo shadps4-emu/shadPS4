@@ -14,6 +14,7 @@
 #include "core/libraries/camera/camera.h"
 #include "core/libraries/companion/companion_httpd.h"
 #include "core/libraries/companion/companion_util.h"
+#include "core/libraries/composite/composite.h"
 #include "core/libraries/content_export/content_export.h"
 #include "core/libraries/disc_map/disc_map.h"
 #include "core/libraries/fiber/fiber.h"
@@ -117,19 +118,27 @@ static void RegisterAudio3d(Core::Loader::SymbolsResolver* sym) {
     }
 }
 
+static std::filesystem::path GetGameSpecificModulesPath() {
+    auto* game_info = Common::Singleton<Common::ElfInfo>::Instance();
+    const auto& sys_module_path = EmulatorSettings.GetSysModulesDir();
+    return sys_module_path / (game_info->GameSerial().empty() ? std::string_view("no_serial")
+                                                              : game_info->GameSerial());
+}
+
+bool IsCompositeHleEnabled() {
+    return !std::filesystem::exists(GetGameSpecificModulesPath() / "libSceComposite.sprx");
+}
+
 void InitHLELibs(Core::Loader::SymbolsResolver* sym) {
     LOG_INFO(Lib_Kernel, "Initializing HLE libraries");
 
-    auto* game_info = Common::Singleton<Common::ElfInfo>::Instance();
-    const auto& sys_module_path = EmulatorSettings.GetSysModulesDir();
-    const auto& game_specific_modules_path =
-        sys_module_path /
-        (game_info->GameSerial().empty() ? std::string_view("no_serial") : game_info->GameSerial());
+    const auto game_specific_modules_path = GetGameSpecificModulesPath();
     {
         constexpr auto ModulesToLoad = std::to_array<Core::SysModules>({
             {"libkernel.sprx", Libraries::Kernel::RegisterLib},
             {"libSceGnmDriver.sprx", Libraries::GnmDriver::RegisterLib},
             {"libSceVideoOut.sprx", Libraries::VideoOut::RegisterLib},
+            {"libSceComposite.sprx", Libraries::Composite::RegisterLib},
             {"libSceUserService.sprx", Libraries::UserService::RegisterLib},
             {"libSceSystemService.sprx", Libraries::SystemService::RegisterLib},
             {"libSceSysUtil.sprx", Libraries::SysUtil::RegisterLib},

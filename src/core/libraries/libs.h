@@ -21,5 +21,6 @@ void LinkSymbolImpl(Core::Loader::SymbolsResolver* sym, char const* nid, char co
 namespace Libraries {
 
 void InitHLELibs(Core::Loader::SymbolsResolver* sym);
+bool IsCompositeHleEnabled();
 
 } // namespace Libraries
