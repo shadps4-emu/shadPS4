@@ -163,6 +163,14 @@ static s32 LoadStartModuleChecked(const char* moduleFileName, u64 args, const vo
     LOG_INFO(Lib_Kernel, "called filename = {}, args = {}, flags = {:#x}", moduleFileName, args,
              flags);
 
+    if (std::filesystem::path(moduleFileName).filename() == "libSceComposite.sprx" &&
+        Libraries::IsCompositeHleEnabled()) {
+        if (pRes != nullptr) {
+            *pRes = ORBIS_OK;
+        }
+        return Core::CurProc().next_sysmodule_stub_handle++;
+    }
+
     s32 err = ORBIS_OK;
     const s32 handle = Core::CurProc().p_dynlib.LoadStartModule(moduleFileName, args, argp, pRes,
                                                                 &err, false, flags);
@@ -423,10 +431,12 @@ bool GuestExecutableExists(const std::string& path) {
         return false;
     }
     auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+    std::error_code ec;
     if (path.front() == '/') {
-        return mnt->Exists(path) || std::filesystem::exists(path);
+        return (mnt->Exists(path) && !mnt->IsDirectory(path)) ||
+               std::filesystem::is_regular_file(path, ec);
     }
-    return std::filesystem::exists(path);
+    return std::filesystem::is_regular_file(path, ec);
 }
 
 std::vector<std::string> CollectExecArgv(const std::string& fallback_arg0, char* const argv[]) {
@@ -488,17 +498,27 @@ s32 RunExecInProcess(const std::string& resolved_path, const std::vector<std::st
 } // namespace
 
 s32 SpawnGuestProcess(const std::string& guest_path, const std::vector<std::string>& args,
-                      s32 app_id, s32 process_type, s32* out_pid) {
-    if (!GuestExecutableExists(guest_path)) {
+                      s32 app_id, s32 process_type, s32* out_pid, std::string_view sandbox_root) {
+    std::string normalized_sandbox{sandbox_root};
+    while (normalized_sandbox.size() > 1 && normalized_sandbox.ends_with('/')) {
+        normalized_sandbox.pop_back();
+    }
+    const std::string check_path =
+        (!normalized_sandbox.empty() && !guest_path.empty() && guest_path.front() == '/')
+            ? (normalized_sandbox + guest_path)
+            : guest_path;
+    if (!GuestExecutableExists(check_path)) {
         return ORBIS_KERNEL_ERROR_ENOENT;
     }
     auto& parent = Core::CurProc();
     const s32 resolved_app_id = app_id != 0 ? app_id : parent.app_id;
     std::string proc_name = std::filesystem::path(guest_path).filename().string();
     auto child = Core::CreateProc(parent.pid, resolved_app_id, process_type, std::move(proc_name));
+    child->p_dynlib.is_system_proc = (process_type == ORBIS_KERNEL_PROCESS_TYPE_SYSTEM);
     child->p_dynlib.hle_symbols = Core::PrimaryProc().p_dynlib.hle_symbols;
     child->cusa_name =
         parent.cusa_name.empty() ? Common::ElfInfo::Instance().GameSerial() : parent.cusa_name;
+    child->sandbox_root = std::move(normalized_sandbox);
     child->compiled_sdk_version = parent.compiled_sdk_version;
 
     {

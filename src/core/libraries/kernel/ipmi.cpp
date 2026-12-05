@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -20,8 +22,12 @@
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/posix_error.h"
 #include "core/libraries/kernel/process.h"
+#include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/libs.h"
+#include "core/libraries/pad/pad.h"
+#include "core/libraries/system/userservice.h"
 #include "core/memory/dynlib.h"
+#include "input/controller.h"
 
 namespace Libraries::Kernel {
 
@@ -63,6 +69,42 @@ struct IpmiInvokeSyncArgs {
     s32* out_op_ret;
     u32 flags;
 };
+
+struct IpmiInvokeAsyncArgs {
+    u32 method_id;
+    u32 evf_index;
+    u64 evf_bits;
+    u32 num_in;
+    u32 pad;
+    const IpmiDataInfo* in_data;
+    u32* out_handle;
+    u32 mode;
+    u32 pad2;
+};
+static_assert(sizeof(IpmiInvokeAsyncArgs) == 0x30);
+
+struct IpmiAsyncRespondArgs {
+    u32 method_id;
+    u32 handle;
+    s32 op_ret;
+    u32 num_out;
+    const IpmiDataInfo* out_data;
+    u32 mode;
+    u32 pad;
+};
+static_assert(sizeof(IpmiAsyncRespondArgs) == 0x20);
+
+struct IpmiTryGetResultArgs {
+    u32 method_id;
+    u32 handle;
+    s32* out_op_ret;
+    u32 num_out;
+    u32 pad;
+    IpmiBufferInfo* out_buf;
+    u32 mode;
+    u32 pad2;
+};
+static_assert(sizeof(IpmiTryGetResultArgs) == 0x28);
 
 struct IpmiEventFlagWaitArgs {
     u32 index;
@@ -121,13 +163,45 @@ struct IpmiMsgTrySendArgs {
     u64 size;
 };
 
+struct IpmiReceivePacketArgs {
+    void* buf;
+    u64 buf_size;
+    void* out_info;
+    u64 try_flag;
+};
+
+struct IpmiPacketInfo {
+    u64 reserved;
+    u32 packet_type;
+    u32 session_kid;
+    void* event_handler;
+};
+
+struct IpmiShutdownArgs {
+    u32 flags;
+    u32 pad;
+    u64 arg1;
+    u64 arg2;
+};
+
+struct IpmiSyncRespondArgs {
+    s32 op_ret;
+    u32 num_out;
+    const IpmiBufferInfo* out_buf;
+    u32 mode;
+};
+
 struct IpmiPendingRequest {
-    u32 type;
-    u32 client_kid;
-    u32 method_id;
-    std::vector<std::vector<u8>> in_buffers;
-    std::vector<u64> out_capacities;
-    std::vector<std::vector<u8>> reply_buffers;
+    u32 type{};
+    u32 session_kid{};
+    s32 client_pid{};
+    std::vector<u8> packet_bytes;
+    std::vector<IpmiBufferInfo> client_out_bufs;
+    std::shared_ptr<struct IpmiServer> server;
+    std::shared_ptr<struct IpmiClient> client;
+    std::shared_ptr<struct IpmiSession> session;
+    std::mutex mutex;
+    std::condition_variable cv;
     s32 status{0};
     s32 op_ret{0};
     bool completed{false};
@@ -139,6 +213,8 @@ struct IpmiServer {
     std::string name;
     void* user_impl{};
     void* user_data{};
+    void* event_handler{};
+    bool copy_out_in{false};
     std::mutex mutex;
     std::condition_variable cv;
     bool shutdown{false};
@@ -153,6 +229,8 @@ struct IpmiClient {
     std::string service_name;
     void* user_impl{};
     void* user_data{};
+    std::array<u8, 0x150> kernel_config{};
+    bool has_config{false};
     std::shared_ptr<IpmiServer> server;
     std::shared_ptr<IpmiSession> session;
     IpmiSyncMethodHandler hle_handler;
@@ -163,6 +241,15 @@ struct IpmiClient {
     std::deque<IpmiMsg> msg_queue;
 };
 
+struct IpmiAsyncResult {
+    u32 handle{};
+    u32 evf_index{0xffffffffU};
+    u64 evf_bits{0};
+    bool completed{false};
+    s32 op_ret{0};
+    std::vector<std::vector<u8>> out_data;
+};
+
 struct IpmiSession {
     u32 kid{};
     void* user_impl{};
@@ -170,25 +257,138 @@ struct IpmiSession {
     s32 client_pid{};
     std::weak_ptr<IpmiServer> server;
     std::weak_ptr<IpmiClient> client;
+    std::deque<std::shared_ptr<IpmiPendingRequest>> pending_syncs;
+    u32 next_async_handle{1};
+    std::unordered_map<u32, IpmiAsyncResult> async_results;
 };
 
 std::mutex g_ipmi_mutex;
+std::condition_variable g_ipmi_server_reg_cv;
 u32 g_next_kid = 1;
 std::unordered_map<std::string, std::shared_ptr<IpmiServer>> g_servers_by_name;
 std::unordered_map<std::string, IpmiSyncMethodHandler> g_hle_handlers;
 std::unordered_map<u32, std::shared_ptr<IpmiServer>> g_servers;
 std::unordered_map<u32, std::shared_ptr<IpmiClient>> g_clients;
 std::unordered_map<u32, std::shared_ptr<IpmiSession>> g_sessions;
+std::unordered_map<u32, std::shared_ptr<IpmiPendingRequest>> g_pending_connects;
+thread_local std::weak_ptr<IpmiPendingRequest> t_dispatch_connect;
+thread_local std::weak_ptr<IpmiSession> t_last_created_session;
 
 u32 AllocKidLocked() {
     while (g_next_kid == 0 || g_servers.contains(g_next_kid) || g_clients.contains(g_next_kid) ||
-           g_sessions.contains(g_next_kid)) {
+           g_sessions.contains(g_next_kid) || g_pending_connects.contains(g_next_kid)) {
         ++g_next_kid;
         if (g_next_kid >= 0x40000000U) {
             g_next_kid = 1;
         }
     }
     return g_next_kid++;
+}
+
+void CancelPendingRequest(const std::shared_ptr<IpmiPendingRequest>& req, s32 err) {
+    if (!req) {
+        return;
+    }
+    {
+        std::scoped_lock lk{req->mutex};
+        req->status = err;
+        req->op_ret = err;
+        req->completed = true;
+    }
+    req->cv.notify_all();
+}
+
+void ShutdownServer(const std::shared_ptr<IpmiServer>& srv) {
+    std::deque<std::shared_ptr<IpmiPendingRequest>> cancelled;
+    {
+        std::scoped_lock slk{srv->mutex};
+        srv->shutdown = true;
+        cancelled.swap(srv->pending_packets);
+    }
+    srv->cv.notify_all();
+    for (const auto& req : cancelled) {
+        CancelPendingRequest(req, ORBIS_KERNEL_ERROR_ESRCH);
+    }
+}
+
+void BuildSyncPacket(const IpmiServer& srv, const IpmiSession& sess, s32 client_pid,
+                     const IpmiInvokeSyncArgs& req, std::shared_ptr<IpmiPendingRequest>& pkt) {
+    const bool legacy_void = (req.flags == 0 && req.num_in == 1 && req.num_out == 1);
+    const u32 base_type = legacy_void ? 0x51U : 0x41U;
+    pkt->type = srv.copy_out_in ? (base_type | 0x8000U) : base_type;
+    pkt->session_kid = sess.kid;
+
+    auto append_pod = [&](const auto& val) {
+        const auto* p = reinterpret_cast<const u8*>(&val);
+        pkt->packet_bytes.insert(pkt->packet_bytes.end(), p, p + sizeof(val));
+    };
+
+    const u64 sess_ptr = reinterpret_cast<u64>(sess.user_impl);
+    append_pod(sess_ptr);
+    append_pod(static_cast<u32>(client_pid));
+    append_pod(req.method_id);
+    append_pod(req.num_in);
+    append_pod(req.num_out);
+
+    for (u32 i = 0; i < req.num_in; ++i) {
+        const u32 sz = (req.in_data != nullptr && req.in_data[i].data != nullptr)
+                           ? static_cast<u32>(req.in_data[i].size)
+                           : 0U;
+        append_pod(sz);
+        if (sz > 0) {
+            const auto* src = static_cast<const u8*>(req.in_data[i].data);
+            pkt->packet_bytes.insert(pkt->packet_bytes.end(), src, src + sz);
+        }
+    }
+
+    for (u32 i = 0; i < req.num_out; ++i) {
+        const IpmiBufferInfo info = req.out_buf != nullptr ? req.out_buf[i] : IpmiBufferInfo{};
+        pkt->client_out_bufs.push_back(info);
+        const u32 cap = static_cast<u32>(info.capacity);
+        append_pod(cap);
+    }
+    if (srv.copy_out_in) {
+        for (const auto& info : pkt->client_out_bufs) {
+            const size_t cap = static_cast<size_t>(info.capacity);
+            if (cap == 0) {
+                continue;
+            }
+            if (info.data != nullptr) {
+                const auto* src = static_cast<const u8*>(info.data);
+                pkt->packet_bytes.insert(pkt->packet_bytes.end(), src, src + cap);
+            } else {
+                pkt->packet_bytes.resize(pkt->packet_bytes.size() + cap, 0);
+            }
+        }
+    }
+}
+
+void BuildAsyncPacket(const IpmiSession& sess, const IpmiInvokeAsyncArgs& req, u32 handle,
+                      std::shared_ptr<IpmiPendingRequest>& pkt) {
+    pkt->type = (req.mode == 0 && req.num_in == 1) ? 0x53U : 0x43U;
+    pkt->session_kid = sess.kid;
+
+    auto append_pod = [&](const auto& val) {
+        const auto* p = reinterpret_cast<const u8*>(&val);
+        pkt->packet_bytes.insert(pkt->packet_bytes.end(), p, p + sizeof(val));
+    };
+
+    const u64 sess_ptr = reinterpret_cast<u64>(sess.user_impl);
+    append_pod(sess_ptr);
+    append_pod(req.method_id);
+    append_pod(handle);
+    append_pod(req.num_in);
+
+    for (u32 i = 0; i < req.num_in; ++i) {
+        const u32 sz = (req.in_data != nullptr && req.in_data[i].data != nullptr)
+                           ? static_cast<u32>(req.in_data[i].size)
+                           : 0U;
+        append_pod(sz);
+        if (sz > 0) {
+            const auto* src = static_cast<const u8*>(req.in_data[i].data);
+            pkt->packet_bytes.insert(pkt->packet_bytes.end(), src, src + sz);
+        }
+    }
 }
 
 s32 WriteName32(void* dst, u64 dst_size, const std::string& name) {
@@ -235,11 +435,22 @@ s32 PS4_SYSV_ABI ipmimgr_call(u32 op, u32 kid, s32* out_ret, void* args, u64 arg
         srv->name = req->service_name;
         srv->user_impl = req->user_impl;
         if (req->config != nullptr) {
-            // user_data sits at +0x28 in libSceIpmi's 0x38-byte ServerKernelConfig.
-            std::memcpy(&srv->user_data, static_cast<const u8*>(req->config) + 0x28, sizeof(void*));
+            u64 cfg_size = 0;
+            std::memcpy(&cfg_size, req->config, sizeof(cfg_size));
+            // ServerKernelConfig: +0x18 multi_thread, +0x1c copy_out_in, +0x28 user_data, +0x30
+            // event_handler.
+            const auto* cfg_bytes = static_cast<const u8*>(req->config);
+            if (cfg_size >= 0x38) {
+                u32 copy_flag = 0;
+                std::memcpy(&copy_flag, cfg_bytes + 0x1c, sizeof(copy_flag));
+                srv->copy_out_in = (copy_flag != 0);
+                std::memcpy(&srv->user_data, cfg_bytes + 0x28, sizeof(void*));
+                std::memcpy(&srv->event_handler, cfg_bytes + 0x30, sizeof(void*));
+            }
         }
         g_servers.emplace(srv->kid, srv);
         g_servers_by_name.emplace(srv->name, srv);
+        g_ipmi_server_reg_cv.notify_all();
         *out_ret = static_cast<s32>(srv->kid);
         LOG_INFO(Lib_Kernel, "IPMI server created: '{}' (kid={:#x})", srv->name, srv->kid);
         return 0;
@@ -256,11 +467,7 @@ s32 PS4_SYSV_ABI ipmimgr_call(u32 op, u32 kid, s32* out_ret, void* args, u64 arg
             g_servers_by_name.erase(srv->name);
             g_servers.erase(it);
         }
-        {
-            std::scoped_lock slk{srv->mutex};
-            srv->shutdown = true;
-        }
-        srv->cv.notify_all();
+        ShutdownServer(srv);
         *out_ret = 0;
         return 0;
     }
@@ -279,6 +486,12 @@ s32 PS4_SYSV_ABI ipmimgr_call(u32 op, u32 kid, s32* out_ret, void* args, u64 arg
         cli->service_name = req->service_name;
         cli->user_impl = req->user_impl;
         if (req->config != nullptr) {
+            u64 cfg_size = 0;
+            std::memcpy(&cfg_size, req->config, sizeof(cfg_size));
+            if (cfg_size >= cli->kernel_config.size()) {
+                std::memcpy(cli->kernel_config.data(), req->config, cli->kernel_config.size());
+                cli->has_config = true;
+            }
             // user_data sits at +0x148 in libSceIpmi's 0x150-byte ClientKernelConfig.
             std::memcpy(&cli->user_data, static_cast<const u8*>(req->config) + 0x148,
                         sizeof(void*));
@@ -304,19 +517,185 @@ s32 PS4_SYSV_ABI ipmimgr_call(u32 op, u32 kid, s32* out_ret, void* args, u64 arg
         std::scoped_lock lk{g_ipmi_mutex};
         auto sess = std::make_shared<IpmiSession>();
         sess->kid = AllocKidLocked();
-        sess->client_pid = Core::CurProc().pid;
+        if (const auto pending = t_dispatch_connect.lock()) {
+            sess->server = pending->server;
+            sess->client = pending->client;
+            sess->client_pid = pending->client_pid;
+        } else {
+            sess->client_pid = Core::CurProc().pid;
+        }
         sess->user_impl = req->user_impl;
         if (req->config != nullptr) {
             sess->user_data = reinterpret_cast<void*>(req->config[1]);
         }
         g_sessions.emplace(sess->kid, sess);
+        t_last_created_session = sess;
         *out_ret = static_cast<s32>(sess->kid);
         return 0;
     }
     case 0x005: { // Destroy session
-        std::scoped_lock lk{g_ipmi_mutex};
-        if (g_sessions.erase(kid) == 0) {
-            return SetPosixErr(POSIX_ESRCH);
+        std::shared_ptr<IpmiSession> sess;
+        {
+            std::scoped_lock lk{g_ipmi_mutex};
+            const auto it = g_sessions.find(kid);
+            if (it == g_sessions.end()) {
+                return SetPosixErr(POSIX_ESRCH);
+            }
+            sess = std::move(it->second);
+            g_sessions.erase(it);
+        }
+        for (const auto& sync : sess->pending_syncs) {
+            CancelPendingRequest(sync, ORBIS_KERNEL_ERROR_ESRCH);
+        }
+        *out_ret = 0;
+        return 0;
+    }
+    case 0x201: { // Server receivePacket
+        if (args == nullptr || args_size < sizeof(IpmiReceivePacketArgs)) {
+            return SetPosixErr(POSIX_EINVAL);
+        }
+        const auto* req = static_cast<const IpmiReceivePacketArgs*>(args);
+        if (req->out_info == nullptr) {
+            return SetPosixErr(POSIX_EFAULT);
+        }
+        std::shared_ptr<IpmiServer> srv;
+        {
+            std::scoped_lock lk{g_ipmi_mutex};
+            const auto it = g_servers.find(kid);
+            if (it == g_servers.end()) {
+                return SetPosixErr(POSIX_ESRCH);
+            }
+            srv = it->second;
+        }
+        std::shared_ptr<IpmiPendingRequest> pkt;
+        {
+            std::unique_lock slk{srv->mutex};
+            if (req->try_flag != 0) {
+                if (srv->shutdown) {
+                    *out_ret = ORBIS_KERNEL_ERROR_EINTR;
+                    return 0;
+                }
+                if (srv->pending_packets.empty()) {
+                    return SetPosixErr(POSIX_EAGAIN);
+                }
+            } else {
+                srv->cv.wait(slk, [&] { return srv->shutdown || !srv->pending_packets.empty(); });
+                if (srv->shutdown && srv->pending_packets.empty()) {
+                    *out_ret = ORBIS_KERNEL_ERROR_EINTR;
+                    return 0;
+                }
+            }
+            pkt = std::move(srv->pending_packets.front());
+            srv->pending_packets.pop_front();
+        }
+        if (pkt->type == 1) {
+            t_dispatch_connect = pkt;
+        }
+        if (pkt->packet_bytes.size() > req->buf_size ||
+            (!pkt->packet_bytes.empty() && req->buf == nullptr)) {
+            CancelPendingRequest(pkt, ORBIS_KERNEL_ERROR_ENOMEM);
+            return SetPosixErr(POSIX_ENOMEM);
+        }
+        if (!pkt->packet_bytes.empty()) {
+            std::memcpy(req->buf, pkt->packet_bytes.data(), pkt->packet_bytes.size());
+        }
+        IpmiPacketInfo info{};
+        info.reserved = pkt->packet_bytes.size();
+        info.packet_type = pkt->type;
+        info.session_kid = pkt->session_kid;
+        info.event_handler = srv->event_handler;
+        std::memcpy(req->out_info, &info, sizeof(info));
+        *out_ret = 0;
+        return 0;
+    }
+    case 0x202: { // Server shutdownDispatcher
+        std::shared_ptr<IpmiServer> srv;
+        {
+            std::scoped_lock lk{g_ipmi_mutex};
+            const auto it = g_servers.find(kid);
+            if (it == g_servers.end()) {
+                return SetPosixErr(POSIX_ESRCH);
+            }
+            srv = it->second;
+        }
+        ShutdownServer(srv);
+        *out_ret = 0;
+        return 0;
+    }
+    case 0x212: { // Server finish CreateSession
+        if (args == nullptr || args_size < sizeof(s32)) {
+            return SetPosixErr(POSIX_EINVAL);
+        }
+        const s32 status = *static_cast<const s32*>(args);
+        std::shared_ptr<IpmiPendingRequest> pending;
+        std::shared_ptr<IpmiSession> sess;
+        {
+            std::scoped_lock lk{g_ipmi_mutex};
+            const auto it = g_pending_connects.find(kid);
+            if (it == g_pending_connects.end()) {
+                return SetPosixErr(POSIX_ESRCH);
+            }
+            pending = std::move(it->second);
+            g_pending_connects.erase(it);
+            if (status == 0) {
+                sess = t_last_created_session.lock();
+                if (sess) {
+                    sess->server = pending->server;
+                    sess->client = pending->client;
+                    sess->client_pid = pending->client_pid;
+                }
+            }
+            t_last_created_session.reset();
+            t_dispatch_connect.reset();
+        }
+        {
+            std::scoped_lock plk{pending->mutex};
+            pending->session = std::move(sess);
+            pending->status = status;
+            pending->completed = true;
+        }
+        pending->cv.notify_all();
+        *out_ret = 0;
+        return 0;
+    }
+    case 0x222:   // Server ack SessionKilled
+    case 0x444: { // Server finish sync method dispatch
+        *out_ret = 0;
+        return 0;
+    }
+    case 0x232: { // Session respondToSyncMethodRequest
+        if (args == nullptr || args_size < sizeof(IpmiSyncRespondArgs)) {
+            return SetPosixErr(POSIX_EINVAL);
+        }
+        const auto* req = static_cast<const IpmiSyncRespondArgs*>(args);
+        std::shared_ptr<IpmiPendingRequest> sync;
+        {
+            std::scoped_lock lk{g_ipmi_mutex};
+            const auto it = g_sessions.find(kid);
+            if (it == g_sessions.end()) {
+                return SetPosixErr(POSIX_ESRCH);
+            }
+            if (!it->second->pending_syncs.empty()) {
+                sync = std::move(it->second->pending_syncs.front());
+                it->second->pending_syncs.pop_front();
+            }
+        }
+        if (sync) {
+            for (u32 i = 0; i < req->num_out && i < sync->client_out_bufs.size(); ++i) {
+                auto& dst = sync->client_out_bufs[i];
+                const auto& src = req->out_buf[i];
+                const u64 copy_size = std::min<u64>(src.out_size, dst.capacity);
+                if (copy_size > 0 && dst.data != nullptr && src.data != nullptr) {
+                    std::memcpy(dst.data, src.data, copy_size);
+                }
+                dst.out_size = copy_size;
+            }
+            {
+                std::scoped_lock slk{sync->mutex};
+                sync->op_ret = req->op_ret;
+                sync->completed = true;
+            }
+            sync->cv.notify_all();
         }
         *out_ret = 0;
         return 0;
@@ -353,9 +732,69 @@ s32 PS4_SYSV_ABI ipmimgr_call(u32 op, u32 kid, s32* out_ret, void* args, u64 arg
                         cli->service_name);
             return SetPosixErr(POSIX_ENOENT);
         }
+        std::shared_ptr<IpmiSession> sess;
+        if (srv) {
+            auto pending = std::make_shared<IpmiPendingRequest>();
+            const u32 ud_size = (req->user_data != nullptr && req->user_data_size > 0)
+                                    ? static_cast<u32>(req->user_data_size)
+                                    : 0U;
+            pending->type = 1;
+            pending->client_pid = Core::CurProc().pid;
+            pending->server = srv;
+            pending->client = cli;
+            pending->packet_bytes.assign(0x154 + ud_size, 0);
+            // SessionImpl::Config expected by libSceIpmi ServerImpl for packet type 1.
+            std::memcpy(pending->packet_bytes.data(), &pending->client_pid, sizeof(s32));
+            if (cli->has_config) {
+                std::memcpy(pending->packet_bytes.data() + 0x08, cli->kernel_config.data() + 0x08,
+                            0x38);
+                u32 num_msg_queue = 0;
+                std::memcpy(&num_msg_queue, cli->kernel_config.data() + 0x140,
+                            sizeof(num_msg_queue));
+                const u32 capped_nq = std::min<u32>(num_msg_queue, 31U);
+                std::memcpy(pending->packet_bytes.data() + 0x40, &capped_nq, sizeof(capped_nq));
+                if (capped_nq > 0) {
+                    std::memcpy(pending->packet_bytes.data() + 0x48,
+                                cli->kernel_config.data() + 0x40,
+                                static_cast<u64>(capped_nq) * sizeof(u64));
+                }
+            }
+            std::memcpy(pending->packet_bytes.data() + 0x150, &ud_size, sizeof(ud_size));
+            if (ud_size > 0) {
+                std::memcpy(pending->packet_bytes.data() + 0x154, req->user_data, ud_size);
+            }
+            {
+                std::scoped_lock lk{g_ipmi_mutex};
+                pending->session_kid = AllocKidLocked();
+                g_pending_connects.emplace(pending->session_kid, pending);
+            }
+            {
+                std::scoped_lock slk{srv->mutex};
+                if (srv->shutdown) {
+                    std::scoped_lock lk{g_ipmi_mutex};
+                    g_pending_connects.erase(pending->session_kid);
+                    return SetPosixErr(POSIX_ENOENT);
+                }
+                srv->pending_packets.push_back(pending);
+            }
+            srv->cv.notify_one();
+            {
+                std::unique_lock plk{pending->mutex};
+                pending->cv.wait(plk, [&] { return pending->completed; });
+            }
+            if (pending->status != 0 || !pending->session) {
+                if (req->out_status != nullptr) {
+                    *req->out_status = pending->status;
+                }
+                *out_ret = pending->status != 0 ? pending->status : ORBIS_KERNEL_ERROR_ECONNREFUSED;
+                return 0;
+            }
+            sess = std::move(pending->session);
+        }
         {
             std::scoped_lock clk{cli->mutex};
             cli->server = srv;
+            cli->session = std::move(sess);
             cli->hle_handler = std::move(hle);
             cli->connected = true;
         }
@@ -381,11 +820,29 @@ s32 PS4_SYSV_ABI ipmimgr_call(u32 op, u32 kid, s32* out_ret, void* args, u64 arg
                 *out_status = 0;
             }
         }
+        std::shared_ptr<IpmiServer> srv;
+        std::shared_ptr<IpmiSession> sess;
         {
             std::scoped_lock clk{cli->mutex};
+            srv = std::move(cli->server);
+            sess = std::move(cli->session);
             cli->connected = false;
-            cli->server.reset();
             cli->hle_handler = nullptr;
+        }
+        if (srv && sess) {
+            auto pkt = std::make_shared<IpmiPendingRequest>();
+            pkt->type = 3;
+            pkt->session_kid = sess->kid;
+            const u64 sess_ptr = reinterpret_cast<u64>(sess->user_impl);
+            pkt->packet_bytes.resize(sizeof(sess_ptr));
+            std::memcpy(pkt->packet_bytes.data(), &sess_ptr, sizeof(sess_ptr));
+            {
+                std::scoped_lock slk{srv->mutex};
+                if (!srv->shutdown) {
+                    srv->pending_packets.push_back(std::move(pkt));
+                    srv->cv.notify_one();
+                }
+            }
         }
         *out_ret = 0;
         return 0;
@@ -431,9 +888,201 @@ s32 PS4_SYSV_ABI ipmimgr_call(u32 op, u32 kid, s32* out_ret, void* args, u64 arg
             *out_ret = cli->hle_handler(req->method_id, in_span, out_span, req->out_op_ret);
             return 0;
         }
+        std::shared_ptr<IpmiServer> srv;
+        std::shared_ptr<IpmiSession> sess;
+        {
+            std::scoped_lock clk{cli->mutex};
+            srv = cli->server;
+            sess = cli->session;
+        }
+        if (srv && sess) {
+            auto sync = std::make_shared<IpmiPendingRequest>();
+            BuildSyncPacket(*srv, *sess, Core::CurProc().pid, *req, sync);
+            {
+                std::scoped_lock lk{g_ipmi_mutex};
+                sess->pending_syncs.push_back(sync);
+            }
+            {
+                std::scoped_lock slk{srv->mutex};
+                if (srv->shutdown) {
+                    std::scoped_lock lk{g_ipmi_mutex};
+                    std::erase(sess->pending_syncs, sync);
+                    return SetPosixErr(POSIX_ESRCH);
+                }
+                srv->pending_packets.push_back(sync);
+            }
+            srv->cv.notify_one();
+            {
+                std::unique_lock slk{sync->mutex};
+                sync->cv.wait(slk, [&] { return sync->completed; });
+            }
+            if (req->out_buf != nullptr) {
+                for (u32 i = 0; i < req->num_out && i < sync->client_out_bufs.size(); ++i) {
+                    req->out_buf[i].out_size = sync->client_out_bufs[i].out_size;
+                }
+            }
+            if (req->out_op_ret != nullptr) {
+                *req->out_op_ret = sync->op_ret;
+            }
+            *out_ret = 0;
+            return 0;
+        }
         LOG_WARNING(Lib_Kernel, "IPMI invokeSyncMethod({}, {:#x}) has no handler",
                     cli->service_name, req->method_id);
         return SetPosixErr(POSIX_ENOSYS);
+    }
+    case 0x241: { // Client invokeAsyncMethod
+        if (args == nullptr || args_size < sizeof(IpmiInvokeAsyncArgs)) {
+            return SetPosixErr(POSIX_EINVAL);
+        }
+        const auto* req = static_cast<const IpmiInvokeAsyncArgs*>(args);
+        std::shared_ptr<IpmiClient> cli;
+        {
+            std::scoped_lock lk{g_ipmi_mutex};
+            const auto it = g_clients.find(kid);
+            if (it == g_clients.end()) {
+                return SetPosixErr(POSIX_ESRCH);
+            }
+            cli = it->second;
+        }
+        if (!cli->connected) {
+            return SetPosixErr(POSIX_ENOTCONN);
+        }
+        std::shared_ptr<IpmiServer> srv;
+        std::shared_ptr<IpmiSession> sess;
+        {
+            std::scoped_lock clk{cli->mutex};
+            srv = cli->server;
+            sess = cli->session;
+        }
+        if (srv && sess) {
+            u32 handle = 0;
+            {
+                std::scoped_lock lk{g_ipmi_mutex};
+                handle = sess->next_async_handle++;
+                sess->async_results.emplace(handle,
+                                            IpmiAsyncResult{handle, req->evf_index, req->evf_bits});
+            }
+            auto pkt = std::make_shared<IpmiPendingRequest>();
+            BuildAsyncPacket(*sess, *req, handle, pkt);
+            {
+                std::scoped_lock slk{srv->mutex};
+                if (srv->shutdown) {
+                    std::scoped_lock lk{g_ipmi_mutex};
+                    sess->async_results.erase(handle);
+                    return SetPosixErr(POSIX_ESRCH);
+                }
+                srv->pending_packets.push_back(pkt);
+            }
+            srv->cv.notify_one();
+            if (req->out_handle != nullptr) {
+                *req->out_handle = handle;
+            }
+            *out_ret = 0;
+            return 0;
+        }
+        LOG_WARNING(Lib_Kernel, "IPMI invokeAsyncMethod({}, {:#x}) has no guest server",
+                    cli->service_name, req->method_id);
+        return SetPosixErr(POSIX_ENOSYS);
+    }
+    case 0x242: { // Session respondToAsyncMethodRequest
+        if (args == nullptr || args_size < sizeof(IpmiAsyncRespondArgs)) {
+            return SetPosixErr(POSIX_EINVAL);
+        }
+        const auto* req = static_cast<const IpmiAsyncRespondArgs*>(args);
+        std::shared_ptr<IpmiClient> cli;
+        u32 evf_index = 0xffffffffU;
+        u64 evf_bits = 0;
+        {
+            std::scoped_lock lk{g_ipmi_mutex};
+            const auto sit = g_sessions.find(kid);
+            if (sit == g_sessions.end()) {
+                return SetPosixErr(POSIX_ESRCH);
+            }
+            auto& sess = *sit->second;
+            const auto ait = sess.async_results.find(req->handle);
+            if (ait == sess.async_results.end()) {
+                return SetPosixErr(POSIX_EINVAL);
+            }
+            auto& res = ait->second;
+            res.op_ret = req->op_ret;
+            res.out_data.resize(req->num_out);
+            for (u32 i = 0; i < req->num_out; ++i) {
+                if (req->out_data != nullptr && req->out_data[i].data != nullptr &&
+                    req->out_data[i].size > 0) {
+                    const auto* bytes = static_cast<const u8*>(req->out_data[i].data);
+                    res.out_data[i].assign(bytes, bytes + req->out_data[i].size);
+                }
+            }
+            res.completed = true;
+            evf_index = res.evf_index;
+            evf_bits = res.evf_bits;
+            cli = sess.client.lock();
+        }
+        if (cli && evf_index < 8 && evf_bits != 0) {
+            {
+                std::scoped_lock clk{cli->mutex};
+                cli->event_flags[evf_index] |= evf_bits;
+            }
+            cli->ev_cv.notify_all();
+        }
+        *out_ret = 0;
+        return 0;
+    }
+    case 0x243: { // Client tryGetResult
+        if (args == nullptr || args_size < sizeof(IpmiTryGetResultArgs)) {
+            return SetPosixErr(POSIX_EINVAL);
+        }
+        const auto* req = static_cast<const IpmiTryGetResultArgs*>(args);
+        std::shared_ptr<IpmiClient> cli;
+        {
+            std::scoped_lock lk{g_ipmi_mutex};
+            const auto it = g_clients.find(kid);
+            if (it == g_clients.end()) {
+                return SetPosixErr(POSIX_ESRCH);
+            }
+            cli = it->second;
+        }
+        std::shared_ptr<IpmiSession> sess;
+        {
+            std::scoped_lock clk{cli->mutex};
+            if (!cli->connected || !cli->session) {
+                return SetPosixErr(POSIX_ENOTCONN);
+            }
+            sess = cli->session;
+        }
+        IpmiAsyncResult res;
+        {
+            std::scoped_lock lk{g_ipmi_mutex};
+            const auto ait = sess->async_results.find(req->handle);
+            if (ait == sess->async_results.end()) {
+                return SetPosixErr(POSIX_EINVAL);
+            }
+            if (!ait->second.completed) {
+                return SetPosixErr(POSIX_EBUSY);
+            }
+            res = std::move(ait->second);
+            sess->async_results.erase(ait);
+        }
+        if (req->out_op_ret != nullptr) {
+            *req->out_op_ret = res.op_ret;
+        }
+        if (req->out_buf != nullptr) {
+            for (u32 i = 0; i < req->num_out; ++i) {
+                auto& dst = req->out_buf[i];
+                if (i < res.out_data.size()) {
+                    const u64 copy_size = std::min<u64>(res.out_data[i].size(), dst.capacity);
+                    if (copy_size > 0 && dst.data != nullptr) {
+                        std::memcpy(dst.data, res.out_data[i].data(), copy_size);
+                    }
+                    dst.out_size = copy_size;
+                } else {
+                    dst.out_size = 0;
+                }
+            }
+        }
+        *out_ret = 0;
+        return 0;
     }
     case 0x466: { // Server getUserData
         if (args == nullptr || args_size < sizeof(void**)) {
@@ -511,10 +1160,10 @@ s32 PS4_SYSV_ABI ipmimgr_call(u32 op, u32 kid, s32* out_ret, void* args, u64 arg
         return 0;
     }
     case 0x464: { // Session isPeerPrivileged
-        if (args == nullptr || args_size < sizeof(bool*)) {
+        if (args == nullptr || args_size < sizeof(s32*)) {
             return SetPosixErr(POSIX_EINVAL);
         }
-        **static_cast<bool**>(args) = true;
+        **static_cast<s32**>(args) = 1;
         *out_ret = 0;
         return 0;
     }
@@ -771,6 +1420,8 @@ std::mutex g_syscore_canvas_mutex;
 std::unordered_map<u64, u32> g_syscore_canvas_handles;
 std::mutex g_mbus_mutex;
 std::unordered_map<s32, bool> g_mbus_event_observers;
+std::unordered_map<s32, u32> g_mbus_scratch_event_masks;
+u32 g_mbus_auto_login_mode = 0;
 
 constexpr u64 CanvasKey(s32 pid, u16 index) {
     return (static_cast<u64>(static_cast<u32>(pid)) << 16) | index;
@@ -843,6 +1494,8 @@ s32 LookupCanvasByPid(s32 pid, u16 index, std::span<IpmiBufferInfo> out_buf) {
 void CleanupProcessIpmi(s32 pid) {
     std::vector<std::shared_ptr<IpmiServer>> closed_servers;
     std::vector<std::shared_ptr<IpmiClient>> closed_clients;
+    std::vector<std::shared_ptr<IpmiSession>> closed_sessions;
+    std::vector<std::shared_ptr<IpmiPendingRequest>> cancelled_connects;
     {
         std::scoped_lock lk{g_ipmi_mutex};
         for (auto it = g_servers.begin(); it != g_servers.end();) {
@@ -863,19 +1516,34 @@ void CleanupProcessIpmi(s32 pid) {
             }
         }
         for (auto it = g_sessions.begin(); it != g_sessions.end();) {
-            if (it->second->client_pid == pid) {
+            auto srv = it->second->server.lock();
+            if (it->second->client_pid == pid || (srv && srv->owner_pid == pid)) {
+                closed_sessions.push_back(std::move(it->second));
                 it = g_sessions.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (auto it = g_pending_connects.begin(); it != g_pending_connects.end();) {
+            if (it->second->client_pid == pid ||
+                (it->second->server && it->second->server->owner_pid == pid)) {
+                cancelled_connects.push_back(std::move(it->second));
+                it = g_pending_connects.erase(it);
             } else {
                 ++it;
             }
         }
     }
     for (auto& srv : closed_servers) {
-        {
-            std::scoped_lock slk{srv->mutex};
-            srv->shutdown = true;
+        ShutdownServer(srv);
+    }
+    for (auto& sess : closed_sessions) {
+        for (const auto& sync : sess->pending_syncs) {
+            CancelPendingRequest(sync, ORBIS_KERNEL_ERROR_ESRCH);
         }
-        srv->cv.notify_all();
+    }
+    for (auto& pending : cancelled_connects) {
+        CancelPendingRequest(pending, ORBIS_KERNEL_ERROR_ESRCH);
     }
     for (auto& cli : closed_clients) {
         {
@@ -894,11 +1562,18 @@ void CleanupProcessIpmi(s32 pid) {
     {
         std::scoped_lock lk{g_mbus_mutex};
         g_mbus_event_observers.erase(pid);
+        g_mbus_scratch_event_masks.erase(pid);
     }
 }
 
 void RegisterIpmi(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("Hk7iHmGxB18", "libkernel", 1, "libkernel", ipmimgr_call);
+
+    static std::once_flag syscore_sema_once;
+    std::call_once(syscore_sema_once, [] {
+        u64 syscore_sema = 0;
+        sceKernelCreateSema(&syscore_sema, "SceSysCoreEventSemaphore", 0x100, 0, 1024, nullptr);
+    });
 
     RegisterIpmiServiceHandler(
         "SceSysCoreApp",
@@ -957,8 +1632,12 @@ void RegisterIpmi(Core::Loader::SymbolsResolver* sym) {
                     args = UnpackNulStrings(in_data[2].data, argv_bytes);
                 }
                 s32 child_pid = 0;
-                const s32 spawn_ret = SpawnGuestProcess(
-                    path, args, hdr.app_id, ORBIS_KERNEL_PROCESS_TYPE_MINI_APP, &child_pid);
+                const auto app_proc = Core::FindProcByAppId(hdr.app_id);
+                const std::string_view sandbox_root =
+                    app_proc ? std::string_view{app_proc->sandbox_root} : std::string_view{};
+                const s32 spawn_ret =
+                    SpawnGuestProcess(path, args, hdr.app_id, ORBIS_KERNEL_PROCESS_TYPE_MINI_APP,
+                                      &child_pid, sandbox_root);
                 if (spawn_ret != ORBIS_OK) {
                     return SetOpRet(out_op_ret, spawn_ret);
                 }
@@ -1057,8 +1736,9 @@ void RegisterIpmi(Core::Loader::SymbolsResolver* sym) {
         [](u32 method_id, std::span<const IpmiDataInfo> in_data, std::span<IpmiBufferInfo> out_buf,
            s32* out_op_ret) -> s32 {
             switch (method_id) {
-            case 0xaa120000: { // sceApplicationSpawnDaemon
-                struct SpawnDaemonHeader {
+            case 0xaa120000: { // sceApplicationSpawnAndSetAllFocus / SpawnDaemon /
+                               // SpawnCommonDialog
+                struct SpawnHeader {
                     s32 mode;
                     u32 pad;
                     u64 param;
@@ -1069,42 +1749,113 @@ void RegisterIpmi(Core::Loader::SymbolsResolver* sym) {
                 }
                 const std::string str1 = ReadInString(in_data, 1);
                 const std::string str2 = ReadInString(in_data, 2);
-                auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
-                std::string exe_path;
-                for (const auto& candidate : {str1, str2}) {
-                    if (!candidate.empty() &&
-                        ((candidate.front() == '/' && mnt->Exists(candidate)) ||
-                         std::filesystem::exists(candidate))) {
-                        exe_path = candidate;
-                        break;
-                    }
-                }
-                if (exe_path.empty()) {
-                    return SetOpRet(out_op_ret, ORBIS_KERNEL_ERROR_ENOENT);
-                }
+                const std::string str4 = ReadInString(in_data, 4);
                 std::vector<std::string> args;
                 if (in_data.size() > 3) {
                     const u64 argv_bytes = std::min<u64>(
                         in_data[3].size, hdr.args_len > 0 ? static_cast<u64>(hdr.args_len) : 0);
                     args = UnpackNulStrings(in_data[3].data, argv_bytes);
                 }
-                static std::atomic<s32> s_next_daemon_app_id{0x60000002};
-                const s32 daemon_app_id = s_next_daemon_app_id.fetch_add(1);
+                auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+                const auto is_regular_file = [&](const std::string& p) {
+                    if (p.empty()) {
+                        return false;
+                    }
+                    std::error_code ec;
+                    if (p.front() == '/' && mnt->Exists(p)) {
+                        return !mnt->IsDirectory(p);
+                    }
+                    return std::filesystem::is_regular_file(p, ec);
+                };
+                const auto is_dir = [&](const std::string& p) {
+                    if (p.empty()) {
+                        return false;
+                    }
+                    std::error_code ec;
+                    if (p.front() == '/' && mnt->IsDirectory(p)) {
+                        return true;
+                    }
+                    return std::filesystem::is_directory(p, ec);
+                };
+
+                std::string sandbox_root;
+                std::string exe_path;
+                const std::string arg0 = args.empty() ? std::string{} : args.front();
+                const auto find_in_sandbox = [&](const std::string& root,
+                                                 std::initializer_list<std::string_view> rels) {
+                    sandbox_root = root;
+                    while (sandbox_root.size() > 1 && sandbox_root.ends_with('/')) {
+                        sandbox_root.pop_back();
+                    }
+                    for (const std::string_view candidate : rels) {
+                        if (candidate.empty()) {
+                            continue;
+                        }
+                        const std::string in_sandbox = candidate.front() == '/'
+                                                           ? std::string(candidate)
+                                                           : ("/" + std::string(candidate));
+                        if (is_regular_file(sandbox_root + in_sandbox)) {
+                            exe_path = in_sandbox;
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+                if (is_dir(str2)) {
+                    find_in_sandbox(str2, {str1, arg0, str4});
+                } else if (is_dir(str1)) {
+                    find_in_sandbox(str1, {str2, str4, arg0});
+                }
+                if (exe_path.empty()) {
+                    for (const auto& candidate : {str1, str2, str4, arg0}) {
+                        if (is_regular_file(candidate)) {
+                            exe_path = candidate;
+                            break;
+                        }
+                    }
+                }
+                if (exe_path.empty()) {
+                    LOG_ERROR(Lib_Kernel,
+                              "IPMI 0xaa120000 ENOENT: mode={}, param={:#x}, str1='{}', str2='{}', "
+                              "str4='{}', arg0='{}', argc={}",
+                              hdr.mode, hdr.param, str1, str2, str4, arg0, args.size());
+                    return SetOpRet(out_op_ret, ORBIS_KERNEL_ERROR_ENOENT);
+                }
+                LOG_INFO(Lib_Kernel,
+                         "IPMI 0xaa120000 spawn: mode={}, exe='{}', sandbox='{}', str2='{}', "
+                         "str4='{}', argc={}",
+                         hdr.mode, exe_path, sandbox_root, str2, str4, args.size());
+                // libSceSysCore spawn modes: 0=BigApp, 1=MiniApp, 2/3=Daemon, 4/6/7=Dialog,
+                // 5=ShellUI.
+                const s32 process_type = (hdr.mode == 2 || hdr.mode == 3 || hdr.mode == 5)
+                                             ? ORBIS_KERNEL_PROCESS_TYPE_SYSTEM
+                                             : (hdr.mode == 0 ? ORBIS_KERNEL_PROCESS_TYPE_BIG_APP
+                                                              : ORBIS_KERNEL_PROCESS_TYPE_MINI_APP);
+                static std::atomic<s32> s_next_spawn_app_id{0x60000002};
+                const s32 spawn_app_id = s_next_spawn_app_id.fetch_add(1);
                 s32 child_pid = 0;
-                const s32 spawn_ret = SpawnGuestProcess(
-                    exe_path, args, daemon_app_id, ORBIS_KERNEL_PROCESS_TYPE_SYSTEM, &child_pid);
+                const s32 spawn_ret = SpawnGuestProcess(exe_path, args, spawn_app_id, process_type,
+                                                        &child_pid, sandbox_root);
                 if (spawn_ret != ORBIS_OK) {
                     return SetOpRet(out_op_ret, spawn_ret);
                 }
-                WriteOut(out_buf, 0, daemon_app_id);
+                WriteOut(out_buf, 0, spawn_app_id);
                 return SetOpRet(out_op_ret, ORBIS_OK);
             }
             case 0xaa120009: { // sceApplicationGetShellCoreAppId
-                return SetOpRet(out_op_ret, WriteOut(out_buf, 0, Core::PrimaryProc().app_id)
+                s32 shellcore_app_id = Core::PrimaryProc().app_id;
+                for (const auto& proc : Core::ListProcs()) {
+                    if (proc && !proc->exited && proc->process_name.ends_with("SceShellCore.elf")) {
+                        shellcore_app_id = proc->app_id;
+                        break;
+                    }
+                }
+                return SetOpRet(out_op_ret, WriteOut(out_buf, 0, shellcore_app_id)
                                                 ? ORBIS_OK
                                                 : ORBIS_KERNEL_ERROR_EINVAL);
             }
             case 0xaa12000a:   // sceApplicationSetApplicationFocus
+            case 0xaa12000b:   // sceApplicationSetControllerFocus
             case 0xaa12000e:   // sceApplicationSuspend
             case 0xaa12000f: { // sceApplicationResume
                 s32 app_id = 0;
@@ -1136,6 +1887,7 @@ void RegisterIpmi(Core::Loader::SymbolsResolver* sym) {
                                 WriteOut(out_buf, 0, count) ? ORBIS_OK : ORBIS_KERNEL_ERROR_EINVAL);
             }
             case 0xaa120012: // sceApplicationInitializeForShellCore handshake
+            case 0xaa120013: // sceApplicationSignalShellCoreHeartBeat
                 return SetOpRet(out_op_ret, ORBIS_OK);
             default:
                 LOG_WARNING(Lib_Kernel,
@@ -1151,14 +1903,68 @@ void RegisterIpmi(Core::Loader::SymbolsResolver* sym) {
            s32* out_op_ret) -> s32 {
             switch (method_id) {
             case 0xce110028: { // sceMbusGetDeviceInfoByCondition_
-                if (out_buf.size() < 3) {
+                struct MbusConditionRequest {
+                    u64 device_id;
+                    s32 bus_type;
+                    s32 device_type;
+                    std::array<u8, 0xb8> pad0;
+                    s32 user_id;
+                    std::array<u8, 0x34> pad1;
+                    u32 flags;
+                    u32 max_count;
+                };
+                static_assert(offsetof(MbusConditionRequest, user_id) == 0xc8);
+                static_assert(offsetof(MbusConditionRequest, max_count) == 0x104);
+                MbusConditionRequest req{};
+                if (out_buf.size() < 3 || out_buf[0].data == nullptr || !ReadIn(in_data, 0, req)) {
                     return SetOpRet(out_op_ret, ORBIS_KERNEL_ERROR_EINVAL);
                 }
-                out_buf[0].out_size = 0;
+                constexpr u32 kDeviceInfoSize = 0x100;
+                // Bus type 4/5 are RemotePlay/SharePlay in libScePsm; 1 is local USB.
+                constexpr s32 kBusTypeUsb = 1;
+                constexpr s32 kDeviceTypePad = 2;
+                constexpr u16 kSonyVid = 0x054c;
+                constexpr u16 kDs4Pid = 0x09cc;
+                const u32 max_count = std::min(
+                    req.max_count, static_cast<u32>(out_buf[0].capacity / kDeviceInfoSize));
+                auto& controllers = *Common::Singleton<Input::GameControllers>::Instance();
+                auto* dst = static_cast<u8*>(out_buf[0].data);
+                u32 count = 0;
+                for (u32 i = 0; i < 4 && count < max_count; ++i) {
+                    auto* ctrl = controllers[i];
+                    if (ctrl == nullptr || !ctrl->ReadState().connected) {
+                        continue;
+                    }
+                    const u64 device_id = Libraries::Pad::ORBIS_PAD_DEVICE_ID_BASE + i;
+                    // Valid user IDs require top nibble 0x1..0x3; otherwise report unassigned (-1).
+                    const u32 uid_prefix = static_cast<u32>(ctrl->user_id) & 0xf0000000U;
+                    const s32 user_id =
+                        (uid_prefix == 0x10000000U || uid_prefix == 0x20000000U ||
+                         uid_prefix == 0x30000000U)
+                            ? ctrl->user_id
+                            : Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID;
+                    if ((req.device_id != ~0ULL && req.device_id != device_id) ||
+                        (req.bus_type != -1 && req.bus_type != kBusTypeUsb) ||
+                        (req.device_type != -1 && req.device_type != kDeviceTypePad) ||
+                        (req.user_id != -1 && req.user_id != user_id)) {
+                        continue;
+                    }
+                    std::array<u8, kDeviceInfoSize> info{};
+                    std::memcpy(info.data() + 0x00, &device_id, sizeof(device_id));
+                    std::memcpy(info.data() + 0x08, &kBusTypeUsb, sizeof(kBusTypeUsb));
+                    std::memcpy(info.data() + 0x0c, &kDeviceTypePad, sizeof(kDeviceTypePad));
+                    std::memcpy(info.data() + 0xc8, &user_id, sizeof(user_id));
+                    std::memcpy(info.data() + 0xe4, &kSonyVid, sizeof(kSonyVid));
+                    std::memcpy(info.data() + 0xe6, &kDs4Pid, sizeof(kDs4Pid));
+                    std::memcpy(dst + static_cast<size_t>(count) * kDeviceInfoSize, info.data(),
+                                kDeviceInfoSize);
+                    ++count;
+                }
+                out_buf[0].out_size = count * kDeviceInfoSize;
                 const u32 zero = 0;
-                WriteOut(out_buf, 1, zero);
+                WriteOut(out_buf, 1, count);
                 WriteOut(out_buf, 2, zero);
-                return SetOpRet(out_op_ret, 0);
+                return SetOpRet(out_op_ret, static_cast<s32>(count));
             }
             case 0xce110029: { // PollEvents
                 if (out_buf.empty()) {
@@ -1176,6 +1982,34 @@ void RegisterIpmi(Core::Loader::SymbolsResolver* sym) {
                     std::scoped_lock lk{g_mbus_mutex};
                     g_mbus_event_observers[pid] = true;
                 }
+                return SetOpRet(out_op_ret, ORBIS_OK);
+            }
+            case 0xce11002f: { // sceMbusSetScratchDataUpdatedEventMask
+                struct ScratchMaskArgs {
+                    u32 mask;
+                    s32 pid;
+                } args{};
+                if (!ReadIn(in_data, 0, args)) {
+                    return SetOpRet(out_op_ret, ORBIS_KERNEL_ERROR_EINVAL);
+                }
+                {
+                    std::scoped_lock lk{g_mbus_mutex};
+                    g_mbus_scratch_event_masks[args.pid] = args.mask;
+                }
+                return SetOpRet(out_op_ret, ORBIS_OK);
+            }
+            case 0xce11003c: { // sceMbusSetAutoLoginMode
+                u32 mode = 0;
+                if (!ReadIn(in_data, 0, mode)) {
+                    return SetOpRet(out_op_ret, ORBIS_KERNEL_ERROR_EINVAL);
+                }
+                // SceSysCore maps raw mode 0 -> 2, non-zero -> 1 and rejects conflicting resets.
+                const u32 mapped_mode = (mode == 0) ? 2U : 1U;
+                std::scoped_lock lk{g_mbus_mutex};
+                if (g_mbus_auto_login_mode != 0 && g_mbus_auto_login_mode != mapped_mode) {
+                    return SetOpRet(out_op_ret, static_cast<s32>(0x809b00ff));
+                }
+                g_mbus_auto_login_mode = mapped_mode;
                 return SetOpRet(out_op_ret, ORBIS_OK);
             }
             default:
@@ -1205,6 +2039,13 @@ void RegisterIpmi(Core::Loader::SymbolsResolver* sym) {
                 return SetOpRet(out_op_ret, ORBIS_KERNEL_ERROR_ENOSYS);
             }
         });
+}
+
+bool WaitForIpmiService(std::string_view service_name, std::chrono::milliseconds timeout) {
+    std::unique_lock lk{g_ipmi_mutex};
+    const std::string key{service_name};
+    return g_ipmi_server_reg_cv.wait_for(lk, timeout,
+                                         [&] { return g_servers_by_name.contains(key); });
 }
 
 } // namespace Libraries::Kernel

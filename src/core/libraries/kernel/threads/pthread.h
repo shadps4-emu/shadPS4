@@ -714,6 +714,17 @@ void PthreadCancelInterrupt() noexcept;
 bool IsPthreadCancelSignal(int native_signal) noexcept;
 #endif
 void PS4_SYSV_ABI posix_pthread_exit(void* status);
+s32 PS4_SYSV_ABI sceKernelCreateSema(u64* sem, const char* pName, u32 attr, s32 initCount,
+                                     s32 maxCount, const void* pOptParam);
+s32 PS4_SYSV_ABI sceKernelOpenSema(u64* sem, const char* pName);
+s32 PS4_SYSV_ABI sceKernelCloseSema(u64 sem);
+s32 PS4_SYSV_ABI sceKernelWaitSema(u64 sem, s32 needCount, u32* pTimeout);
+s32 PS4_SYSV_ABI sceKernelSignalSema(u64 sem, s32 signalCount);
+s32 PS4_SYSV_ABI sceKernelPollSema(u64 sem, s32 needCount);
+s32 PS4_SYSV_ABI sceKernelDeleteSema(u64 sem);
+int PS4_SYSV_ABI sceKernelOpenEventFlag(u64* ef, const char* pName);
+int PS4_SYSV_ABI sceKernelCloseEventFlag(u64 ef);
+int PS4_SYSV_ABI sceKernelPollEventFlag(u64 ef, u64 bitPattern, u32 waitMode, u64* pResultPat);
 
 void RegisterBarrier(Core::Loader::SymbolsResolver* sym);
 void RegisterMutex(Core::Loader::SymbolsResolver* sym);

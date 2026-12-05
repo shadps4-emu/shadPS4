@@ -4,6 +4,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <vector>
 #include "common/types.h"
 
@@ -57,7 +58,8 @@ s32 PS4_SYSV_ABI sceKernelStopUnloadModule(s32 handle, u64 args, const void* arg
 s32 PS4_SYSV_ABI exit(s32 status);
 
 s32 SpawnGuestProcess(const std::string& guest_path, const std::vector<std::string>& args,
-                      s32 app_id, s32 process_type, s32* out_pid);
+                      s32 app_id, s32 process_type, s32* out_pid,
+                      std::string_view sandbox_root = {});
 
 void RegisterProcess(Core::Loader::SymbolsResolver* sym);
 

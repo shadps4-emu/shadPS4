@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <string_view>
 #include <thread>
 #include <boost/asio/io_context.hpp>
@@ -161,6 +162,9 @@ s32 NativeToPosixErrno(s32 const e) {
     case ETIMEDOUT:
         return POSIX_ETIMEDOUT;
         break;
+    case ENOSYS:
+        return POSIX_ENOSYS;
+        break;
     default:
         LOG_WARNING(Kernel, "Unhandled errno {}", e);
         return e;
@@ -276,18 +280,33 @@ const char** PS4_SYSV_ABI getargv() {
 }
 
 s32 PS4_SYSV_ABI get_authinfo(s32 pid, AuthInfoData* p2) {
-    LOG_WARNING(Lib_Kernel, "(STUBBED) called, pid: {}", pid);
     if (p2 == nullptr) {
         *Kernel::__Error() = POSIX_EPERM;
         return -1;
     }
-    if (pid != 0 && !Core::FindProc(pid)) {
-        *Kernel::__Error() = POSIX_ESRCH;
-        return -1;
+    std::shared_ptr<Core::Proc> target_proc;
+    const Core::Proc* proc = nullptr;
+    if (pid == 0) {
+        proc = Core::TryCurProc();
+    } else {
+        target_proc = Core::FindProc(pid);
+        if (!target_proc) {
+            *Kernel::__Error() = POSIX_ESRCH;
+            return -1;
+        }
+        proc = target_proc.get();
     }
 
+    const u64 paid = proc != nullptr ? proc->auth_id : 0;
+    const bool is_system =
+        proc != nullptr &&
+        ((paid >> 56) == 0x38 || proc->process_type == ORBIS_KERNEL_PROCESS_TYPE_SYSTEM ||
+         proc->p_dynlib.is_system_proc);
     *p2 = {};
-    p2->caps[0] = 0x2000000000000000;
+    p2->paid = paid;
+    p2->caps[0] = is_system ? 0x4000000000000000ULL : 0x2000000000000000ULL;
+    LOG_DEBUG(Lib_Kernel, "get_authinfo: pid={}, paid={:#x}, caps0={:#x}", pid, p2->paid,
+              p2->caps[0]);
     return ORBIS_OK;
 }
 
@@ -388,10 +407,25 @@ s32 PS4_SYSV_ABI sceKernelGetProcessType(s32 pid) {
 }
 
 s32 PS4_SYSV_ABI __sys_regmgr_call(u32 op, u32 key, void* result, void* value, u64 len) {
+    struct RegMgrNonSysInt {
+        u64 id;
+        u32 index;
+        s32 value;
+    };
+    struct RegMgrNonSysData {
+        u64 id;
+        u32 index;
+        u32 pad;
+        u64 size;
+    };
+
     static std::mutex s_reg_mutex;
     static std::unordered_map<u32, s32> s_reg_ints;
     static std::unordered_map<u32, std::string> s_reg_strs;
     static std::unordered_map<u32, std::vector<u8>> s_reg_bins;
+    static std::map<std::pair<u64, u32>, s32> s_non_sys_ints;
+    static std::map<std::pair<u64, u32>, std::string> s_non_sys_strs;
+    static std::map<std::pair<u64, u32>, std::vector<u8>> s_non_sys_bins;
 
     auto set_res = [&](s32 r) {
         if (result != nullptr) {
@@ -409,10 +443,17 @@ s32 PS4_SYSV_ABI __sys_regmgr_call(u32 op, u32 key, void* result, void* value, u
         s_reg_ints[key] = *static_cast<const s32*>(value);
         return set_res(ORBIS_OK);
     case 2: // GetInt
+    case 7: // sceRegMgrGetIntInitVal
         if (value == nullptr || len < sizeof(s32)) {
             return set_res(ORBIS_KERNEL_ERROR_EINVAL);
         }
-        *static_cast<s32*>(value) = s_reg_ints.contains(key) ? s_reg_ints[key] : 0;
+        // UserService interprets non-negative 0x7410000 as interrupted user recovery.
+        if (s_reg_ints.contains(key)) {
+            *static_cast<s32*>(value) = s_reg_ints[key];
+        } else {
+            constexpr u32 RegKeyUserRecoverySlot = 0x7410000;
+            *static_cast<s32*>(value) = (key == RegKeyUserRecoverySlot) ? -1 : 0;
+        }
         return set_res(ORBIS_OK);
     case 3: // SetStr
         if (value == nullptr || len == 0) {
@@ -422,6 +463,7 @@ s32 PS4_SYSV_ABI __sys_regmgr_call(u32 op, u32 key, void* result, void* value, u
                                       strnlen(static_cast<const char*>(value), len));
         return set_res(ORBIS_OK);
     case 4: // GetStr
+    case 8: // sceRegMgrGetStrInitVal
         if (value == nullptr || len == 0) {
             return set_res(ORBIS_KERNEL_ERROR_EINVAL);
         }
@@ -440,6 +482,7 @@ s32 PS4_SYSV_ABI __sys_regmgr_call(u32 op, u32 key, void* result, void* value, u
         s_reg_bins[key].assign(static_cast<const u8*>(value), static_cast<const u8*>(value) + len);
         return set_res(ORBIS_OK);
     case 6: // GetBin
+    case 9: // sceRegMgrGetBinInitVal
         if (value == nullptr && len > 0) {
             return set_res(ORBIS_KERNEL_ERROR_EINVAL);
         }
@@ -454,12 +497,65 @@ s32 PS4_SYSV_ABI __sys_regmgr_call(u32 op, u32 key, void* result, void* value, u
         return set_res(1);
     case 0x16: // sceRegMgrSrvGetMachineType
         return set_res(0);
+    case 0x18:   // sceRegMgrNonSysSetInt
+    case 0x19: { // sceRegMgrNonSysGetInt
+        if (value == nullptr || len < sizeof(RegMgrNonSysInt)) {
+            return set_res(ORBIS_KERNEL_ERROR_EINVAL);
+        }
+        auto* msg = static_cast<RegMgrNonSysInt*>(value);
+        const std::pair<u64, u32> nkey{msg->id, msg->index};
+        if (op == 0x18) {
+            s_non_sys_ints[nkey] = msg->value;
+        } else {
+            msg->value = s_non_sys_ints.contains(nkey) ? s_non_sys_ints[nkey] : 0;
+        }
+        return set_res(ORBIS_OK);
+    }
+    case 0x1a:   // sceRegMgrNonSysSetStr
+    case 0x1b:   // sceRegMgrNonSysGetStr
+    case 0x1c:   // sceRegMgrNonSysSetBin
+    case 0x1d: { // sceRegMgrNonSysGetBin
+        if (value == nullptr || len < sizeof(RegMgrNonSysData)) {
+            return set_res(ORBIS_KERNEL_ERROR_EINVAL);
+        }
+        auto* hdr = static_cast<RegMgrNonSysData*>(value);
+        auto* payload = static_cast<u8*>(value) + sizeof(RegMgrNonSysData);
+        const size_t payload_len = std::min<size_t>(len - sizeof(RegMgrNonSysData), hdr->size);
+        const std::pair<u64, u32> nkey{hdr->id, hdr->index};
+        if (op == 0x1a) {
+            const auto* str = reinterpret_cast<const char*>(payload);
+            s_non_sys_strs[nkey] = std::string(str, strnlen(str, payload_len));
+        } else if (op == 0x1b) {
+            constexpr u64 RegKeyNpEnv = 0x6b976df7f847ea43ULL;
+            std::memset(payload, 0, payload_len);
+            if (const auto it = s_non_sys_strs.find(nkey);
+                it != s_non_sys_strs.end() && payload_len > 0) {
+                std::memcpy(payload, it->second.data(),
+                            std::min(it->second.size(), payload_len - 1));
+            } else if (hdr->id == RegKeyNpEnv && hdr->index == 0 && payload_len > 2) {
+                std::memcpy(payload, "np", 2);
+            }
+        } else if (op == 0x1c) {
+            s_non_sys_bins[nkey].assign(payload, payload + payload_len);
+        } else {
+            std::memset(payload, 0, payload_len);
+            if (const auto it = s_non_sys_bins.find(nkey); it != s_non_sys_bins.end()) {
+                std::memcpy(payload, it->second.data(), std::min(it->second.size(), payload_len));
+            }
+        }
+        return set_res(ORBIS_OK);
+    }
+    case 0xb: // sceRegMgrResetVal
+        s_reg_ints.erase(key);
+        s_reg_strs.erase(key);
+        s_reg_bins.erase(key);
+        return set_res(ORBIS_OK);
     case 0x31: // sceRegMgrEvtGetCnt
         return set_res(0);
     default:
         LOG_WARNING(Lib_Kernel, "Unhandled __sys_regmgr_call op={:#x}, key={:#x}, len={}", op, key,
                     len);
-        SetPosixErrno(POSIX_ENOSYS);
+        SetPosixErrno(ENOSYS);
         return -1;
     }
 }
@@ -601,6 +697,9 @@ u64 PS4_SYSV_ABI posix_sysconf(s32 name) {
     // Manually specified
     case POSIX_SC_PAGESIZE:
         return posix_getpagesize();
+    case POSIX_SC_NPROCESSORS_CONF:
+    case POSIX_SC_NPROCESSORS_ONLN:
+        return 8;
     default:
         LOG_ERROR(Lib_Kernel, "unhandled {}", name);
         return 0;
@@ -728,7 +827,9 @@ s32 PS4_SYSV_ABI posix_sysctlbyname(const char* name, void* oldp, size_t* oldlen
     }
 
     if (name_view == "machdep.openpsid_for_sys") {
-        if (!EmulatorSettings.IsDevKit()) {
+        const auto* proc = Core::TryCurProc();
+        const bool is_system_paid = proc != nullptr && (proc->auth_id >> 56) == 0x38;
+        if (!EmulatorSettings.IsDevKit() && !is_system_paid) {
             SetPosixErrno(EPERM);
             return -1;
         }

@@ -3,9 +3,11 @@
 
 #pragma once
 
+#include <chrono>
 #include <functional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "common/types.h"
 
@@ -31,6 +33,8 @@ using IpmiSyncMethodHandler =
                       std::span<IpmiBufferInfo> out_buf, s32* out_op_ret)>;
 
 void RegisterIpmiServiceHandler(std::string service_name, IpmiSyncMethodHandler handler);
+
+bool WaitForIpmiService(std::string_view service_name, std::chrono::milliseconds timeout);
 
 s32 PS4_SYSV_ABI ipmimgr_call(u32 op, u32 kid, s32* out_ret, void* args, u64 args_size,
                               u64 sentinel);
