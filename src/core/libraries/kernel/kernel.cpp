@@ -11,12 +11,15 @@
 #include "common/polyfill_thread.h"
 #include "common/thread.h"
 #include "core/cpu_patches.h"
+#include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/kernel/coredump/coredump.h"
 #include "core/libraries/kernel/debug.h"
 #include "core/libraries/kernel/equeue.h"
 #include "core/libraries/kernel/file_system.h"
+#include "core/libraries/kernel/ipc.h"
+#include "core/libraries/kernel/ipmi.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/memory.h"
 #include "core/libraries/kernel/orbis_error.h"
@@ -36,7 +39,8 @@
 #include <uuid/uuid.h>
 #endif
 #include <common/singleton.h>
-#include <core/linker.h>
+#include <core/memory/dynlib.h>
+#include <core/memory/kernel.h>
 #include "aio.h"
 
 namespace Libraries::Kernel {
@@ -50,8 +54,6 @@ static std::mutex m_asio_req;
 static std::condition_variable_any cv_asio_req;
 static std::atomic<u32> asio_requests;
 static std::jthread service_thread;
-
-Core::EntryParams entry_params{};
 
 void KernelSignalRequest() {
     std::unique_lock lock{m_asio_req};
@@ -81,11 +83,11 @@ static void KernelServiceThread(std::stop_token stoken) {
 
 static PS4_SYSV_ABI void stack_chk_fail() {
     void* caller = reinterpret_cast<void*>(Core::g_guest_caller_address);
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
-    auto* mod = linker ? linker->FindByAddress(reinterpret_cast<VAddr>(caller)) : nullptr;
+    auto& dl = Core::CurProc().p_dynlib;
+    auto* mod = dl.GetLibByAddr(reinterpret_cast<VAddr>(caller));
     if (mod) {
         LOG_CRITICAL(Lib_Kernel, "called from {:p} (module: {}, offset: {:#x})", caller, mod->name,
-                     reinterpret_cast<VAddr>(caller) - mod->GetBaseAddress());
+                     reinterpret_cast<VAddr>(caller) - mod->GetRelocBase());
     } else {
         LOG_CRITICAL(Lib_Kernel, "called from {:p} (unknown module)", caller);
     }
@@ -261,11 +263,11 @@ s32 PS4_SYSV_ABI sceKernelGetSystemSwVersion(SwVersionStruct* ret) {
 }
 
 s32 PS4_SYSV_ABI getargc() {
-    return entry_params.argc;
+    return Core::CurProc().entry_params.argc;
 }
 
 const char** PS4_SYSV_ABI getargv() {
-    return entry_params.argv;
+    return Core::CurProc().entry_params.argv;
 }
 
 s32 PS4_SYSV_ABI get_authinfo(s32 pid, AuthInfoData* p2) {
@@ -274,7 +276,7 @@ s32 PS4_SYSV_ABI get_authinfo(s32 pid, AuthInfoData* p2) {
         *Kernel::__Error() = POSIX_EPERM;
         return -1;
     }
-    if (pid != 0 && pid != GLOBAL_PID) {
+    if (pid != 0 && !Core::FindProc(pid)) {
         *Kernel::__Error() = POSIX_ESRCH;
         return -1;
     }
@@ -284,31 +286,83 @@ s32 PS4_SYSV_ABI get_authinfo(s32 pid, AuthInfoData* p2) {
     return ORBIS_OK;
 }
 
+s32 PS4_SYSV_ABI get_self_auth_info(AuthInfoData* p2) {
+    return get_authinfo(0, p2);
+}
+
+s32 PS4_SYSV_ABI sceKernelGetUtokenUseSoftwagnerForAcmgr() {
+    s32 val = 0;
+    size_t len = sizeof(val);
+    return posix_sysctlbyname("machdep.rcmgr_utoken_use_softwagner", &val, &len, nullptr, 0) == 0
+               ? val
+               : -1;
+}
+
+s32 PS4_SYSV_ABI sceKernelGetPsmIntdevModeForRcmgr() {
+    s32 val = 0;
+    size_t len = sizeof(val);
+    return posix_sysctlbyname("machdep.rcmgr_psm_intdev", &val, &len, nullptr, 0) == 0 ? val : -1;
+}
+
+const char* PS4_SYSV_ABI posix_dlerror() {
+    return nullptr;
+}
+
+s32 PS4_SYSV_ABI sceKernelDebugGpuPaDebugIsInProgress() {
+    return 0;
+}
+
 s32 PS4_SYSV_ABI sceKernelGetAppInfo(s32 pid, OrbisKernelAppInfo* app_info) {
-    LOG_WARNING(Lib_Kernel, "(STUBBED) called, pid: {}", pid);
-    if (pid != GLOBAL_PID) {
+    if (pid == 0) {
         return ORBIS_KERNEL_ERROR_EPERM;
+    }
+    auto proc = Core::FindProc(pid);
+    if (!proc) {
+        return ORBIS_KERNEL_ERROR_ESRCH;
     }
     if (app_info == nullptr) {
         return ORBIS_OK;
     }
 
+    if (proc->has_custom_app_info) {
+        std::memcpy(app_info, proc->raw_app_info.data(), sizeof(OrbisKernelAppInfo));
+        return ORBIS_OK;
+    }
+
     auto& game_info = Common::ElfInfo::Instance();
     *app_info = {};
-    app_info->has_param_sfo = 1;
-    strncpy(app_info->cusa_name, game_info.GameSerial().data(), 10);
+    app_info->app_id = proc->app_id;
+    app_info->has_param_sfo = proc->has_param_sfo;
+    const auto& cusa = proc->cusa_name.empty() ? game_info.GameSerial() : proc->cusa_name;
+    strncpy(app_info->cusa_name, cusa.data(), 10);
+    return ORBIS_OK;
+}
+
+s32 PS4_SYSV_ABI sceKernelSetAppInfo(s32 pid, const OrbisKernelAppInfo* app_info) {
+    if (app_info == nullptr) {
+        return ORBIS_KERNEL_ERROR_EFAULT;
+    }
+    auto proc = Core::FindProc(pid);
+    if (!proc) {
+        return ORBIS_KERNEL_ERROR_EPERM;
+    }
+    static_assert(sizeof(OrbisKernelAppInfo) == 0x48);
+    std::memcpy(proc->raw_app_info.data(), app_info, sizeof(OrbisKernelAppInfo));
+    proc->app_id = app_info->app_id;
+    proc->has_param_sfo = app_info->has_param_sfo;
+    proc->has_custom_app_info = true;
     return ORBIS_OK;
 }
 
 s32 PS4_SYSV_ABI sceKernelTitleWorkaroundIsEnabled(OrbisKernelTitleWorkaround* tw, s32 bit,
                                                    s32* result) {
-    LOG_ERROR(Lib_Kernel, "(STUBBED) called, bit {:#x}", bit);
+    LOG_TRACE(Lib_Kernel, "called, bit {:#x}", bit);
     if (!tw || !result) {
         return ORBIS_KERNEL_ERROR_EFAULT;
     }
 
     // Maximum bit value is known to change with new firmwares.
-    if (bit >= 0x3a) {
+    if (static_cast<u32>(bit) >= 0x3a) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
 
@@ -319,15 +373,90 @@ s32 PS4_SYSV_ABI sceKernelTitleWorkaroundIsEnabled(OrbisKernelTitleWorkaround* t
 
 s32 PS4_SYSV_ABI sceKernelGetProcessType(s32 pid) {
     LOG_DEBUG(Lib_Kernel, "called, pid: {}", pid);
-    if (pid != GLOBAL_PID && pid != -1 && pid != 0) {
-        return ORBIS_KERNEL_ERROR_ESRCH;
+    if (pid == -1) {
+        return Core::CurProc().process_type;
     }
-    return ORBIS_KERNEL_PROCESS_TYPE_BIG_APP;
+    if (auto proc = Core::FindProc(pid)) {
+        return proc->process_type;
+    }
+    return ORBIS_KERNEL_ERROR_ESRCH;
 }
 
 s32 PS4_SYSV_ABI __sys_regmgr_call(u32 op, u32 key, void* result, void* value, u64 len) {
-    LOG_ERROR(Lib_Kernel, "(STUBBED) called, op: {:#x}, key: {}, len: {}", op, key, len);
-    return ORBIS_OK;
+    static std::mutex s_reg_mutex;
+    static std::unordered_map<u32, s32> s_reg_ints;
+    static std::unordered_map<u32, std::string> s_reg_strs;
+    static std::unordered_map<u32, std::vector<u8>> s_reg_bins;
+
+    auto set_res = [&](s32 r) {
+        if (result != nullptr) {
+            *static_cast<s32*>(result) = r;
+        }
+        return 0;
+    };
+
+    std::scoped_lock lk{s_reg_mutex};
+    switch (op) {
+    case 1: // SetInt
+        if (value == nullptr || len < sizeof(s32)) {
+            return set_res(ORBIS_KERNEL_ERROR_EINVAL);
+        }
+        s_reg_ints[key] = *static_cast<const s32*>(value);
+        return set_res(ORBIS_OK);
+    case 2: // GetInt
+        if (value == nullptr || len < sizeof(s32)) {
+            return set_res(ORBIS_KERNEL_ERROR_EINVAL);
+        }
+        *static_cast<s32*>(value) = s_reg_ints.contains(key) ? s_reg_ints[key] : 0;
+        return set_res(ORBIS_OK);
+    case 3: // SetStr
+        if (value == nullptr || len == 0) {
+            return set_res(ORBIS_KERNEL_ERROR_EINVAL);
+        }
+        s_reg_strs[key] = std::string(static_cast<const char*>(value),
+                                      strnlen(static_cast<const char*>(value), len));
+        return set_res(ORBIS_OK);
+    case 4: // GetStr
+        if (value == nullptr || len == 0) {
+            return set_res(ORBIS_KERNEL_ERROR_EINVAL);
+        }
+        if (const auto it = s_reg_strs.find(key); it != s_reg_strs.end()) {
+            const size_t copy_len = std::min<size_t>(it->second.size(), len - 1);
+            std::memcpy(value, it->second.data(), copy_len);
+            static_cast<char*>(value)[copy_len] = '\0';
+        } else {
+            static_cast<char*>(value)[0] = '\0';
+        }
+        return set_res(ORBIS_OK);
+    case 5: // SetBin
+        if (value == nullptr && len > 0) {
+            return set_res(ORBIS_KERNEL_ERROR_EINVAL);
+        }
+        s_reg_bins[key].assign(static_cast<const u8*>(value), static_cast<const u8*>(value) + len);
+        return set_res(ORBIS_OK);
+    case 6: // GetBin
+        if (value == nullptr && len > 0) {
+            return set_res(ORBIS_KERNEL_ERROR_EINVAL);
+        }
+        std::memset(value, 0, len);
+        if (const auto it = s_reg_bins.find(key); it != s_reg_bins.end()) {
+            std::memcpy(value, it->second.data(), std::min<size_t>(it->second.size(), len));
+        }
+        return set_res(ORBIS_OK);
+    case 0x11: // sceRegMgrIsInitOK
+        return set_res(1);
+    case 0x12: // sceRegMgrSrvGetRegion
+        return set_res(1);
+    case 0x16: // sceRegMgrSrvGetMachineType
+        return set_res(0);
+    case 0x31: // sceRegMgrEvtGetCnt
+        return set_res(0);
+    default:
+        LOG_WARNING(Lib_Kernel, "Unhandled __sys_regmgr_call op={:#x}, key={:#x}, len={}", op, key,
+                    len);
+        SetPosixErrno(POSIX_ENOSYS);
+        return -1;
+    }
 }
 
 s32 PS4_SYSV_ABI sceKernelGetOpenPsId(void* psid) {
@@ -335,10 +464,22 @@ s32 PS4_SYSV_ABI sceKernelGetOpenPsId(void* psid) {
     if (!psid) {
         return POSIX_EINVAL;
     }
-    static constexpr u8 default_psid[16] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
-                                            0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10};
-    std::memcpy(psid, default_psid, sizeof(default_psid));
+    const auto id = GetPersistentOpenPsId();
+    std::memcpy(psid, id.data(), id.size());
     return ORBIS_OK;
+}
+
+s32 PS4_SYSV_ABI sceKernelGetOpenPsIdForSystem(void* psid) {
+    if (!psid) {
+        return POSIX_EINVAL;
+    }
+    size_t len = 16;
+    return posix_sysctlbyname("machdep.openpsid_for_sys", psid, &len, nullptr, 0);
+}
+
+s32 PS4_SYSV_ABI sceKernelGetIdPs(void* idps) {
+    size_t len = 16;
+    return posix_sysctlbyname("machdep.idps", idps, &len, nullptr, 0);
 }
 
 // Nominally: long sysconf(int name);
@@ -516,6 +657,16 @@ s32 PS4_SYSV_ABI posix_sysctlbyname(const char* name, void* oldp, size_t* oldlen
         return CopyOutSysctl(oldp, oldlenp, &base_ps4_mode, sizeof(base_ps4_mode));
     }
 
+    if (name_view == "machdep.rcmgr_psm_intdev") {
+        const s32 intdev = EmulatorSettings.IsDevKit() ? 1 : 0;
+        return CopyOutSysctl(oldp, oldlenp, &intdev, sizeof(intdev));
+    }
+
+    if (name_view == "machdep.rcmgr_utoken_use_softwagner") {
+        static constexpr s32 use_softwagner = 0;
+        return CopyOutSysctl(oldp, oldlenp, &use_softwagner, sizeof(use_softwagner));
+    }
+
     if (name_view == "hw.model") {
         static constexpr char model[] = "PlayStation 4";
         return CopyOutSysctl(oldp, oldlenp, model, sizeof(model));
@@ -564,6 +715,44 @@ s32 PS4_SYSV_ABI posix_sysctlbyname(const char* name, void* oldp, size_t* oldlen
     if (name_view == "hw.floatingpoint") {
         static constexpr s32 floatingpt = 1;
         return CopyOutSysctl(oldp, oldlenp, &floatingpt, sizeof(floatingpt));
+    }
+
+    if (name_view == "machdep.openpsid") {
+        const auto id = GetPersistentOpenPsId();
+        return CopyOutSysctl(oldp, oldlenp, id.data(), id.size());
+    }
+
+    if (name_view == "machdep.openpsid_for_sys") {
+        if (!EmulatorSettings.IsDevKit()) {
+            SetPosixErrno(EPERM);
+            return -1;
+        }
+        const auto id = GetPersistentOpenPsId();
+        return CopyOutSysctl(oldp, oldlenp, id.data(), id.size());
+    }
+
+    if (name_view == "machdep.idps") {
+        if (!EmulatorSettings.IsDevKit()) {
+            SetPosixErrno(EPERM);
+            return -1;
+        }
+        const auto idps = GetPersistentDevKitIdPs(Libraries::Kernel::sceKernelIsNeoMode() != 0);
+        return CopyOutSysctl(oldp, oldlenp, idps.data(), idps.size());
+    }
+
+    if (name_view == "kern.smp.cpus") {
+        const s32 cpus = Common::ElfInfo::Instance().GetPSFAttributes().seven_cpu_mode ? 7 : 6;
+        return CopyOutSysctl(oldp, oldlenp, &cpus, sizeof(cpus));
+    }
+
+    if (name_view == "kern.ostype") {
+        static constexpr char ostype[] = "FreeBSD";
+        return CopyOutSysctl(oldp, oldlenp, ostype, sizeof(ostype));
+    }
+
+    if (name_view == "kern.osrelease") {
+        static constexpr char osrelease[] = "9.0-RELEASE";
+        return CopyOutSysctl(oldp, oldlenp, osrelease, sizeof(osrelease));
     }
 
     LOG_WARNING(Lib_Kernel, "sysctlbyname: unknown name '{}'", name);
@@ -791,6 +980,8 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     Libraries::Kernel::RegisterMemory(sym);
     Libraries::Kernel::RegisterEventQueue(sym);
     Libraries::Kernel::RegisterProcess(sym);
+    Libraries::Kernel::RegisterIpc(sym);
+    Libraries::Kernel::RegisterIpmi(sym);
     Libraries::Kernel::RegisterException(sym);
     Libraries::Kernel::RegisterAio(sym);
     Libraries::Kernel::RegisterDebug(sym);
@@ -803,7 +994,14 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("YeU23Szo3BM", "libkernel", 1, "libkernel", sceKernelGetAllowedSdkVersionOnSystem);
     LIB_FUNCTION("Mv1zUObHvXI", "libkernel", 1, "libkernel", sceKernelGetSystemSwVersion);
     LIB_FUNCTION("igMefp4SAv0", "libkernel", 1, "libkernel", get_authinfo);
+    LIB_FUNCTION("p2xgfB-30g8", "libkernel", 1, "libkernel", get_self_auth_info);
+    LIB_FUNCTION("b0cryxaTM4k", "libkernel", 1, "libkernel",
+                 sceKernelGetUtokenUseSoftwagnerForAcmgr);
+    LIB_FUNCTION("C2ltEJILIGE", "libkernel", 1, "libkernel", sceKernelGetPsmIntdevModeForRcmgr);
+    LIB_FUNCTION("ucFJiTO1EUw", "libkernel", 1, "libkernel", posix_dlerror);
+    LIB_FUNCTION("+iVwFsjXaFQ", "libkernel", 1, "libkernel", sceKernelDebugGpuPaDebugIsInProgress);
     LIB_FUNCTION("G-MYv5erXaU", "libkernel", 1, "libkernel", sceKernelGetAppInfo);
+    LIB_FUNCTION("CkomU+GYCQ8", "libkernel", 1, "libkernel", sceKernelSetAppInfo);
     LIB_FUNCTION("1yca4VvfcNA", "libkernel", 1, "libkernel", sceKernelTitleWorkaroundIsEnabled);
     LIB_FUNCTION("+g+UP8Pyfmo", "libkernel", 1, "libkernel", sceKernelGetProcessType);
     LIB_FUNCTION("PfccT7qURYE", "libkernel", 1, "libkernel", kernel_ioctl);
@@ -874,6 +1072,8 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("FJmglmTMdr4", "libkernel", 1, "libkernel", getargv);
     LIB_FUNCTION("DLORcroUqbc", "libkernel", 1, "libkernel", sceKernelGetOpenPsId);
     LIB_FUNCTION("DLORcroUqbc", "libSceOpenPsId", 1, "libkernel", sceKernelGetOpenPsId);
+    LIB_FUNCTION("ul57hvm6mBc", "libkernel", 1, "libkernel", sceKernelGetOpenPsIdForSystem);
+    LIB_FUNCTION("lZG-WlKxRqQ", "libkernel", 1, "libkernel", sceKernelGetIdPs);
 }
 
 } // namespace Libraries::Kernel

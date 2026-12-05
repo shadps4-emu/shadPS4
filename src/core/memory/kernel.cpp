@@ -165,6 +165,92 @@ s32 MemoryManager::PoolUnmap(VAddr virtual_addr, u64 size) {
     return ORBIS_OK;
 }
 
+s32 MemoryManager::PoolMove(VAddr dest_addr, VAddr src_addr, u64 size) {
+    if (!Common::Is64KBAligned(dest_addr | src_addr | size)) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+    if (size == 0) {
+        return ORBIS_OK;
+    }
+    if (dest_addr + size < dest_addr || src_addr + size < src_addr ||
+        (dest_addr < src_addr + size && src_addr < dest_addr + size)) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+
+    std::shared_lock lk{vm_map.lock};
+
+    auto [src_entry, src_found] = vm_map.LookupEntryReadOnly(src_addr);
+    auto [dst_entry, dst_found] = vm_map.LookupEntryReadOnly(dest_addr);
+    if (!src_found || !src_entry->IsBlockpool() || src_addr + size > src_entry->end || !dst_found ||
+        !dst_entry->IsBlockpool() || dest_addr + size > dst_entry->end) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+
+    return blockpool.Move(*dst_entry, dest_addr, *src_entry, src_addr, size);
+}
+
+s32 MemoryManager::Mincore(VAddr addr, u64 len, u8* vec) {
+    const VAddr start = Common::AlignDownPow2(addr, PAGE_SIZE);
+    const VAddr end = Common::AlignUpPow2(addr + len, PAGE_SIZE);
+    if (end <= start) {
+        return ORBIS_KERNEL_ERROR_ENOMEM;
+    }
+
+    std::shared_lock lk{vm_map.lock};
+    for (VAddr cur = start; cur < end;) {
+        auto [entry, found] = vm_map.LookupEntryReadOnly(cur);
+        if (!found || entry->start > cur || entry->end <= cur) {
+            return ORBIS_KERNEL_ERROR_ENOMEM;
+        }
+        cur = std::min(end, entry->end);
+    }
+
+    constexpr u8 InCoreBits = 0x1f;
+    size_t idx = 0;
+    for (VAddr cur = start; cur < end;) {
+        auto [entry, found] = vm_map.LookupEntryReadOnly(cur);
+        const VAddr seg_end = std::min(end, entry->end);
+        const bool is_blockpool = entry->IsBlockpool();
+        const bool has_object = entry->object != nullptr;
+        for (VAddr page = cur; page < seg_end; page += PAGE_SIZE, ++idx) {
+            if (!has_object) {
+                vec[idx] = 0;
+            } else if (is_blockpool) {
+                const u64 blk = Blockpool::ToBlocks(page - entry->start);
+                vec[idx] = entry->object->blockpool.blocks[blk].valid ? InCoreBits : 0;
+            } else {
+                vec[idx] = InCoreBits;
+            }
+        }
+        cur = seg_end;
+    }
+
+    return ORBIS_OK;
+}
+
+s32 MemoryManager::SyncMemory(VAddr addr, u64 len, s32 flags) {
+    const VAddr start = Common::AlignDownPow2(addr, PAGE_SIZE);
+    const VAddr end = Common::AlignUpPow2(addr + len, PAGE_SIZE);
+    if (end <= start) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+
+    constexpr s32 MsInvalidate = 0x2;
+    std::shared_lock lk{vm_map.lock};
+    for (VAddr cur = start; cur < end;) {
+        auto [entry, found] = vm_map.LookupEntryReadOnly(cur);
+        if (!found || entry->start > cur || entry->end <= cur) {
+            return ORBIS_KERNEL_ERROR_ENOMEM;
+        }
+        if ((flags & MsInvalidate) != 0) {
+            return ORBIS_KERNEL_ERROR_EBUSY;
+        }
+        cur = std::min(end, entry->end);
+    }
+
+    return ORBIS_OK;
+}
+
 s32 MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryMapFlags flags,
                              s32 fd, u64 offset, std::string_view name) {
     if (True(flags & MemoryMapFlags::Sanitizer) && !EmulatorSettings.IsDevKit()) {
@@ -329,6 +415,10 @@ s32 MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryM
             flex_pool.Free(object->anon.backing);
         }
         return ret;
+    }
+
+    if (object && object->type == VmObjectType::Vnode) {
+        object->vnode.file = nullptr;
     }
 
     if (True(flags & MemoryMapFlags::Shared)) {

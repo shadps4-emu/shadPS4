@@ -10,6 +10,6 @@ void LinkSymbolImpl(Core::Loader::SymbolsResolver* sym, char const* nid, char co
 
 namespace Core::Loader {
 
-void SymbolsResolver::AddSymbol(const SymbolResolver& /*sym*/, u64 /*addr*/) {}
+void SymbolsResolver::AddSymbol(const SymbolResolver& /*sym*/, u64 /*addr*/, bool /*is_weak*/) {}
 
 } // namespace Core::Loader

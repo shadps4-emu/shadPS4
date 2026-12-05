@@ -44,8 +44,9 @@
 #include "core/libraries/np/np_trophy.h"
 #include "core/libraries/save_data/save_backup.h"
 #include "core/libraries/usbd/usbstorage.h"
-#include "core/linker.h"
+#include "core/memory/dynlib.h"
 #include "core/memory/kernel.h"
+#include "core/memory/self.h"
 #include "core/user_settings.h"
 #include "emulator.h"
 #include "video_core/cache_storage.h"
@@ -582,7 +583,8 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     // Initialize components
     memory = Core::Memory::Instance();
     controllers = Common::Singleton<Input::GameControllers>::Instance();
-    linker = Common::Singleton<Core::Linker>::Instance();
+    auto& process = Core::CurProc();
+    auto& dl = process.p_dynlib;
 
     // Load renderdoc module
     VideoCore::LoadRenderDoc();
@@ -678,6 +680,19 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     }
     mnt->Mount(host_font2_dir, guest_font_dir);
 
+    const auto& sys_modules_dir = EmulatorSettings.GetSysModulesDir();
+    if (std::filesystem::exists(sys_modules_dir)) {
+        std::string guest_lib_dir = "/";
+        guest_lib_dir.append(sandbox_root).append("/common/lib");
+        mnt->Mount(sys_modules_dir, guest_lib_dir, true);
+    }
+
+    const auto sys_priv_dir = mount_data_dir / "sys_priv";
+    std::filesystem::create_directories(sys_priv_dir);
+    std::string guest_priv_dir = "/";
+    guest_priv_dir.append(sandbox_root).append("/priv");
+    mnt->Mount(sys_priv_dir, guest_priv_dir);
+
     for (auto const& mount_pair : mounts) {
         LOG_INFO(Loader, "Mounting {} to {}", mount_pair.first.string(), mount_pair.second);
         mnt->Mount(mount_pair.first, mount_pair.second);
@@ -695,11 +710,11 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     Libraries::Kernel::g_environment[env_max] = nullptr;
 
     // Initialize kernel and library facilities.
-    Libraries::InitHLELibs(&linker->GetHLESymbols());
+    Libraries::InitHLELibs(&dl.hle_symbols);
 
     std::jthread init_thread{[&, this]() {
-        // Load the module with the linker.
-        if (linker->LoadModule(guest_eboot_path) == -1) {
+        // Load the main executable via kernel dynlib.
+        if (dl.ProcInitializeStep1(guest_eboot_path) != 0 || dl.ProcInitializeStep2() != 0) {
             LOG_CRITICAL(Loader, "Failed to load game's eboot.bin: {}", guest_eboot_path);
             std::quick_exit(0);
         }
@@ -732,7 +747,7 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
             });
         }
 
-        linker->Execute(args);
+        Core::ExecSelfImgact(process, args);
     }};
 
     window->InitTimers();

@@ -41,8 +41,10 @@
 #include "core/file_sys/fs.h"
 #include "core/libraries/kernel/equeue.h"
 #include "core/libraries/kernel/file_system.h"
+#include "core/libraries/kernel/ipc.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/posix_error.h"
+#include "core/libraries/kernel/threads/exception.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/net/net_kernel.h"
 #include "core/memory/kernel.h"
@@ -447,8 +449,19 @@ s32 PS4_SYSV_ABI posix_pipe(s32 fildes[2]) {
         *__Error() = POSIX_EFAULT;
         return -1;
     }
-    return Libraries::Net::sys_socketpair(Libraries::Net::ORBIS_NET_AF_UNIX,
-                                          Libraries::Net::ORBIS_NET_SOCK_STREAM, 0, fildes);
+    const s32 ret = Libraries::Net::sys_socketpair(
+        Libraries::Net::ORBIS_NET_AF_UNIX, Libraries::Net::ORBIS_NET_SOCK_STREAM, 0, fildes);
+    if (ret == 0) {
+        auto* h = Common::Singleton<Core::FileSys::HandleTable>::Instance();
+        if (auto* r = h->GetFile(fildes[0])) {
+            r->is_pipe = true;
+            r->is_pipe_read = true;
+        }
+        if (auto* w = h->GetFile(fildes[1])) {
+            w->is_pipe = true;
+        }
+    }
+    return ret;
 }
 
 s32 PS4_SYSV_ABI sceKernelOpen(const char* path, s32 flags, /* SceKernelMode*/ u16 mode) {
@@ -480,6 +493,9 @@ s32 PS4_SYSV_ABI close(s32 fd) {
             to_delete->handle.reset();
         } else if (to_delete->type == Core::FileSys::FileType::Equeue) {
             CloseEqueue(fd);
+        }
+        if (to_delete->is_shm) {
+            OnShmFileClosed(to_delete->m_host_name);
         }
         to_delete->is_opened = false;
         delete to_delete;
@@ -879,6 +895,11 @@ s64 PS4_SYSV_ABI posix_lseek(s32 fd, s64 offset, s32 whence) {
         return -1;
     }
 
+    if (file->is_pipe) {
+        *__Error() = POSIX_ESPIPE;
+        return -1;
+    }
+
     std::scoped_lock lk{file->m_mutex};
     if (file->type == Core::FileSys::FileType::Device) {
         s64 result = file->device->lseek(offset, whence);
@@ -1015,7 +1036,7 @@ s32 PS4_SYSV_ABI posix_mkdir(const char* path, u16 mode) {
     const auto dir_name = mnt->GetHostPath(sanitized_path, &ro);
     LOG_INFO(Kernel_Fs, "path = {} -> host = {}", path, dir_name.string());
 
-    if (mnt->Exists(sanitized_path)) {
+    if (mnt->Exists(sanitized_path) || mnt->IsDirectory(sanitized_path)) {
         *__Error() = POSIX_EEXIST;
         return -1;
     }
@@ -1272,6 +1293,44 @@ s32 PS4_SYSV_ABI posix_lstat(const char* path, OrbisKernelStat* sb) {
     return posix_stat(path, sb);
 }
 
+s64 PS4_SYSV_ABI posix_readlink(const char* path, char* buf, size_t bufsiz) {
+    if (path == nullptr || buf == nullptr) {
+        *__Error() = POSIX_EFAULT;
+        return -1;
+    }
+    if (bufsiz == 0) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    if (std::strlen(path) >= ORBIS_MAX_PATH) {
+        *__Error() = POSIX_ENAMETOOLONG;
+        return -1;
+    }
+
+    auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+    const auto host_path = mnt->GetHostPath(std::string_view{path});
+
+    std::error_code ec;
+    if (host_path.empty() || !fs::exists(host_path, ec)) {
+        *__Error() = POSIX_ENOENT;
+        return -1;
+    }
+
+    if (fs::is_symlink(host_path, ec)) {
+        const auto target = fs::read_symlink(host_path, ec).string();
+        if (ec) {
+            *__Error() = POSIX_EIO;
+            return -1;
+        }
+        const size_t copy_len = std::min(bufsiz, target.size());
+        std::memcpy(buf, target.data(), copy_len);
+        return static_cast<s64>(copy_len);
+    }
+
+    *__Error() = POSIX_EINVAL;
+    return -1;
+}
+
 s32 PS4_SYSV_ABI sceKernelStat(const char* path, OrbisKernelStat* sb) {
     s32 result = posix_stat(path, sb);
     if (result < 0) {
@@ -1303,6 +1362,8 @@ s32 PS4_SYSV_ABI sceKernelCheckReachability(const char* path) {
     };
     auto resolve_component = [mnt](const std::string& parent_dir, std::string_view comp,
                                    bool require_dir, std::string& out_name) -> bool {
+        const auto* mount = parent_dir.empty() ? nullptr : mnt->GetMount(parent_dir);
+        const bool allow_ci = mount != nullptr && !mount->case_sensitive;
         auto dir = mnt->OpenDir(parent_dir.empty() ? "/" : parent_dir);
         if (!dir) {
             return false;
@@ -1319,14 +1380,14 @@ s32 PS4_SYSV_ABI sceKernelCheckReachability(const char* path) {
                 out_name = entry.name;
                 return true;
             }
-            if (Common::ToLower(entry.name) == lower_comp) {
+            if (allow_ci && Common::ToLower(entry.name) == lower_comp) {
                 ++ci_count;
                 if (ci_count == 1) {
                     ci_entry = entry;
                 }
             }
         }
-        if (ci_count == 1 && (!require_dir || ci_entry.is_directory)) {
+        if (allow_ci && ci_count == 1 && (!require_dir || ci_entry.is_directory)) {
             out_name = ci_entry.name;
             return true;
         }
@@ -1443,6 +1504,10 @@ s32 PS4_SYSV_ABI fstat(s32 fd, OrbisKernelStat* sb) {
         return result;
     }
     case Core::FileSys::FileType::Socket: {
+        if (file->is_pipe) {
+            sb->st_mode = 0010000u;
+            return ORBIS_OK;
+        }
         return Libraries::Net::KernelFstat(fd, sb);
     }
     case Core::FileSys::FileType::Equeue: {
@@ -1590,7 +1655,8 @@ s32 PS4_SYSV_ABI posix_fstatfs(s32 fd, OrbisKernelStatfs* buf) {
         *__Error() = POSIX_EBADF;
         return -1;
     }
-    return FillStatfs(file->m_guest_name, buf);
+    *__Error() = POSIX_EPERM;
+    return -1;
 }
 
 s32 PS4_SYSV_ABI posix_statfs(const char* path, OrbisKernelStatfs* buf) {
@@ -2693,7 +2759,7 @@ s32 PS4_SYSV_ABI posix_select(s32 nfds, GuestFdSet* readfds, GuestFdSet* writefd
         if (file->type == Core::FileSys::FileType::Socket) {
             const u32 interest =
                 (want_read ? Core::Net::Host::EvIn : 0u) |
-                (want_write ? Core::Net::Host::EvOut : 0u) |
+                ((want_write && !file->is_pipe_read) ? Core::Net::Host::EvOut : 0u) |
                 (want_except ? (Core::Net::Host::EvErr | Core::Net::Host::EvHup) : 0u);
             if (interest != 0) {
                 sockets.push_back({i, interest, 0});
@@ -2754,6 +2820,146 @@ s32 PS4_SYSV_ABI posix_select(s32 nfds, GuestFdSet* readfds, GuestFdSet* writefd
     return ready;
 }
 
+s32 PS4_SYSV_ABI posix_pselect(s32 nfds, void* readfds, void* writefds, void* exceptfds,
+                               const OrbisKernelTimespec* timeout, const Sigset* sigmask) {
+    LOG_DEBUG(Kernel_Fs,
+              "nfds = {}, readfds = {}, writefds = {}, exceptfds = {}, timeout = {}, sigmask = {}",
+              nfds, readfds, writefds, exceptfds, fmt::ptr(timeout), fmt::ptr(sigmask));
+    OrbisKernelTimeval tv{};
+    OrbisKernelTimeval* tv_ptr = nullptr;
+    if (timeout != nullptr) {
+        // Match FreeBSD TIMESPEC_TO_TIMEVAL: truncate tv_nsec toward zero before
+        // posix_select's itimerfix check (e.g. tv_nsec = -1 becomes 0 us, not EINVAL).
+        tv.tv_sec = timeout->tv_sec;
+        tv.tv_usec = timeout->tv_nsec / 1'000;
+        tv_ptr = &tv;
+    }
+
+    Sigset saved_mask{};
+    const bool restore_mask =
+        sigmask != nullptr && posix_pthread_sigmask(POSIX_SIG_SETMASK, sigmask, &saved_mask) == 0;
+    SCOPE_EXIT {
+        if (restore_mask) {
+            const s32 saved_errno = *__Error();
+            posix_pthread_sigmask(POSIX_SIG_SETMASK, &saved_mask, nullptr);
+            *__Error() = saved_errno;
+        }
+    };
+
+    return posix_select(nfds, static_cast<GuestFdSet*>(readfds), static_cast<GuestFdSet*>(writefds),
+                        static_cast<GuestFdSet*>(exceptfds), tv_ptr);
+}
+
+s32 PS4_SYSV_ABI posix_poll(OrbisPollFd* fds, u32 nfds, s32 timeout_ms) {
+    LOG_DEBUG(Kernel_Fs, "fds = {}, nfds = {}, timeout_ms = {}", fmt::ptr(fds), nfds, timeout_ms);
+    if (nfds > 0 && fds == nullptr) {
+        *__Error() = POSIX_EFAULT;
+        return -1;
+    }
+    if (timeout_ms < -1) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+
+    constexpr s16 ORBIS_POLLIN = 0x0001;
+    constexpr s16 ORBIS_POLLPRI = 0x0002;
+    constexpr s16 ORBIS_POLLOUT = 0x0004;
+    constexpr s16 ORBIS_POLLERR = 0x0008;
+    constexpr s16 ORBIS_POLLHUP = 0x0010;
+    constexpr s16 ORBIS_POLLNVAL = 0x0020;
+    constexpr s16 ORBIS_POLLRDNORM = 0x0040;
+    constexpr s16 ORBIS_POLLRDBAND = 0x0080;
+    constexpr s16 ORBIS_POLLWRBAND = 0x0100;
+
+    auto* h = Common::Singleton<Core::FileSys::HandleTable>::Instance();
+    s32 ready = 0;
+    std::vector<Core::Net::SelectEntry> sockets;
+    std::vector<std::pair<u32, size_t>> socket_slots;
+
+    for (u32 i = 0; i < nfds; ++i) {
+        fds[i].revents = 0;
+        const s32 fd = fds[i].fd;
+        if (fd < 0) {
+            continue;
+        }
+        auto* file = h->GetFile(fd);
+        if (!file || !file->is_opened ||
+            (file->type == Core::FileSys::FileType::Regular && !file->IsBackendOpen())) {
+            fds[i].revents = ORBIS_POLLNVAL;
+            ++ready;
+            continue;
+        }
+        const s16 ev = fds[i].events;
+        if (file->type == Core::FileSys::FileType::Socket) {
+            constexpr s16 in_mask =
+                ORBIS_POLLIN | ORBIS_POLLRDNORM | ORBIS_POLLPRI | ORBIS_POLLRDBAND;
+            constexpr s16 out_mask = ORBIS_POLLOUT | ORBIS_POLLWRBAND;
+            const u32 interest =
+                ((ev & in_mask) != 0 ? Core::Net::Host::EvIn : 0u) |
+                ((ev & out_mask) != 0 && !file->is_pipe_read ? Core::Net::Host::EvOut : 0u) |
+                Core::Net::Host::EvErr | Core::Net::Host::EvHup;
+            size_t slot = 0;
+            while (slot < sockets.size() && sockets[slot].id != fd) {
+                ++slot;
+            }
+            if (slot == sockets.size()) {
+                sockets.push_back({fd, interest, 0});
+            } else {
+                sockets[slot].interest |= interest;
+            }
+            socket_slots.emplace_back(i, slot);
+            continue;
+        }
+        const s16 rev = static_cast<s16>(ev & (ORBIS_POLLIN | ORBIS_POLLRDNORM | ORBIS_POLLOUT));
+        if (rev != 0) {
+            fds[i].revents = rev;
+            ++ready;
+        }
+    }
+
+    s64 timeout_us = timeout_ms < 0 ? -1 : static_cast<s64>(timeout_ms) * 1'000;
+    if (ready > 0) {
+        timeout_us = 0;
+    }
+    if (!sockets.empty()) {
+        if (Libraries::Net::KernelSelect(sockets, timeout_us) < 0) {
+            return -1;
+        }
+        for (const auto& [poll_idx, slot] : socket_slots) {
+            const auto& entry = sockets[slot];
+            const s16 ev = fds[poll_idx].events;
+            s16 rev = 0;
+            if (entry.ready & Core::Net::Host::EvIn) {
+                rev |= static_cast<s16>(
+                    ev & (ORBIS_POLLIN | ORBIS_POLLRDNORM | ORBIS_POLLPRI | ORBIS_POLLRDBAND));
+            }
+            if (entry.ready & Core::Net::Host::EvOut) {
+                rev |= static_cast<s16>(ev & (ORBIS_POLLOUT | ORBIS_POLLWRBAND));
+            }
+            if (entry.ready & Core::Net::Host::EvErr) {
+                rev |= ORBIS_POLLERR;
+            }
+            if (entry.ready & Core::Net::Host::EvHup) {
+                rev |= ORBIS_POLLHUP;
+                rev &= ~ORBIS_POLLOUT;
+            }
+            if (rev != 0) {
+                fds[poll_idx].revents = rev;
+                ++ready;
+            }
+        }
+    } else if (ready == 0 && timeout_ms != 0) {
+        if (timeout_ms > 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{timeout_ms});
+        } else {
+            // Yield briefly when blocked with no sockets so threads remain responsive.
+            std::this_thread::sleep_for(std::chrono::milliseconds{10});
+        }
+    }
+
+    return ready;
+}
+
 void RegisterFileSystem(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("6c3rCVE-fTU", "libkernel", 1, "libkernel", open);
     LIB_FUNCTION("wuCroIGjt2g", "libScePosix", 1, "libkernel", posix_open);
@@ -2768,8 +2974,10 @@ void RegisterFileSystem(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("FN4gaPmuFV8", "libkernel", 1, "libkernel", posix_write);
     LIB_FUNCTION("4wSze92BhLI", "libkernel", 1, "libkernel", sceKernelWrite);
     LIB_FUNCTION("+WRlkKjZvag", "libkernel", 1, "libkernel", readv);
+    LIB_FUNCTION("+WRlkKjZvag", "libScePosix", 1, "libkernel", readv);
     LIB_FUNCTION("I7ImcLds-uU", "libkernel", 1, "libkernel", readv);
     LIB_FUNCTION("QqxBetgJH+g", "libkernel", 1, "libkernel", sceKernelReadv);
+    LIB_FUNCTION("QqxBetgJH+g", "libScePosix", 1, "libkernel", sceKernelReadv);
     LIB_FUNCTION("YSHRBRLn2pI", "libkernel", 1, "libkernel", writev);
     LIB_FUNCTION("Z2aKdxzS4KE", "libkernel", 1, "libkernel", writev);
     LIB_FUNCTION("kAt6VDbHmro", "libkernel", 1, "libkernel", sceKernelWritev);
@@ -2786,6 +2994,7 @@ void RegisterFileSystem(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("c7ZnT7V1B98", "libScePosix", 1, "libkernel", posix_rmdir);
     LIB_FUNCTION("c7ZnT7V1B98", "libkernel", 1, "libkernel", posix_rmdir);
     LIB_FUNCTION("naInUjYt3so", "libkernel", 1, "libkernel", sceKernelRmdir);
+    LIB_FUNCTION("8vE6Z6VEYyk", "libkernel", 1, "libkernel", posix_access);
     LIB_FUNCTION("8vE6Z6VEYyk", "libkernel_psmkit", 1, "libkernel", posix_access);
     LIB_FUNCTION("6mMQ1MSPW-Q", "libkernel", 1, "libkernel", posix_chdir);
     LIB_FUNCTION("6mMQ1MSPW-Q", "libkernel_psmkit", 1, "libkernel", posix_chdir);
@@ -2853,6 +3062,11 @@ void RegisterFileSystem(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("AUXVxWeJU-A", "libkernel", 1, "libkernel", sceKernelUnlink);
     LIB_FUNCTION("T8fER+tIGgk", "libScePosix", 1, "libkernel", posix_select);
     LIB_FUNCTION("T8fER+tIGgk", "libkernel", 1, "libkernel", posix_select);
+    LIB_FUNCTION("ZO2nWoTAv60", "libkernel", 1, "libkernel", posix_pselect);
+    LIB_FUNCTION("ZO2nWoTAv60", "libScePosix", 1, "libkernel", posix_pselect);
+    LIB_FUNCTION("ku7D4q1Y9PI", "libkernel", 1, "libkernel", posix_poll);
+    LIB_FUNCTION("ku7D4q1Y9PI", "libkernel_psmkit", 1, "libkernel", posix_poll);
+    LIB_FUNCTION("ku7D4q1Y9PI", "libScePosix", 1, "libkernel", posix_poll);
     LIB_FUNCTION("8nY19bKoiZk", "libkernel", 1, "libkernel", posix_fcntl);
     LIB_FUNCTION("8nY19bKoiZk", "libScePosix", 1, "libkernel", posix_fcntl);
     LIB_FUNCTION("t0fXUzq61Z4", "libkernel", 1, "libkernel", posix_fcntl);
@@ -2889,6 +3103,10 @@ void RegisterFileSystem(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("+rWFNYiNaEM", "libScePosix", 1, "libkernel", posix_fstatfs);
     LIB_FUNCTION("ngZnQWyUvGI", "libkernel", 1, "libkernel", posix_statfs);
     LIB_FUNCTION("ngZnQWyUvGI", "libScePosix", 1, "libkernel", posix_statfs);
+    LIB_FUNCTION("pd02UI9TbOA", "libkernel", 1, "libkernel", posix_readlink);
+    LIB_FUNCTION("pd02UI9TbOA", "libScePosix", 1, "libkernel", posix_readlink);
+    LIB_FUNCTION("pd02UI9TbOA", "libkernel_sys", 1, "libkernel", posix_readlink);
+    LIB_FUNCTION("wPwQ0-epfJw", "libkernel", 1, "libkernel", posix_readlink);
 }
 
 } // namespace Libraries::Kernel

@@ -4,11 +4,13 @@
 #pragma once
 #include <memory>
 #include "core/file_sys/devices/base_device.h"
+#include "core/file_sys/devices/logger.h"
 
 namespace Core::Devices {
 
 class ConsoleDevice final : public BaseDevice {
     u32 handle;
+    Logger logger{"console", false};
 
 public:
     static std::shared_ptr<BaseDevice> Create(u32 handle, const char*, s32, u16);

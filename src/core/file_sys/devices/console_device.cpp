@@ -16,13 +16,11 @@ s32 ConsoleDevice::ioctl(u32 cmd, void* args) {
 }
 
 s64 ConsoleDevice::write(const void* buf, u64 nbytes) {
-    LOG_ERROR(Kernel_Fs, "(STUBBED) called");
-    return 0;
+    return logger.write(buf, nbytes);
 }
 
 s64 ConsoleDevice::writev(const Libraries::Kernel::OrbisKernelIovec* iov, s32 iovcnt) {
-    LOG_ERROR(Kernel_Fs, "(STUBBED) called");
-    return 0;
+    return logger.writev(iov, iovcnt);
 }
 
 s64 ConsoleDevice::readv(const Libraries::Kernel::OrbisKernelIovec* iov, s32 iovcnt) {

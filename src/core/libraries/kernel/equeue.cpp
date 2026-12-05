@@ -219,7 +219,7 @@ int EqueueInternal::WaitForEvents(OrbisKernelEvent* ev, int num, const OrbisKern
         } else {
             m_cond.wait(lock, [&] {
                 count = GetTriggeredEvents(ev, num);
-                return m_closing || count > 0;
+                return m_closing || count != 0;
             });
         }
     } else {
@@ -238,7 +238,7 @@ int EqueueInternal::WaitForEvents(OrbisKernelEvent* ev, int num, const OrbisKern
         } else {
             m_cond.wait_for(lock, std::chrono::microseconds(micros), [&] {
                 count = GetTriggeredEvents(ev, num);
-                return m_closing || count > 0;
+                return m_closing || count != 0;
             });
         }
     }
@@ -276,8 +276,12 @@ int EqueueInternal::GetTriggeredEvents(OrbisKernelEvent* ev, int num) {
         CheckIoEvent(*it);
 
         if (it->IsTriggered()) {
+            if (ev == nullptr) {
+                return -2;
+            }
             ev[count++] = it->event;
-            if (it->event.flags & OrbisKernelEvent::Flags::Clear) {
+            if (it->event.filter == OrbisKernelEvent::Filter::VideoOut ||
+                (it->event.flags & OrbisKernelEvent::Flags::Clear)) {
                 it->Clear();
             }
             if (it->event.flags & OrbisKernelEvent::Flags::OneShot) {
@@ -424,6 +428,9 @@ int EqueueInternal::WaitForSmallTimer(OrbisKernelEvent* ev, int num, u32 micros)
                 const SmallTimer& st = it->second;
 
                 if (curr_clock - st.added >= st.interval) {
+                    if (ev == nullptr) {
+                        return -2;
+                    }
                     ev[count++] = st.event;
                     it = m_small_timers.erase(it);
                 } else {
@@ -564,7 +571,7 @@ s32 PS4_SYSV_ABI posix_kevent(s32 handle, OrbisKernelEvent* changelist, u64 ncha
             count = equeue->WaitForEvents(eventlist, nevents, nullptr);
         }
         if (count < 0) {
-            *__Error() = POSIX_EBADF;
+            *__Error() = (count == -2) ? POSIX_EFAULT : POSIX_EBADF;
             return ORBIS_FAIL;
         }
     }
@@ -665,11 +672,15 @@ int PS4_SYSV_ABI sceKernelWaitEqueue(OrbisKernelEqueue eq, OrbisKernelEvent* ev,
     TRACE_HINT(equeue->GetName());
     LOG_TRACE(Kernel_Event, "equeue = {} num = {}", equeue->GetName(), num);
 
-    if (ev == nullptr || out == nullptr) {
+    if (out == nullptr) {
         return ORBIS_KERNEL_ERROR_EFAULT;
     }
 
     const int count = equeue->WaitForEvents(ev, num, timo);
+    if (count == -2) {
+        *out = 0;
+        return ORBIS_KERNEL_ERROR_EFAULT;
+    }
     if (count < 0) {
         *out = 0;
         return ORBIS_KERNEL_ERROR_EBADF;

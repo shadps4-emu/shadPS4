@@ -88,6 +88,7 @@ struct DmemEntry : SplayTreeNode {
     DmemMemoryType mtype{-1};
     u8 budget_id{0xFF};
     u8 control_count{};
+    u32 allowed_prot{0x37};
     bool is_free{true};
 
     u64 Size() const {
@@ -190,6 +191,8 @@ public:
     s32 GetDirectMemoryType(PAddr addr, s32* mtype_out, PAddr* start_out, PAddr* end_out);
 
     s32 SetDirectMemoryType(PAddr addr, u64 size, s32 mtype);
+
+    s32 Protect(PAddr start, u64 size, s32 pid, u32 prot);
 
     bool IsDmemBackingValid(PAddr addr, u64 size, DmemMemoryType mtype_override, MemoryProt prot,
                             MemoryMapFlags flags, MemoryProt* max_prot);

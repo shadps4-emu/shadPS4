@@ -1,18 +1,23 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <array>
+#include <cstring>
 #include <mutex>
+#include <string_view>
 
 #include "common/elf_info.h"
 #include "common/logging/log.h"
 #include "core/libraries/error_codes.h"
+#include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/sysmodule/sysmodule.h"
 #include "core/libraries/sysmodule/sysmodule_error.h"
 #include "core/libraries/sysmodule/sysmodule_internal.h"
-#include "core/linker.h"
+#include "core/memory/dynlib.h"
 
 namespace Libraries::SysModule {
 
@@ -42,14 +47,50 @@ s32 PS4_SYSV_ABI sceSysmoduleGetModuleInfoForUnwind(VAddr addr, s32 flags,
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceSysmoduleIsCalledFromSysModule() {
-    LOG_ERROR(Lib_SysModule, "(STUBBED) called");
-    return ORBIS_OK;
+s32 PS4_SYSV_ABI sceSysmoduleIsCalledFromSysModule(VAddr addr) {
+    LOG_TRACE(Lib_SysModule, "called, addr = {:#x}", addr);
+    std::scoped_lock lk{g_mutex};
+    return isCalledFromSysModule(addr) ? 1 : 0;
 }
 
 s32 PS4_SYSV_ABI sceSysmoduleIsCameraPreloaded() {
-    LOG_ERROR(Lib_SysModule, "(STUBBED) called");
-    return ORBIS_OK;
+    LOG_TRACE(Lib_SysModule, "called");
+    s32 sdk_ver = 0;
+    Kernel::sceKernelGetCompiledSdkVersion(&sdk_ver);
+
+    const s32 pid = Core::CurProc().pid;
+    Kernel::OrbisKernelAppInfo app_info{};
+    if (Kernel::sceKernelGetAppInfo(pid, &app_info) == ORBIS_OK &&
+        static_cast<u32>(sdk_ver) >= Common::ElfInfo::FW_250 &&
+        static_cast<s64>(app_info.preload_prx_flags) < 0) {
+        return static_cast<s32>((app_info.preload_prx_flags >> 14) & 1);
+    }
+
+    Kernel::AuthInfoData auth_info{};
+    if (Kernel::get_authinfo(pid, &auth_info) == ORBIS_OK && ((auth_info.caps[0] >> 62) & 1) != 0) {
+        return 0;
+    }
+
+    auto& proc = Core::CurProc();
+    const auto* exe = proc.p_dynlib.libprogram;
+    if (exe != nullptr) {
+        static constexpr std::array<std::string_view, 5> CompilerModules{
+            "MonoCompiler.elf",    "orbis-jsc-compiler.self", "ccWriter",
+            "JavaJitCompiler.elf", "ps2-emu-compiler.self",
+        };
+        if (std::ranges::contains(CompilerModules,
+                                  std::string_view{exe->GetModuleInfo().name.data()})) {
+            return 0;
+        }
+    }
+
+    const auto* param = proc.p_dynlib.GetProcParam();
+    if (param != nullptr && param->size >= 0x40 && param->process_name != nullptr &&
+        std::strncmp(param->process_name, "SceSpZeroConf", 0x100) == 0) {
+        return 0;
+    }
+
+    return 1;
 }
 
 s32 PS4_SYSV_ABI sceSysmoduleIsLoaded(OrbisSysModule id) {
@@ -98,9 +139,13 @@ s32 PS4_SYSV_ABI sceSysmoduleLoadModule(OrbisSysModule id) {
     return result;
 }
 
-s32 PS4_SYSV_ABI sceSysmoduleLoadModuleByNameInternal() {
-    LOG_ERROR(Lib_SysModule, "(STUBBED) called");
-    return ORBIS_OK;
+s32 PS4_SYSV_ABI sceSysmoduleLoadModuleByNameInternal(const char* module_name, u64 args,
+                                                      const void* argp, u32 flags, s32* pRes) {
+    LOG_INFO(Lib_SysModule, "called, name = {}", module_name ? module_name : "<null>");
+    if (module_name == nullptr) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+    return loadModuleByNameInternal(module_name, args, argp, flags, pRes);
 }
 
 s32 PS4_SYSV_ABI sceSysmoduleLoadModuleInternal(OrbisSysModuleInternal id) {
@@ -145,7 +190,7 @@ s32 PS4_SYSV_ABI sceSysmodulePreloadModuleForLibkernel() {
 }
 
 s32 PS4_SYSV_ABI sceSysmoduleUnloadModule(OrbisSysModule id) {
-    LOG_ERROR(Lib_SysModule, "(STUBBED) called, id = {:#x}", id);
+    LOG_INFO(Lib_SysModule, "called, id = {:#x}", id);
     if (id == 0) {
         return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
@@ -154,19 +199,35 @@ s32 PS4_SYSV_ABI sceSysmoduleUnloadModule(OrbisSysModule id) {
     return unloadModule(id, 0, nullptr, nullptr, false);
 }
 
-s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleByNameInternal() {
-    LOG_ERROR(Lib_SysModule, "(STUBBED) called");
-    return ORBIS_OK;
+s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleByNameInternal(s32 handle, u64 args, const void* argp,
+                                                        u32 flags, s32* pRes) {
+    LOG_INFO(Lib_SysModule, "called, handle = {:#x}", handle);
+    return Kernel::sceKernelStopUnloadModule(handle, args, argp, flags, nullptr, pRes);
 }
 
-s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleInternal() {
-    LOG_ERROR(Lib_SysModule, "(STUBBED) called");
-    return ORBIS_OK;
+s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleInternal(OrbisSysModuleInternal id) {
+    LOG_INFO(Lib_SysModule, "called, id = {:#x}", id);
+    if ((id & 0x7fffffff) == 0) {
+        return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
+    }
+    if (id == 0x80000039) {
+        return unloadModule(id, 0, nullptr, nullptr, true);
+    }
+
+    std::scoped_lock lk{g_mutex};
+    return unloadModule(id, 0, nullptr, nullptr, true);
 }
 
-s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleInternalWithArg() {
-    LOG_ERROR(Lib_SysModule, "(STUBBED) called");
-    return ORBIS_OK;
+s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleInternalWithArg(OrbisSysModuleInternal id, s32 argc,
+                                                         const void* argv, u32 flags,
+                                                         s32* res_out) {
+    LOG_INFO(Lib_SysModule, "called, id = {:#x}, flags = {:#x}", id, flags);
+    if ((id & 0x7fffffff) == 0 || flags != 0) {
+        return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
+    }
+
+    std::scoped_lock lk{g_mutex};
+    return unloadModule(id, argc, argv, res_out, true);
 }
 
 void RegisterLib(Core::Loader::SymbolsResolver* sym) {

@@ -381,6 +381,10 @@ set(KERNEL_LIB src/core/libraries/kernel/coredump/coredump.cpp
                src/core/libraries/kernel/equeue.h
                src/core/libraries/kernel/file_system.cpp
                src/core/libraries/kernel/file_system.h
+               src/core/libraries/kernel/ipc.cpp
+               src/core/libraries/kernel/ipc.h
+               src/core/libraries/kernel/ipmi.cpp
+               src/core/libraries/kernel/ipmi.h
                src/core/libraries/kernel/kernel.cpp
                src/core/libraries/kernel/kernel.h
                src/core/libraries/kernel/memory.cpp
@@ -1048,6 +1052,13 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/memory/budget.h
          src/core/memory/dmem_map.cpp
          src/core/memory/dmem_map.h
+         src/core/memory/dynlib.cpp
+         src/core/memory/dynlib.h
+         src/core/memory/forward_list.h
+         src/core/memory/kern_dynlib.cpp
+         src/core/memory/kern_dynlib.h
+         src/core/memory/self.cpp
+         src/core/memory/self.h
          src/core/memory/kernel.cpp
          src/core/memory/kernel.h
          src/core/memory/flexible_pool.h
@@ -1060,10 +1071,6 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/debug_state.h
          src/core/debugger.cpp
          src/core/debugger.h
-         src/core/linker.cpp
-         src/core/linker.h
-         src/core/module.cpp
-         src/core/module.h
          src/core/platform.h
          src/core/signals.cpp
          src/core/signals.h
