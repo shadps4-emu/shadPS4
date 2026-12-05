@@ -61,8 +61,8 @@ std::string DiscoveryResponder::BuildResponse() const {
                        "system-version:{:08X}\n"
                        "running-app-name:{}\n"
                        "running-app-titleid:{}\n",
-                       mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], CURRENT_FIRMWARE_VERSION,
-                       elf.Title(), elf.GameSerial());
+                       mac[0], mac[1], mac[2], mac[3], mac[4], mac[5],
+                       Kernel::CURRENT_FIRMWARE_VERSION, elf.Title(), elf.GameSerial());
 }
 
 void DiscoveryResponder::Run(std::stop_token stop) {
