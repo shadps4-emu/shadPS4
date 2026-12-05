@@ -246,8 +246,8 @@ void VideoOutDriver::Flip(const Request& req) {
         std::unique_lock lock{port->port_mutex};
         auto& flip_status = port->flip_status;
         flip_status.count++;
-        flip_status.process_time = Libraries::Kernel::sceKernelGetProcessTime();
-        flip_status.tsc = Libraries::Kernel::sceKernelReadTsc();
+        flip_status.process_time = Core::GetGuestProcessTime();
+        flip_status.tsc = Core::ReadGuestTsc();
         flip_status.flip_arg = req.flip_arg;
         flip_status.current_buffer = req.index;
         if (req.eop) {
@@ -302,7 +302,7 @@ bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg,
             ++port->flip_status.gc_queue_num;
         }
         ++port->flip_status.flip_pending_num; // integral GPU and CPU pending flips counter
-        port->flip_status.submit_tsc = Libraries::Kernel::sceKernelReadTsc();
+        port->flip_status.submit_tsc = Core::ReadGuestTsc();
     }
 
     if (!is_eop) {
@@ -401,8 +401,8 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
 
             // Update vblank status
             vblank_status.count++;
-            vblank_status.process_time = Libraries::Kernel::sceKernelGetProcessTime();
-            vblank_status.tsc = Libraries::Kernel::sceKernelReadTsc();
+            vblank_status.process_time = Core::GetGuestProcessTime();
+            vblank_status.tsc = Core::ReadGuestTsc();
             main_port.vblank_cv.notify_all();
         }
 

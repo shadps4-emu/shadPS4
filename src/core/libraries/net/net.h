@@ -10,8 +10,8 @@
 #include "common/types.h"
 #include "core/libraries/net/net_types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Net {
@@ -237,7 +237,7 @@ s32 PS4_SYSV_ABI Func_0E707A589F751C68();
 s32 PS4_SYSV_ABI sceNetEmulationGet();
 s32 PS4_SYSV_ABI sceNetEmulationSet();
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 
 struct SystemHooks {
     std::function<bool()> is_online;

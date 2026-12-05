@@ -5,8 +5,8 @@
 
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Audiodec {
@@ -84,6 +84,6 @@ struct OrbisAudiodecAacBsiInfo {
 };
 static_assert(sizeof(OrbisAudiodecAacBsiInfo) == 0x14);
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 
 } // namespace Libraries::Audiodec

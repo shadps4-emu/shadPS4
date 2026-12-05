@@ -6,8 +6,8 @@
 #include "common/types.h"
 #include "core/libraries/camera/camera.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::VrTracker {
@@ -403,5 +403,5 @@ s32 PS4_SYSV_ABI sceVrTrackerStopLiveCapture();
 s32 PS4_SYSV_ABI sceVrTrackerUnregisterDevice(const s32 handle);
 s32 PS4_SYSV_ABI sceVrTrackerTerm();
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::VrTracker
