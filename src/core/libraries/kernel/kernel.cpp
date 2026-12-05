@@ -708,6 +708,52 @@ struct RegMgrStore {
     }
 };
 
+s32 RegionFromPsCode(u32 pscode) {
+    switch (pscode) {
+    case 0x181:
+    case 0x182:
+        return 11; // TOOL
+    case 0x183:
+    case 0x18e:
+        return 1; // J1
+    case 0x184:
+        return 2; // UC2
+    case 0x185:
+        return 5; // CEL
+    case 0x186:
+        return 6; // KR2
+    case 0x187:
+        return 4; // CEK
+    case 0x188:
+        return 10; // MX2
+    case 0x189:
+        return 3; // AU3
+    case 0x18a:
+        return 7; // E12
+    case 0x18b:
+        return 8; // TW1
+    case 0x18c:
+        return 9; // RU3
+    case 0x18d:
+        return 13; // CN9
+    case 0x18f:
+        return 12; // BR2
+    default:
+        return 0;
+    }
+}
+
+std::string_view RegionIdToStr(u32 region_id) {
+    static constexpr std::array<std::string_view, 14> kRegionStrs = {
+        "",    "J1",  "UC2", "AU3", "CEK",  "CEL", "KR2",
+        "E12", "TW1", "RU3", "MX2", "TOOL", "BR2", "CN9",
+    };
+    if (region_id == 0 || region_id >= kRegionStrs.size()) {
+        return {};
+    }
+    return kRegionStrs[region_id];
+}
+
 } // namespace
 
 s32 PS4_SYSV_ABI __sys_regmgr_call(u32 op, u32 key, void* result, void* value, u64 len) {
@@ -738,6 +784,47 @@ s32 PS4_SYSV_ABI __sys_regmgr_call(u32 op, u32 key, void* result, void* value, u
 
     std::scoped_lock lk{s_reg_mutex};
     s_reg.EnsureLoaded();
+    constexpr u32 RegKeySystemLanguage = 0x02020000;
+    constexpr u32 RegKeySystemButtonAssign = 0x020b0000;
+    constexpr u32 RegKeySystemUpdatePsCode = 0x02800300;
+    constexpr u32 RegKeyDateTimezone = 0x05010000;
+    constexpr u32 RegKeyDateFormat = 0x05020000;
+    constexpr u32 RegKeyTimeFormat = 0x05030000;
+    constexpr u32 RegKeyDateSummerTime = 0x05040000;
+    constexpr u32 RegKeyUserRecoverySlot = 0x07410000;
+
+    auto get_region = [&]() -> s32 {
+        if (const auto it = s_reg.ints.find(RegKeySystemUpdatePsCode); it != s_reg.ints.end()) {
+            if (const s32 region = RegionFromPsCode(static_cast<u32>(it->second)); region != 0) {
+                return region;
+            }
+        }
+        return EmulatorSettings.IsDevKit() ? 11 : 2;
+    };
+
+    auto get_reg_int = [&](u32 reg_key) -> s32 {
+        if (const auto it = s_reg.ints.find(reg_key); it != s_reg.ints.end()) {
+            return it->second;
+        }
+        switch (reg_key) {
+        case RegKeySystemLanguage:
+            return EmulatorSettings.GetConsoleLanguage();
+        case RegKeySystemButtonAssign:
+            return EmulatorSettings.IsCircleEnter() ? 0 : 1;
+        case RegKeyDateTimezone:
+            return 0xc;
+        case RegKeyDateFormat:
+            return 1;
+        case RegKeyTimeFormat:
+            return 1;
+        case RegKeyUserRecoverySlot:
+            // UserService interprets non-negative 0x7410000 as interrupted user recovery.
+            return -1;
+        default:
+            return 0;
+        }
+    };
+
     switch (op) {
     case 1: { // SetInt
         if (value == nullptr || len < sizeof(s32)) {
@@ -757,13 +844,7 @@ s32 PS4_SYSV_ABI __sys_regmgr_call(u32 op, u32 key, void* result, void* value, u
         if (value == nullptr || len < sizeof(s32)) {
             return set_res(ORBIS_KERNEL_ERROR_EINVAL);
         }
-        // UserService interprets non-negative 0x7410000 as interrupted user recovery.
-        if (const auto it = s_reg.ints.find(key); it != s_reg.ints.end()) {
-            *static_cast<s32*>(value) = it->second;
-        } else {
-            constexpr u32 RegKeyUserRecoverySlot = 0x7410000;
-            *static_cast<s32*>(value) = (key == RegKeyUserRecoverySlot) ? -1 : 0;
-        }
+        *static_cast<s32*>(value) = get_reg_int(key);
         return set_res(ORBIS_OK);
     case 3: { // SetStr
         if (value == nullptr || len == 0) {
@@ -820,7 +901,34 @@ s32 PS4_SYSV_ABI __sys_regmgr_call(u32 op, u32 key, void* result, void* value, u
     case 0x11: // sceRegMgrIsInitOK
         return set_res(1);
     case 0x12: // sceRegMgrSrvGetRegion
-        return set_res(1);
+        return set_res(get_region());
+    case 0x13:   // sceRegMgrSrvGetRegionStr
+    case 0x14: { // sceRegMgrSrvCnvRegionStr
+        if (value == nullptr || len == 0) {
+            return set_res(ORBIS_KERNEL_ERROR_EINVAL);
+        }
+        const u32 region_id = (op == 0x13) ? static_cast<u32>(get_region()) : key;
+        const std::string_view region_str = RegionIdToStr(region_id);
+        if (region_str.empty()) {
+            return set_res(ORBIS_KERNEL_ERROR_EINVAL);
+        }
+        const size_t copy_len = std::min<size_t>(region_str.size(), len - 1);
+        std::memcpy(value, region_str.data(), copy_len);
+        static_cast<char*>(value)[copy_len] = '\0';
+        return set_res(ORBIS_OK);
+    }
+    case 0x15: { // sceRegMgrSrvCnvRegionInt
+        if (value == nullptr) {
+            return set_res(ORBIS_KERNEL_ERROR_EINVAL);
+        }
+        const std::string_view target(static_cast<const char*>(value));
+        for (u32 id = 1; id <= 13; ++id) {
+            if (RegionIdToStr(id) == target) {
+                return set_res(static_cast<s32>(id));
+            }
+        }
+        return set_res(ORBIS_KERNEL_ERROR_EINVAL);
+    }
     case 0x16: // sceRegMgrSrvGetMachineType
         return set_res(0);
     case 0x18:   // sceRegMgrNonSysSetInt
@@ -832,8 +940,34 @@ s32 PS4_SYSV_ABI __sys_regmgr_call(u32 op, u32 key, void* result, void* value, u
         const std::pair<u64, u32> nkey{msg->id, msg->index};
         if (op == 0x18) {
             s_non_sys_ints[nkey] = msg->value;
+        } else if (const auto it = s_non_sys_ints.find(nkey); it != s_non_sys_ints.end()) {
+            msg->value = it->second;
+        } else if (msg->index == 0) {
+            switch (msg->id) {
+            case 0x12356328ecf5617bULL:
+                msg->value = get_reg_int(RegKeySystemLanguage);
+                break;
+            case 0x22666251fe7becffULL:
+                msg->value = get_reg_int(RegKeySystemButtonAssign);
+                break;
+            case 0x596b60e8fda47e4cULL:
+                msg->value = get_reg_int(RegKeyDateFormat);
+                break;
+            case 0x1bd16a3e9b03ed9aULL:
+                msg->value = get_reg_int(RegKeyTimeFormat);
+                break;
+            case 0x123d6328eff5667bULL:
+                msg->value = get_reg_int(RegKeyDateTimezone);
+                break;
+            case 0x03d261027dfff0a4ULL:
+                msg->value = get_reg_int(RegKeyDateSummerTime);
+                break;
+            default:
+                msg->value = 0;
+                break;
+            }
         } else {
-            msg->value = s_non_sys_ints.contains(nkey) ? s_non_sys_ints[nkey] : 0;
+            msg->value = 0;
         }
         return set_res(ORBIS_OK);
     }
