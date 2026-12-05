@@ -513,7 +513,8 @@ int PS4_SYSV_ABI sceAppContentInitialize(const OrbisAppContentInitParam* initPar
     if (const auto value = param_sfo->GetString("TITLE_ID"); value.has_value()) {
         title_id = *value;
     } else {
-        UNREACHABLE_MSG("Failed to get TITLE_ID");
+        LOG_WARNING(Lib_AppContent, "Failed to get TITLE_ID from param.sfo");
+        title_id.clear();
     }
 
     struct ServiceEntry {
@@ -544,7 +545,9 @@ int PS4_SYSV_ABI sceAppContentInitialize(const OrbisAppContentInitParam* initPar
     for (const auto& srv : services) {
         std::filesystem::path path;
         if (srv.service_label == 0) {
-            path = addons_dir / title_id;
+            if (!title_id.empty()) {
+                path = addons_dir / title_id;
+            }
         } else if (srv.service_id.length() >= 16) {
             path = addons_dir / srv.service_id.substr(7, 9);
         }
