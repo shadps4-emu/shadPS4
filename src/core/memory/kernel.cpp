@@ -511,4 +511,10 @@ void MemoryManager::InvalidateMemory(const VAddr addr, const u64 size) const {
     }
 }
 
+void MemoryManager::SetPrtAperture(const u32 id, const VAddr addr, const u64 size) const {
+    if (rasterizer) {
+        rasterizer->SetPrtAperture(id, addr, size);
+    }
+}
+
 } // namespace Core
