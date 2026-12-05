@@ -2307,11 +2307,12 @@ static RedZonePatchResult PatchSegmentStatically(u64 segment_addr, u64 segment_s
                 continue;
             }
             const PatchInfo* matching_patch = FindMatchingPatch(decoded);
+            if (matching_patch == nullptr) {
+                continue;
+            }
             if (rdtsc_only) {
-                if (matching_patch != nullptr) {
-                    rewrite_sites.emplace(address, InstructionRewrite{.cpu_patch = matching_patch});
-                    ++result.cpu_patch_instruction_count;
-                }
+                rewrite_sites.emplace(address, InstructionRewrite{.cpu_patch = matching_patch});
+                ++result.cpu_patch_instruction_count;
                 continue;
             }
             const auto [patched, _] = TryPatch(reinterpret_cast<u8*>(address), module);
@@ -2921,6 +2922,19 @@ static void PatchUncoveredRdtsc(u64 segment_addr, u64 segment_size,
             return;
         }
         const u64 range_size = range_end - range_start;
+        const auto* bytes = reinterpret_cast<const u8*>(range_start);
+        bool has_rdtsc_bytes = false;
+        for (u64 i = 0; i + 1 < range_size; ++i) {
+            if (bytes[i] == 0x0F &&
+                (bytes[i + 1] == 0x31 ||
+                 (i + 2 < range_size && bytes[i + 1] == 0x01 && bytes[i + 2] == 0xF9))) {
+                has_rdtsc_bytes = true;
+                break;
+            }
+        }
+        if (!has_rdtsc_bytes) {
+            return;
+        }
         std::vector<u8> starts(range_size / 8 + 1);
         std::vector<u8> targets(range_size / 8 + 1);
         std::vector<uintptr_t> rdtscs;
