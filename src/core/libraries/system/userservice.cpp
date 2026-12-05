@@ -1048,8 +1048,12 @@ int PS4_SYSV_ABI sceUserServiceGetThemeBgImageZoom() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceUserServiceGetThemeEntitlementId() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
+s32 PS4_SYSV_ABI sceUserServiceGetThemeEntitlementId(OrbisUserServiceUserId user_id,
+                                                     char* entitlement_id, std::size_t size) {
+    if (entitlement_id == nullptr || size == 0) {
+        return ORBIS_USER_SERVICE_ERROR_INVALID_ARGUMENT;
+    }
+    entitlement_id[0] = '\0';
     return ORBIS_OK;
 }
 

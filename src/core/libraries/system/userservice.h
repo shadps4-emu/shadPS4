@@ -255,7 +255,8 @@ int PS4_SYSV_ABI sceUserServiceGetTeamShowAboutTeam();
 int PS4_SYSV_ABI sceUserServiceGetThemeBgImageDimmer();
 int PS4_SYSV_ABI sceUserServiceGetThemeBgImageWaveColor();
 int PS4_SYSV_ABI sceUserServiceGetThemeBgImageZoom();
-int PS4_SYSV_ABI sceUserServiceGetThemeEntitlementId();
+s32 PS4_SYSV_ABI sceUserServiceGetThemeEntitlementId(OrbisUserServiceUserId user_id,
+                                                     char* entitlement_id, std::size_t size);
 int PS4_SYSV_ABI sceUserServiceGetThemeHomeShareOwner();
 int PS4_SYSV_ABI sceUserServiceGetThemeTextShadow();
 int PS4_SYSV_ABI sceUserServiceGetThemeWaveColor();
