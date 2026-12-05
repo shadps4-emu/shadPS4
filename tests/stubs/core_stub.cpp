@@ -5,8 +5,14 @@
 
 namespace Core {
 
+struct Proc;
+
 Emulator::Emulator() {}
 Emulator::~Emulator() {}
 void Emulator::Shutdown() {}
+
+Proc* TryCurProc() {
+    return nullptr;
+}
 
 } // namespace Core
