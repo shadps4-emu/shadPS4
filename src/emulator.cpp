@@ -36,7 +36,9 @@
 #include "core/file_format/psf.h"
 #include "core/file_format/trp.h"
 #include "core/file_sys/fs.h"
+#include "core/libraries/kernel/ipmi.h"
 #include "core/libraries/kernel/kernel.h"
+#include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/net/net_discovery.h"
 #include "core/libraries/network/http_host_overrides.h"
@@ -395,61 +397,75 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         return;
     }
 
-    // Applications expect to be run from /app0 so mount the file's parent path as app0.
+    const auto& user_dir = Common::FS::GetUserPath(Common::FS::PathType::UserDir);
+    const auto host_system_dir = user_dir / "system";
+    std::error_code ec_sys_rel;
+    const auto rel_system = std::filesystem::relative(file, host_system_dir, ec_sys_rel);
+    const bool is_system_elf =
+        !from_archive && !ec_sys_rel && !rel_system.empty() && *rel_system.begin() != "..";
+
     auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
-    mnt->Mount(game_folder, "/app0", true);
-    // Certain games may use /hostapp as well such as CUSA001100
-    mnt->Mount(game_folder, "/hostapp", true);
+    if (is_system_elf) {
+        mnt->Mount(host_system_dir, "/system", true);
+    } else {
+        // Applications expect to be run from /app0 so mount the file's parent path as app0.
+        mnt->Mount(game_folder, "/app0", true);
+        // Certain games may use /hostapp as well such as CUSA001100
+        mnt->Mount(game_folder, "/hostapp", true);
+    }
 
     // Load param.sfo details if it exists
     std::string id;
     std::string title;
     std::string app_version;
-    u32 sdk_version;
-    u32 fw_version;
+    u32 sdk_version = 0;
+    u32 fw_version = 0x4700000;
     bool param_sfo_exists = false;
     Common::PSFAttributes psf_attributes{};
 
-    if (auto psf_handle = mnt->Open("/app0/sce_sys/param.sfo", /*writable=*/false)) {
-        auto* param_sfo = Common::Singleton<PSF>::Instance();
-        ASSERT_MSG(param_sfo->Open(psf_handle), "Failed to open param.sfo");
-        param_sfo_exists = true;
+    if (!is_system_elf) {
+        if (auto psf_handle = mnt->Open("/app0/sce_sys/param.sfo", /*writable=*/false)) {
+            auto* param_sfo = Common::Singleton<PSF>::Instance();
+            ASSERT_MSG(param_sfo->Open(psf_handle), "Failed to open param.sfo");
+            param_sfo_exists = true;
 
-        const auto content_id = param_sfo->GetString("CONTENT_ID");
-        const auto title_id = param_sfo->GetString("TITLE_ID");
-        if (content_id.has_value() && !content_id->empty()) {
-            id = std::string(*content_id, 7, 9);
-        } else if (title_id.has_value()) {
-            id = *title_id;
-        }
-        title = param_sfo->GetString("TITLE").value_or("Unknown title");
-        fw_version = param_sfo->GetInteger("SYSTEM_VER").value_or(0x4700000);
-        app_version = param_sfo->GetString("APP_VER").value_or("Unknown version");
-        if (const auto raw_attributes = param_sfo->GetInteger("ATTRIBUTE")) {
-            psf_attributes.raw = *raw_attributes;
-        }
-
-        // Extract sdk version from pubtool info.
-        std::string_view pubtool_info =
-            param_sfo->GetString("PUBTOOLINFO").value_or("Unknown value");
-        u64 sdk_ver_offset = pubtool_info.find("sdk_ver");
-
-        if (sdk_ver_offset == pubtool_info.npos) {
-            // Default to using firmware version if SDK version is not found.
-            sdk_version = fw_version;
-        } else {
-            // Increment offset to account for sdk_ver= part of string.
-            sdk_ver_offset += 8;
-            u64 sdk_ver_len = pubtool_info.find(",", sdk_ver_offset);
-            if (sdk_ver_len == pubtool_info.npos) {
-                // If there's no more commas, this is likely the last entry of pubtool info.
-                // Use string length instead.
-                sdk_ver_len = pubtool_info.size();
+            const auto content_id = param_sfo->GetString("CONTENT_ID");
+            const auto title_id = param_sfo->GetString("TITLE_ID");
+            if (content_id.has_value() && !content_id->empty()) {
+                id = std::string(*content_id, 7, 9);
+            } else if (title_id.has_value()) {
+                id = *title_id;
             }
-            sdk_ver_len -= sdk_ver_offset;
-            std::string sdk_ver_string = pubtool_info.substr(sdk_ver_offset, sdk_ver_len).data();
-            // Number is stored in base 16.
-            sdk_version = std::stoi(sdk_ver_string, nullptr, 16);
+            title = param_sfo->GetString("TITLE").value_or("Unknown title");
+            fw_version = param_sfo->GetInteger("SYSTEM_VER").value_or(0x4700000);
+            app_version = param_sfo->GetString("APP_VER").value_or("Unknown version");
+            if (const auto raw_attributes = param_sfo->GetInteger("ATTRIBUTE")) {
+                psf_attributes.raw = *raw_attributes;
+            }
+
+            // Extract sdk version from pubtool info.
+            std::string_view pubtool_info =
+                param_sfo->GetString("PUBTOOLINFO").value_or("Unknown value");
+            u64 sdk_ver_offset = pubtool_info.find("sdk_ver");
+
+            if (sdk_ver_offset == pubtool_info.npos) {
+                // Default to using firmware version if SDK version is not found.
+                sdk_version = fw_version;
+            } else {
+                // Increment offset to account for sdk_ver= part of string.
+                sdk_ver_offset += 8;
+                u64 sdk_ver_len = pubtool_info.find(",", sdk_ver_offset);
+                if (sdk_ver_len == pubtool_info.npos) {
+                    // If there's no more commas, this is likely the last entry of pubtool info.
+                    // Use string length instead.
+                    sdk_ver_len = pubtool_info.size();
+                }
+                sdk_ver_len -= sdk_ver_offset;
+                std::string sdk_ver_string =
+                    pubtool_info.substr(sdk_ver_offset, sdk_ver_len).data();
+                // Number is stored in base 16.
+                sdk_version = std::stoi(sdk_ver_string, nullptr, 16);
+            }
         }
     }
 
@@ -459,7 +475,8 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
                                                                           : "shad_log.txt",
                         append_log);
 
-    auto guest_eboot_path = "/app0/" + eboot_name.generic_string();
+    auto guest_eboot_path = is_system_elf ? ("/system/" + rel_system.generic_string())
+                                          : ("/app0/" + eboot_name.generic_string());
 
     auto& game_info = Common::ElfInfo::Instance();
     game_info.initialized = true;
@@ -584,7 +601,13 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     memory = Core::Memory::Instance();
     controllers = Common::Singleton<Input::GameControllers>::Instance();
     auto& process = Core::CurProc();
+    process.process_name = Common::FS::PathToUTF8String(file.filename());
+    process.has_param_sfo = param_sfo_exists ? 1 : 0;
     auto& dl = process.p_dynlib;
+    if (is_system_elf) {
+        process.process_type = Libraries::Kernel::ORBIS_KERNEL_PROCESS_TYPE_SYSTEM;
+        dl.is_system_proc = true;
+    }
 
     // Load renderdoc module
     VideoCore::LoadRenderDoc();
@@ -680,18 +703,78 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     }
     mnt->Mount(host_font2_dir, guest_font_dir);
 
-    const auto& sys_modules_dir = EmulatorSettings.GetSysModulesDir();
-    if (std::filesystem::exists(sys_modules_dir)) {
-        std::string guest_lib_dir = "/";
-        guest_lib_dir.append(sandbox_root).append("/common/lib");
-        mnt->Mount(sys_modules_dir, guest_lib_dir, true);
+    mnt->Mount(user_dir, "/user");
+    const auto host_sandbox_dir = user_dir / "mnt" / "sandbox";
+    std::error_code ec_sandbox;
+    std::filesystem::remove_all(host_sandbox_dir, ec_sandbox);
+    std::filesystem::create_directories(host_sandbox_dir, ec_sandbox);
+    mnt->Mount(host_sandbox_dir, "/mnt/sandbox");
+    const auto host_rnps_dir = user_dir / "mnt" / "rnps";
+    std::filesystem::create_directories(host_rnps_dir, ec_sandbox);
+    mnt->Mount(host_rnps_dir, "/mnt/rnps");
+    const auto host_system_tmp_dir = user_dir / "system_tmp";
+    std::filesystem::remove_all(host_system_tmp_dir, ec_sandbox);
+    std::filesystem::create_directories(host_system_tmp_dir, ec_sandbox);
+    mnt->Mount(host_system_tmp_dir, "/system_tmp");
+    const auto host_update_dir = user_dir / "update";
+    std::filesystem::create_directories(host_update_dir, ec_sandbox);
+    mnt->Mount(host_update_dir, "/update");
+    const auto user_system_dir = user_dir / "user_system";
+    std::filesystem::create_directories(user_system_dir);
+    mnt->Mount(user_system_dir, "/user/system");
+    mnt->Mount(Common::FS::GetUserPath(Common::FS::PathType::LicensesDir), "/user/license");
+
+    if (std::filesystem::exists(host_system_dir)) {
+        mnt->Mount(host_system_dir, "/system", true);
+        mnt->Mount(host_font_dir, "/system/common/font", true);
+        mnt->Mount(host_font2_dir, "/system/common/font2", true);
+        if (const auto system_common = host_system_dir / "common";
+            std::filesystem::exists(system_common)) {
+            mnt->Mount(system_common, fmt::format("/{}/common", sandbox_root), true);
+        }
     }
 
-    const auto sys_priv_dir = mount_data_dir / "sys_priv";
-    std::filesystem::create_directories(sys_priv_dir);
-    std::string guest_priv_dir = "/";
-    guest_priv_dir.append(sandbox_root).append("/priv");
-    mnt->Mount(sys_priv_dir, guest_priv_dir);
+    const auto host_system_ex_dir = user_dir / "system_ex";
+    if (std::filesystem::exists(host_system_ex_dir)) {
+        mnt->Mount(host_system_ex_dir, "/system_ex", true);
+        if (const auto common_ex = host_system_ex_dir / "common_ex";
+            std::filesystem::exists(common_ex)) {
+            mnt->Mount(common_ex, fmt::format("/{}/common_ex", sandbox_root), true);
+        }
+    }
+
+    const auto host_system_data_dir = user_dir / "system_data";
+    if (std::filesystem::exists(host_system_data_dir)) {
+        mnt->Mount(host_system_data_dir, "/system_data");
+    }
+
+    const auto& sys_modules_dir = EmulatorSettings.GetSysModulesDir();
+    if (std::filesystem::exists(sys_modules_dir)) {
+        mnt->Mount(sys_modules_dir, fmt::format("/{}/common/lib", sandbox_root), true);
+        mnt->Mount(sys_modules_dir, fmt::format("/{}/priv/lib", sandbox_root), true);
+        if (std::filesystem::exists(host_system_dir)) {
+            mnt->Mount(sys_modules_dir, "/system/common/lib", true);
+            mnt->Mount(sys_modules_dir, "/system/priv/lib", true);
+        }
+    }
+
+    const auto sys_data_priv_dir = host_system_data_dir / "priv";
+    if (std::filesystem::exists(sys_data_priv_dir)) {
+        mnt->Mount(sys_data_priv_dir, fmt::format("/{}/priv", sandbox_root));
+    } else {
+        const auto sys_priv_dir = mount_data_dir / "sys_priv";
+        std::filesystem::create_directories(sys_priv_dir);
+        mnt->Mount(sys_priv_dir, fmt::format("/{}/priv", sandbox_root));
+    }
+    if (const auto system_priv = host_system_dir / "priv"; std::filesystem::exists(system_priv)) {
+        for (const auto& entry : std::filesystem::directory_iterator(system_priv)) {
+            if (!entry.is_directory() || entry.path().filename() == "lib") {
+                continue;
+            }
+            const auto name = entry.path().filename().string();
+            mnt->Mount(entry.path(), fmt::format("/{}/priv/{}", sandbox_root, name), true);
+        }
+    }
 
     for (auto const& mount_pair : mounts) {
         LOG_INFO(Loader, "Mounting {} to {}", mount_pair.first.string(), mount_pair.second);
