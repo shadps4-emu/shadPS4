@@ -1404,23 +1404,33 @@ bool Rasterizer::IsMapped(VAddr addr, u64 size) {
 }
 
 u64 Rasterizer::MappedSize(VAddr addr, u64 size, VideoCore::ObtainBufferFlags* flags) {
-    static constexpr u64 MinSizeToClamp = 1_GB;
     Common::RecursiveSharedLock lock{mapped_ranges_mutex};
     const auto it = mapped_ranges.find(addr);
     if (it == mapped_ranges.end()) {
         return 0;
     }
     VAddr end = it->upper();
-    if (end - addr < size && size < MinSizeToClamp) {
-        // A smaller buffer goes on past its unmapped holes, up to its last mapped address.
-        const auto range = decltype(mapped_ranges)::interval_type::right_open(addr, addr + size);
-        const VAddr last_end = std::prev(mapped_ranges.upper_bound(range))->upper();
-        if (flags && last_end != end) {
-            *flags |= VideoCore::ObtainBufferFlags::HasHoles;
+    if (end - addr < size) {
+        // Unmapped pages of a PRT aperture read zero, so the buffer goes on past them.
+        const auto aperture = std::ranges::find_if(prt_apertures, [end](const auto& area) {
+            return area.first <= end && end < area.second;
+        });
+        if (aperture != prt_apertures.end()) {
+            const VAddr limit = std::min<VAddr>(addr + size, aperture->second);
+            const auto range = decltype(mapped_ranges)::interval_type::right_open(addr, limit);
+            const VAddr last_end = std::prev(mapped_ranges.upper_bound(range))->upper();
+            if (flags && last_end != end) {
+                *flags |= VideoCore::ObtainBufferFlags::HasHoles;
+            }
+            end = last_end;
         }
-        end = last_end;
     }
     return std::min<u64>(size, end - addr);
+}
+
+void Rasterizer::SetPrtAperture(u32 id, VAddr addr, u64 size) {
+    std::scoped_lock lock{mapped_ranges_mutex};
+    prt_apertures.at(id) = {addr, addr + size};
 }
 
 void Rasterizer::MapMemory(VAddr addr, u64 size) {

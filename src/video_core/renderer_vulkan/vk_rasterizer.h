@@ -76,6 +76,7 @@ public:
     bool ReadMemory(VAddr addr, u64 size, bool assume_locks = false);
     bool IsMapped(VAddr addr, u64 size);
     u64 MappedSize(VAddr addr, u64 size, VideoCore::ObtainBufferFlags* flags = nullptr);
+    void SetPrtAperture(u32 id, VAddr addr, u64 size);
     void MapMemory(VAddr addr, u64 size);
     void RegisterMemory(VAddr addr, u64 size);
     void UnmapMemory(VAddr addr, u64 size);
@@ -150,6 +151,7 @@ private:
     AmdGpu::Liverpool* liverpool;
     Core::MemoryManager* memory;
     boost::icl::interval_set<VAddr> mapped_ranges;
+    std::array<std::pair<VAddr, VAddr>, 3> prt_apertures{};
     Common::SxLock mapped_ranges_mutex;
     PipelineCache pipeline_cache;
     const bool host_markers_enabled;
