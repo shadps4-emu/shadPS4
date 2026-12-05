@@ -41,7 +41,6 @@
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/libs.h"
-#include "core/memory.h"
 #include "core/tls.h"
 #include "font_error.h"
 
@@ -4343,7 +4342,7 @@ s32 PS4_SYSV_ABI sceFontOpenFontSet(OrbisFontLib library, u32 fontSetType, u32 o
             {
                 const u32 tag = (fontSetType >> 8) & 0xFFu;
                 const u32 variant = (fontSetType >> 20) & 0x0Fu;
-                u32 style_suffix = fontSetType & 0xFFu;
+                u32 style_suffix = Internal::GetSystemFontStyleSuffix(fontSetType);
 
                 switch (style_suffix) {
                 case 0xC3:
@@ -4423,7 +4422,7 @@ s32 PS4_SYSV_ABI sceFontOpenFontSet(OrbisFontLib library, u32 fontSetType, u32 o
             }
 
             {
-                const u32 style_suffix = fontSetType & 0xFFu;
+                const u32 style_suffix = Internal::GetSystemFontStyleSuffix(fontSetType);
                 const char* arabic_file = nullptr;
                 switch (style_suffix) {
                 case 0xC3:
@@ -4466,7 +4465,7 @@ s32 PS4_SYSV_ABI sceFontOpenFontSet(OrbisFontLib library, u32 fontSetType, u32 o
 
             {
                 const u32 tag = (fontSetType >> 8) & 0xFFu;
-                const u32 style_suffix = fontSetType & 0xFFu;
+                const u32 style_suffix = Internal::GetSystemFontStyleSuffix(fontSetType);
 
                 auto add_named_fallback = [&](std::string_view filename) {
                     if (filename.empty()) {
@@ -4483,9 +4482,11 @@ s32 PS4_SYSV_ABI sceFontOpenFontSet(OrbisFontLib library, u32 fontSetType, u32 o
                 const bool is_bold_like = (style_suffix == 0x47u) || (style_suffix == 0x57u) ||
                                           (style_suffix == 0xC7u) || (style_suffix == 0xD7u);
 
-                const bool needs_jppro = (tag == 0x04u) || (tag == 0x24u) || (tag == 0x34u) ||
-                                         (tag == 0x84u) || (tag == 0xA4u) || (tag == 0xACu) ||
-                                         (tag == 0xB4u) || (tag == 0xBCu);
+                const bool is_jpgothic1 = (fontSetType >> 24) == 0x19u;
+                const bool needs_jppro =
+                    !is_jpgothic1 &&
+                    ((tag == 0x04u) || (tag == 0x24u) || (tag == 0x34u) || (tag == 0x84u) ||
+                     (tag == 0xA4u) || (tag == 0xACu) || (tag == 0xB4u) || (tag == 0xBCu));
                 const bool needs_cngb = (tag == 0x80u) || (tag == 0x84u) || (tag == 0x90u) ||
                                         (tag == 0xA0u) || (tag == 0xA4u) || (tag == 0xACu) ||
                                         (tag == 0xB0u) || (tag == 0xB4u) || (tag == 0xBCu);
@@ -5697,14 +5698,11 @@ s32 PS4_SYSV_ABI sceFontRenderSurfaceSetStyleFrame(OrbisFontRenderSurface* rende
     }
 
     {
-        auto* memory = Core::Memory::Instance();
-        if (memory && !memory->IsValidMapping(reinterpret_cast<VAddr>(renderSurface),
-                                              sizeof(OrbisFontRenderSurface))) {
+        if (renderSurface) {
             LOG_ERROR(Lib_Font, "INVALID_ADDR renderSurface={}", fmt::ptr(renderSurface));
             return ORBIS_FONT_ERROR_INVALID_PARAMETER;
         }
-        if (styleFrame && !memory->IsValidMapping(reinterpret_cast<VAddr>(styleFrame),
-                                                  sizeof(OrbisFontStyleFrame))) {
+        if (styleFrame) {
             LOG_ERROR(Lib_Font, "INVALID_ADDR styleFrame={}", fmt::ptr(styleFrame));
             return ORBIS_FONT_ERROR_INVALID_PARAMETER;
         }
@@ -7181,182 +7179,182 @@ s32 PS4_SYSV_ABI sceFontWritingSetMaskInvisible(OrbisFontWriting* fontWriting, s
     return ORBIS_FONT_ERROR_INVALID_PARAMETER;
 }
 
-s32 PS4_SYSV_ABI Func_00F4D778F1C88CB3() {
+s32 PS4_SYSV_ABI sceFontGraphicsAppendGradientSegment() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_03C650025FBB0DE7() {
+s32 PS4_SYSV_ABI sceFontGraphicsUndefineIndexedVertexesGlyph() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_07EAB8A163B27E1A() {
+s32 PS4_SYSV_ABI sceFontGraphicsCanvasRenewal() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_09408E88E4F97CE3() {
+s32 PS4_SYSV_ABI sceFontGraphicsDesignStartDrawing() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_09F92905ED82A814() {
+s32 PS4_SYSV_ABI sceFontGraphicsDrawupFillTextureImageObject() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_0D142CEE1AB21ABE() {
+s32 PS4_SYSV_ABI sceFontGraphicsGetVertexesGlyphMetrics() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_14BD2E9E119C16F2() {
+s32 PS4_SYSV_ABI sceFontGraphicsDrawupFillTexturePatternObject() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_1AC53C9EDEAE8D75() {
+s32 PS4_SYSV_ABI sceFontGraphicsTextureMakeFillTexture() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_1D401185D5E24C3D() {
+s32 PS4_SYSV_ABI sceFontGraphicsTextureMakeFillTextureImage() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_1E83CD20C2CC996F() {
+s32 PS4_SYSV_ABI sceFontGraphicsCanvasSetSurfaceFill() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_314B1F765B9FE78A() {
+s32 PS4_SYSV_ABI sceFontGraphicsDrawVertexesGlyph() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_350E6725FEDE29E1() {
+s32 PS4_SYSV_ABI sceFontGraphicsDrawRegionShape() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_3DB773F0A604BF39() {
+s32 PS4_SYSV_ABI sceFontGraphicsUndefineIndexedVertexesGlyphs() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_4FF49DD21E311B1C() {
+s32 PS4_SYSV_ABI sceFontGraphicsAdjustFillRadialGradient() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_526287664A493981() {
+s32 PS4_SYSV_ABI sceFontGraphicsDrawupFillFlatColor() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_55CA718DBC84A6E9() {
+s32 PS4_SYSV_ABI sceFontGraphicsDrawupFillLinearGradient() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_563FC5F0706A8B4D() {
+s32 PS4_SYSV_ABI sceFontSetGraphicsErrorCallback() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_569E2ECD34290F45() {
+s32 PS4_SYSV_ABI sceFontGraphicsSetVertexesGlyphScale() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_5A04775B6BE47685() {
+s32 PS4_SYSV_ABI sceFontGlyphGetOutlineVertexes() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_5FD93BCAB6F79750() {
+s32 PS4_SYSV_ABI sceFontGraphicsDrawupFillRadialGradient() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_62B5398F864BD3B4() {
+s32 PS4_SYSV_ABI sceFontGraphicsAdjustGradientSpread() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_6F9010294D822367() {
+s32 PS4_SYSV_ABI sceFontGraphicsCanvasSetSurfaceFillWithLayout() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_7757E947423A7A67() {
+s32 PS4_SYSV_ABI sceFontGraphicsCanvasGetPreprocess() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_7E06BA52077F54FA() {
+s32 PS4_SYSV_ABI sceFontGraphicsDrawRectangleShape() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_93B36DEA021311D6() {
+s32 PS4_SYSV_ABI sceFontGraphicsCanvasSetSurfaceFillWithMapping() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_94B0891E7111598A() {
+s32 PS4_SYSV_ABI sceFontGraphicsCanvasClearPreprocess() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_9785C9128C2FE7CD() {
+s32 PS4_SYSV_ABI sceFontGraphicsUndefineIndexedVertexesGlyphAll() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_97DFBC9B65FBC0E1() {
+s32 PS4_SYSV_ABI sceFontGraphicsGetVertexesGlyphScale() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_ACD9717405D7D3CA() {
+s32 PS4_SYSV_ABI sceFontGraphicsDefineIndexedVertexesGlyph() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_B19A8AEC3FD4F16F() {
+s32 PS4_SYSV_ABI sceFontGraphicsProcessRenderSequence() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_C10F488AD7CF103D() {
+s32 PS4_SYSV_ABI sceFontOutlineVertexesInterfaceInit() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_D0C8B5FF4A6826C7() {
+s32 PS4_SYSV_ABI sceFontGraphicsGetIndexedVertexesGlyph() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_E48D3CD01C342A33() {
+s32 PS4_SYSV_ABI sceFontGraphicsStructureVertexesGlyph() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_EAC96B2186B71E14() {
+s32 PS4_SYSV_ABI sceFontGraphicsTextureRefersSurface() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_FE4788A96EF46256() {
+s32 PS4_SYSV_ABI sceFontGraphicsCanvasStartDrawing() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_FE7E5AE95D3058F5() {
+s32 PS4_SYSV_ABI sceFontGraphicsGetDrawingFrameHandle() {
     LOG_ERROR(Lib_Font, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -7567,42 +7565,64 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("f4Onl7efPEY", "libSceFont", 1, "libSceFont",
                  sceFontWritingRefersRenderStepCharacter);
     LIB_FUNCTION("BbCZjJizU4A", "libSceFont", 1, "libSceFont", sceFontWritingSetMaskInvisible);
-    LIB_FUNCTION("APTXePHIjLM", "libSceFont", 1, "libSceFont", Func_00F4D778F1C88CB3);
-    LIB_FUNCTION("A8ZQAl+7Dec", "libSceFont", 1, "libSceFont", Func_03C650025FBB0DE7);
-    LIB_FUNCTION("B+q4oWOyfho", "libSceFont", 1, "libSceFont", Func_07EAB8A163B27E1A);
-    LIB_FUNCTION("CUCOiOT5fOM", "libSceFont", 1, "libSceFont", Func_09408E88E4F97CE3);
-    LIB_FUNCTION("CfkpBe2CqBQ", "libSceFont", 1, "libSceFont", Func_09F92905ED82A814);
-    LIB_FUNCTION("DRQs7hqyGr4", "libSceFont", 1, "libSceFont", Func_0D142CEE1AB21ABE);
-    LIB_FUNCTION("FL0unhGcFvI", "libSceFont", 1, "libSceFont", Func_14BD2E9E119C16F2);
-    LIB_FUNCTION("GsU8nt6ujXU", "libSceFont", 1, "libSceFont", Func_1AC53C9EDEAE8D75);
-    LIB_FUNCTION("HUARhdXiTD0", "libSceFont", 1, "libSceFont", Func_1D401185D5E24C3D);
-    LIB_FUNCTION("HoPNIMLMmW8", "libSceFont", 1, "libSceFont", Func_1E83CD20C2CC996F);
-    LIB_FUNCTION("MUsfdluf54o", "libSceFont", 1, "libSceFont", Func_314B1F765B9FE78A);
-    LIB_FUNCTION("NQ5nJf7eKeE", "libSceFont", 1, "libSceFont", Func_350E6725FEDE29E1);
-    LIB_FUNCTION("Pbdz8KYEvzk", "libSceFont", 1, "libSceFont", Func_3DB773F0A604BF39);
-    LIB_FUNCTION("T-Sd0h4xGxw", "libSceFont", 1, "libSceFont", Func_4FF49DD21E311B1C);
-    LIB_FUNCTION("UmKHZkpJOYE", "libSceFont", 1, "libSceFont", Func_526287664A493981);
-    LIB_FUNCTION("VcpxjbyEpuk", "libSceFont", 1, "libSceFont", Func_55CA718DBC84A6E9);
-    LIB_FUNCTION("Vj-F8HBqi00", "libSceFont", 1, "libSceFont", Func_563FC5F0706A8B4D);
-    LIB_FUNCTION("Vp4uzTQpD0U", "libSceFont", 1, "libSceFont", Func_569E2ECD34290F45);
-    LIB_FUNCTION("WgR3W2vkdoU", "libSceFont", 1, "libSceFont", Func_5A04775B6BE47685);
-    LIB_FUNCTION("X9k7yrb3l1A", "libSceFont", 1, "libSceFont", Func_5FD93BCAB6F79750);
-    LIB_FUNCTION("YrU5j4ZL07Q", "libSceFont", 1, "libSceFont", Func_62B5398F864BD3B4);
-    LIB_FUNCTION("b5AQKU2CI2c", "libSceFont", 1, "libSceFont", Func_6F9010294D822367);
-    LIB_FUNCTION("d1fpR0I6emc", "libSceFont", 1, "libSceFont", Func_7757E947423A7A67);
-    LIB_FUNCTION("fga6Ugd-VPo", "libSceFont", 1, "libSceFont", Func_7E06BA52077F54FA);
-    LIB_FUNCTION("k7Nt6gITEdY", "libSceFont", 1, "libSceFont", Func_93B36DEA021311D6);
-    LIB_FUNCTION("lLCJHnERWYo", "libSceFont", 1, "libSceFont", Func_94B0891E7111598A);
-    LIB_FUNCTION("l4XJEowv580", "libSceFont", 1, "libSceFont", Func_9785C9128C2FE7CD);
-    LIB_FUNCTION("l9+8m2X7wOE", "libSceFont", 1, "libSceFont", Func_97DFBC9B65FBC0E1);
-    LIB_FUNCTION("rNlxdAXX08o", "libSceFont", 1, "libSceFont", Func_ACD9717405D7D3CA);
-    LIB_FUNCTION("sZqK7D-U8W8", "libSceFont", 1, "libSceFont", Func_B19A8AEC3FD4F16F);
-    LIB_FUNCTION("wQ9IitfPED0", "libSceFont", 1, "libSceFont", Func_C10F488AD7CF103D);
-    LIB_FUNCTION("0Mi1-0poJsc", "libSceFont", 1, "libSceFont", Func_D0C8B5FF4A6826C7);
-    LIB_FUNCTION("5I080Bw0KjM", "libSceFont", 1, "libSceFont", Func_E48D3CD01C342A33);
-    LIB_FUNCTION("6slrIYa3HhQ", "libSceFont", 1, "libSceFont", Func_EAC96B2186B71E14);
-    LIB_FUNCTION("-keIqW70YlY", "libSceFont", 1, "libSceFont", Func_FE4788A96EF46256);
-    LIB_FUNCTION("-n5a6V0wWPU", "libSceFont", 1, "libSceFont", Func_FE7E5AE95D3058F5);
+    LIB_FUNCTION("APTXePHIjLM", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsAppendGradientSegment);
+    LIB_FUNCTION("A8ZQAl+7Dec", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsUndefineIndexedVertexesGlyph);
+    LIB_FUNCTION("B+q4oWOyfho", "libSceFont", 1, "libSceFont", sceFontGraphicsCanvasRenewal);
+    LIB_FUNCTION("CUCOiOT5fOM", "libSceFont", 1, "libSceFont", sceFontGraphicsDesignStartDrawing);
+    LIB_FUNCTION("CfkpBe2CqBQ", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsDrawupFillTextureImageObject);
+    LIB_FUNCTION("DRQs7hqyGr4", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsGetVertexesGlyphMetrics);
+    LIB_FUNCTION("FL0unhGcFvI", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsDrawupFillTexturePatternObject);
+    LIB_FUNCTION("GsU8nt6ujXU", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsTextureMakeFillTexture);
+    LIB_FUNCTION("HUARhdXiTD0", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsTextureMakeFillTextureImage);
+    LIB_FUNCTION("HoPNIMLMmW8", "libSceFont", 1, "libSceFont", sceFontGraphicsCanvasSetSurfaceFill);
+    LIB_FUNCTION("MUsfdluf54o", "libSceFont", 1, "libSceFont", sceFontGraphicsDrawVertexesGlyph);
+    LIB_FUNCTION("NQ5nJf7eKeE", "libSceFont", 1, "libSceFont", sceFontGraphicsDrawRegionShape);
+    LIB_FUNCTION("Pbdz8KYEvzk", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsUndefineIndexedVertexesGlyphs);
+    LIB_FUNCTION("T-Sd0h4xGxw", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsAdjustFillRadialGradient);
+    LIB_FUNCTION("UmKHZkpJOYE", "libSceFont", 1, "libSceFont", sceFontGraphicsDrawupFillFlatColor);
+    LIB_FUNCTION("VcpxjbyEpuk", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsDrawupFillLinearGradient);
+    LIB_FUNCTION("Vj-F8HBqi00", "libSceFont", 1, "libSceFont", sceFontSetGraphicsErrorCallback);
+    LIB_FUNCTION("Vp4uzTQpD0U", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsSetVertexesGlyphScale);
+    LIB_FUNCTION("WgR3W2vkdoU", "libSceFont", 1, "libSceFont", sceFontGlyphGetOutlineVertexes);
+    LIB_FUNCTION("X9k7yrb3l1A", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsDrawupFillRadialGradient);
+    LIB_FUNCTION("YrU5j4ZL07Q", "libSceFont", 1, "libSceFont", sceFontGraphicsAdjustGradientSpread);
+    LIB_FUNCTION("b5AQKU2CI2c", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsCanvasSetSurfaceFillWithLayout);
+    LIB_FUNCTION("d1fpR0I6emc", "libSceFont", 1, "libSceFont", sceFontGraphicsCanvasGetPreprocess);
+    LIB_FUNCTION("fga6Ugd-VPo", "libSceFont", 1, "libSceFont", sceFontGraphicsDrawRectangleShape);
+    LIB_FUNCTION("k7Nt6gITEdY", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsCanvasSetSurfaceFillWithMapping);
+    LIB_FUNCTION("lLCJHnERWYo", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsCanvasClearPreprocess);
+    LIB_FUNCTION("l4XJEowv580", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsUndefineIndexedVertexesGlyphAll);
+    LIB_FUNCTION("l9+8m2X7wOE", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsGetVertexesGlyphScale);
+    LIB_FUNCTION("rNlxdAXX08o", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsDefineIndexedVertexesGlyph);
+    LIB_FUNCTION("sZqK7D-U8W8", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsProcessRenderSequence);
+    LIB_FUNCTION("wQ9IitfPED0", "libSceFont", 1, "libSceFont", sceFontOutlineVertexesInterfaceInit);
+    LIB_FUNCTION("0Mi1-0poJsc", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsGetIndexedVertexesGlyph);
+    LIB_FUNCTION("5I080Bw0KjM", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsStructureVertexesGlyph);
+    LIB_FUNCTION("6slrIYa3HhQ", "libSceFont", 1, "libSceFont", sceFontGraphicsTextureRefersSurface);
+    LIB_FUNCTION("-keIqW70YlY", "libSceFont", 1, "libSceFont", sceFontGraphicsCanvasStartDrawing);
+    LIB_FUNCTION("-n5a6V0wWPU", "libSceFont", 1, "libSceFont",
+                 sceFontGraphicsGetDrawingFrameHandle);
 };
 
 } // namespace Libraries::Font

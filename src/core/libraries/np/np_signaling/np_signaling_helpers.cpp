@@ -26,7 +26,7 @@
 #include "core/libraries/np/np_signaling/np_signaling_state.h"
 #include "core/libraries/np/np_signaling/np_signaling_transport.h"
 #include "core/libraries/np/signaling_handler.h"
-#include "core/memory.h"
+#include "core/memory/kernel.h"
 
 namespace Libraries::Np::NpSignaling::Helpers {
 
@@ -37,7 +37,7 @@ constexpr uintptr_t kHostPageSize = 0x1000;
 constexpr size_t kDumpRowSize = 32;
 
 bool g_signaling_heap_initialized = false;
-void* g_signaling_heap_base = nullptr;
+VAddr g_signaling_heap_base = 0;
 s64 g_signaling_heap_size = 0;
 SignalingRuntimeHooks g_runtime_hooks{};
 bool g_runtime_hooks_registered = false;
@@ -48,7 +48,7 @@ s32 g_echo_thread_status = -1;
 
 s32 GetInferredAppType(s32* app_type) {
     if (app_type == nullptr) {
-        return ORBIS_NP_INT_ERROR_INVALID_ARGUMENT;
+        return ORBIS_NP_ASM_CLIENT_ERROR_INVALID_ARGUMENT;
     }
 
     *app_type = InferredNpAppType;
@@ -168,7 +168,7 @@ s32 InitSignalingHeap(s64 pool_size) {
 
     const u64 aligned_size = Common::AlignUp(static_cast<u64>(pool_size), 0x4000);
 
-    void* heap_base = nullptr;
+    VAddr heap_base = 0;
     const s32 rc = Libraries::Kernel::sceKernelMapNamedFlexibleMemory(&heap_base, aligned_size, 3,
                                                                       0, "SceNpSignaling");
     if (rc < 0) {
@@ -188,10 +188,10 @@ void ShutdownSignalingHeap() {
 
     g_signaling_heap_initialized = false;
 
-    if (g_signaling_heap_base != nullptr) {
+    if (g_signaling_heap_base != 0) {
         Libraries::Kernel::sceKernelMunmap(g_signaling_heap_base,
                                            static_cast<u64>(g_signaling_heap_size));
-        g_signaling_heap_base = nullptr;
+        g_signaling_heap_base = 0;
         g_signaling_heap_size = 0;
     }
 }

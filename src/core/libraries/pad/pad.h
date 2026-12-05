@@ -363,7 +363,7 @@ int PS4_SYSV_ABI scePadVirtualDeviceGetRemoteSetting();
 int PS4_SYSV_ABI scePadVirtualDeviceInsertData();
 int PS4_SYSV_ABI Func_28B998C7D8A3DA1D();
 int PS4_SYSV_ABI Func_298D21481F94C9FA();
-int PS4_SYSV_ABI Func_51E514BCD3A05CA5();
+int PS4_SYSV_ABI scePadIsChargingCableConnected();
 int PS4_SYSV_ABI Func_89C9237E393DA243();
 int PS4_SYSV_ABI Func_EF103E845B6F0420();
 
