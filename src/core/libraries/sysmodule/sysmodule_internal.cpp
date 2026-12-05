@@ -312,12 +312,17 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
              {"libSceMetadataReaderWriter.sprx", nullptr},
              {"libSceAsyncStorageInternal.sprx", nullptr},
              {"libScePigletv2VSH.sprx", nullptr},
-             {"libSceGLSlimClientVSH.sprx", nullptr}});
+             {"libSceGLSlimClientVSH.sprx", nullptr},
+             {"libSceBgft.sprx", nullptr},
+             {"libSceNKWeb.sprx", nullptr}});
 
         // Iterate through the allowed array
         const auto it = std::ranges::find_if(
             ModulesToLoad, [&](Core::SysModules module) { return mod_name == module.module_name; });
-        if (it == ModulesToLoad.end()) {
+        const bool is_system_np_lle =
+            proc.process_type == Kernel::ORBIS_KERNEL_PROCESS_TYPE_SYSTEM &&
+            (mod_name == "libSceNpCommon.sprx" || mod_name == "libSceNpManager.sprx");
+        if (it == ModulesToLoad.end() && !is_system_np_lle) {
             // Not an allowed LLE, stub success without warning.
             // Some internal checks rely on a handle, stub a valid one.
             UpdateSysmoduleState(proc, index, 1, AllocStubHandle(proc));
@@ -334,7 +339,7 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
             LOG_INFO(Loader, "Loading {}", mod_name);
             handle = dl.LoadStartModule(module_path, argc, argv, &start_result);
             ASSERT_MSG(handle >= 0, "Failed to load module {}", mod_name);
-        } else {
+        } else if (it != ModulesToLoad.end()) {
             // Allowed LLE that isn't present, log message
             auto& [name, init_func] = *it;
             if (init_func) {
@@ -410,6 +415,13 @@ s32 loadModule(s32 id, s32 argc, const void* argv, s32* res_out) {
 
 s32 loadModuleByNameInternal(const char* module_name, u64 args, const void* argp, u32 flags,
                              s32* pRes) {
+    if (std::string_view(module_name) == "libSceComposite" && Libraries::IsCompositeHleEnabled()) {
+        if (pRes != nullptr) {
+            *pRes = ORBIS_OK;
+        }
+        return AllocStubHandle(Core::CurProc());
+    }
+
     auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
     const char* sandbox_word = Kernel::sceKernelGetFsSandboxRandomWord();
     const bool has_sandbox = sandbox_word != nullptr && sandbox_word[0] != '\0';
