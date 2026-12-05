@@ -321,6 +321,7 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
              {"libSceAsyncStorageInternal.sprx", nullptr},
              {"libScePigletv2VSH.sprx", nullptr},
              {"libSceGLSlimClientVSH.sprx", nullptr},
+             {"libSceAppInstUtil.sprx", nullptr},
              {"libSceBgft.sprx", nullptr},
              {"libSceNKWeb.sprx", nullptr}});
 
