@@ -28,6 +28,7 @@
 #include "common/string_util.h"
 #include "core/file_sys/devices/console_device.h"
 #include "core/file_sys/devices/deci_tty_device.h"
+#include "core/file_sys/devices/dmem_device.h"
 #include "core/file_sys/devices/logger.h"
 #include "core/file_sys/devices/nop_device.h"
 #include "core/file_sys/devices/random_device.h"
@@ -38,12 +39,13 @@
 #include "core/file_sys/directories/normal_directory.h"
 #include "core/file_sys/directories/pfs_directory.h"
 #include "core/file_sys/fs.h"
+#include "core/libraries/kernel/equeue.h"
 #include "core/libraries/kernel/file_system.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/posix_error.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/net/net_kernel.h"
-#include "core/memory.h"
+#include "core/memory/kernel.h"
 #include "kernel.h"
 
 #ifdef _WIN32
@@ -88,6 +90,7 @@ static std::map<std::string, FactoryDevice> available_device = {
     {"/dev/deci_tty7",&D::DeciTtyDevice::Create },
     {"/dev/rng",      &D::RngDevice::Create },
     {"/dev/zero",  &D::ZeroDevice::Create },
+    {"/dev/dmem1", &D::DmemDevice::Create },
     // clang-format on
 };
 
@@ -475,6 +478,8 @@ s32 PS4_SYSV_ABI close(s32 fd) {
         ReleaseFlockState(to_delete);
         if (to_delete->type == Core::FileSys::FileType::Regular) {
             to_delete->handle.reset();
+        } else if (to_delete->type == Core::FileSys::FileType::Equeue) {
+            CloseEqueue(fd);
         }
         to_delete->is_opened = false;
         delete to_delete;
@@ -1394,6 +1399,7 @@ s32 PS4_SYSV_ABI fstat(s32 fd, OrbisKernelStat* sb) {
     std::memset(sb, 0, sizeof(OrbisKernelStat));
 
     switch (file->type) {
+    case Core::FileSys::FileType::Blockpool:
     case Core::FileSys::FileType::Device: {
         s32 result = file->device->fstat(sb);
         if (result < 0) {
@@ -1440,8 +1446,12 @@ s32 PS4_SYSV_ABI fstat(s32 fd, OrbisKernelStat* sb) {
         return Libraries::Net::KernelFstat(fd, sb);
     }
     case Core::FileSys::FileType::Equeue: {
-        LOG_ERROR(Kernel_Fs, "(STUBBED) file type {}", magic_enum::enum_name(file->type.load()));
-        break;
+        const s32 result = FstatEqueue(fd, sb);
+        if (result < 0) {
+            ErrSceToPosix(result);
+            return -1;
+        }
+        return result;
     }
     default:
         UNREACHABLE_MSG("{}", u32(file->type.load()));

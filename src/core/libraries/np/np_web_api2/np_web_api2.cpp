@@ -425,7 +425,7 @@ s32 PS4_SYSV_ABI Func_A9A31C5F6FBA6620() {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_03D22863300D2B73() {
+s32 PS4_SYSV_ABI sceNpWebApi2WaitAsyncRestricted() {
     LOG_ERROR(Lib_NpWebApi2, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -435,7 +435,7 @@ s32 PS4_SYSV_ABI Func_97296F7578AAD541() {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_E0DF39A36F087DB9() {
+s32 PS4_SYSV_ABI sceNpWebApi2SendRequestAsyncRestricted() {
     LOG_ERROR(Lib_NpWebApi2, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -512,11 +512,11 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("bEvXpcEk200", "libSceNpWebApi2", 1, "libSceNpWebApi2", sceNpWebApi2Terminate);
     LIB_FUNCTION("qaMcX2+6ZiA", "libSceNpWebApi2", 1, "libSceNpWebApi2", Func_A9A31C5F6FBA6620);
     LIB_FUNCTION("A9IoYzANK3M", "libSceNpWebApi2AsyncRestricted", 1, "libSceNpWebApi2",
-                 Func_03D22863300D2B73);
+                 sceNpWebApi2WaitAsyncRestricted);
     LIB_FUNCTION("lylvdXiq1UE", "libSceNpWebApi2AsyncRestricted", 1, "libSceNpWebApi2",
                  Func_97296F7578AAD541);
     LIB_FUNCTION("4N85o28Ifbk", "libSceNpWebApi2AsyncRestricted", 1, "libSceNpWebApi2",
-                 Func_E0DF39A36F087DB9);
+                 sceNpWebApi2SendRequestAsyncRestricted);
 };
 
 } // namespace Libraries::Np::NpWebApi2
