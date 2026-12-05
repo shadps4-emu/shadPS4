@@ -1,16 +1,36 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <span>
+#include <unordered_map>
+#include <vector>
 #include "common/elf_info.h"
+#include "common/path_util.h"
 #include "common/singleton.h"
 #include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
+#include "core/libraries/kernel/ipmi.h"
+#include "core/libraries/kernel/kernel.h"
+#include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
+#include "core/libraries/kernel/threads/pthread.h"
+#include "core/libraries/kernel/time.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/music/music_player_service.h"
 #include "core/libraries/system/systemservice.h"
 #include "core/libraries/system/systemservice_error.h"
+#include "core/memory/dynlib.h"
 #include "emulator.h"
 
 namespace Libraries::SystemService {
@@ -80,49 +100,169 @@ bool IsSplashVisible() {
     return EmulatorSettings.IsShowSplash() && g_splash_status;
 }
 
-int PS4_SYSV_ABI sceAppMessagingClearEventFlag() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
+struct AppMessagingMailbox {
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::queue<OrbisAppMessagingMessage> messages;
+    u64 event_flags{0};
+};
+
+std::mutex g_app_messaging_mutex;
+std::unordered_map<u32, std::unique_ptr<AppMessagingMailbox>> g_app_mailboxes;
+
+u32 CurrentAppId() {
+    if (const auto* proc = Core::TryCurProc()) {
+        return static_cast<u32>(proc->app_id);
+    }
+    return static_cast<u32>(Core::PrimaryProc().app_id);
+}
+
+std::optional<u32> FindAppIdByAuthId(u64 auth_id) {
+    for (const auto& proc : Core::ListProcs()) {
+        if (proc && !proc->exited && proc->auth_id == auth_id) {
+            return static_cast<u32>(proc->app_id);
+        }
+    }
+    return std::nullopt;
+}
+
+AppMessagingMailbox& GetOrCreateMailbox(u32 app_id) {
+    std::scoped_lock lk{g_app_messaging_mutex};
+    auto& slot = g_app_mailboxes[app_id];
+    if (!slot) {
+        slot = std::make_unique<AppMessagingMailbox>();
+    }
+    return *slot;
+}
+
+bool HasTargetApp(u32 app_id) {
+    return static_cast<bool>(Core::FindProcByAppId(static_cast<s32>(app_id)));
+}
+
+s32 SendAppMessageTo(u32 target_app_id, u32 msg_type, const void* payload, u64 payload_size,
+                     u32 /*flags*/) {
+    if (payload_size > ORBIS_APP_MESSAGING_MAX_PAYLOAD_SIZE) {
+        return ORBIS_APP_MESSAGING_ERROR_INVALID_SIZE;
+    }
+    if (payload_size > 0 && payload == nullptr) {
+        return ORBIS_APP_MESSAGING_ERROR_INVALID_ARGUMENT;
+    }
+    if (!HasTargetApp(target_app_id)) {
+        return ORBIS_APP_MESSAGING_ERROR_TARGET_NOT_FOUND;
+    }
+
+    OrbisAppMessagingMessage msg{};
+    msg.sender = CurrentAppId();
+    msg.msg_type = msg_type;
+    msg.payload_size = payload_size;
+    msg.timestamp = Kernel::sceKernelGetProcessTime();
+    if (payload_size > 0) {
+        std::memcpy(msg.payload, payload, payload_size);
+    }
+
+    auto& mailbox = GetOrCreateMailbox(target_app_id);
+    {
+        std::scoped_lock lk{mailbox.mutex};
+        mailbox.messages.push(msg);
+    }
+    mailbox.cv.notify_one();
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceAppMessagingReceiveMsg() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
+int PS4_SYSV_ABI sceAppMessagingClearEventFlag(u32 app_id, u64 bit_pattern) {
+    if (!HasTargetApp(app_id)) {
+        return ORBIS_APP_MESSAGING_ERROR_TARGET_NOT_FOUND;
+    }
+    auto& mailbox = GetOrCreateMailbox(app_id);
+    std::scoped_lock lk{mailbox.mutex};
+    mailbox.event_flags &= ~bit_pattern;
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceAppMessagingSendMsg() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
+int PS4_SYSV_ABI sceAppMessagingReceiveMsg(OrbisAppMessagingMessage* msg) {
+    if (msg == nullptr) {
+        return ORBIS_APP_MESSAGING_ERROR_INVALID_ARGUMENT;
+    }
+    const u32 app_id = CurrentAppId();
+    auto& mailbox = GetOrCreateMailbox(app_id);
+    std::unique_lock lk{mailbox.mutex};
+    while (mailbox.messages.empty()) {
+        const auto proc = Core::FindProcByAppId(static_cast<s32>(app_id));
+        if (proc && proc->exited) {
+            return ORBIS_APP_MESSAGING_ERROR_NO_MESSAGE;
+        }
+        mailbox.cv.wait_for(lk, std::chrono::milliseconds(10));
+    }
+    *msg = mailbox.messages.front();
+    mailbox.messages.pop();
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceAppMessagingSendMsgToShellCore() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
+int PS4_SYSV_ABI sceAppMessagingSendMsg(u32 app_id, u32 msg_type, const void* payload,
+                                        u64 payload_size, u32 flags) {
+    return SendAppMessageTo(app_id, msg_type, payload, payload_size, flags);
+}
+
+int PS4_SYSV_ABI sceAppMessagingSendMsgToShellCore(u32 msg_type, const void* payload,
+                                                   u64 payload_size, u32 flags) {
+    constexpr u64 SHELLCORE_AUTH_ID = 0x3800000000000001ULL;
+    const u32 target =
+        FindAppIdByAuthId(SHELLCORE_AUTH_ID).value_or(static_cast<u32>(Core::PrimaryProc().app_id));
+    return SendAppMessageTo(target, msg_type, payload, payload_size, flags);
+}
+
+int PS4_SYSV_ABI sceAppMessagingSendMsgToShellUI(u32 msg_type, const void* payload,
+                                                 u64 payload_size, u32 flags) {
+    constexpr u64 SHELLUI_AUTH_ID = 0x380000000000000fULL;
+    const auto target = FindAppIdByAuthId(SHELLUI_AUTH_ID);
+    if (!target.has_value()) {
+        return ORBIS_APP_MESSAGING_ERROR_TARGET_NOT_FOUND;
+    }
+    return SendAppMessageTo(*target, msg_type, payload, payload_size, flags);
+}
+
+int PS4_SYSV_ABI sceAppMessagingSetEventFlag(u32 app_id, u64 bit_pattern) {
+    if (!HasTargetApp(app_id)) {
+        return ORBIS_APP_MESSAGING_ERROR_TARGET_NOT_FOUND;
+    }
+    auto& mailbox = GetOrCreateMailbox(app_id);
+    std::scoped_lock lk{mailbox.mutex};
+    mailbox.event_flags |= bit_pattern;
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceAppMessagingSendMsgToShellUI() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
+int PS4_SYSV_ABI sceAppMessagingTryGetEventFlag(u64 bit_pattern, u64* result_pattern, bool clear) {
+    if (result_pattern == nullptr) {
+        return ORBIS_APP_MESSAGING_ERROR_INVALID_ARGUMENT;
+    }
+    auto& mailbox = GetOrCreateMailbox(CurrentAppId());
+    std::scoped_lock lk{mailbox.mutex};
+    const u64 matched = mailbox.event_flags & bit_pattern;
+    if (matched != 0 && clear) {
+        mailbox.event_flags &= ~bit_pattern;
+    }
+    *result_pattern = matched;
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceAppMessagingSetEventFlag() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
+int PS4_SYSV_ABI sceAppMessagingTryReceiveMsg(OrbisAppMessagingMessage* msg) {
+    if (msg == nullptr) {
+        return ORBIS_APP_MESSAGING_ERROR_INVALID_ARGUMENT;
+    }
+    auto& mailbox = GetOrCreateMailbox(CurrentAppId());
+    std::scoped_lock lk{mailbox.mutex};
+    if (mailbox.messages.empty()) {
+        return ORBIS_APP_MESSAGING_ERROR_NO_MESSAGE;
+    }
+    *msg = mailbox.messages.front();
+    mailbox.messages.pop();
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceAppMessagingTryGetEventFlag() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceAppMessagingTryReceiveMsg() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI Func_C8E899ABEF7F64C4() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+bool PS4_SYSV_ABI Func_C8E899ABEF7F64C4() {
+    auto& mailbox = GetOrCreateMailbox(CurrentAppId());
+    std::scoped_lock lk{mailbox.mutex};
+    return !mailbox.messages.empty();
 }
 
 int PS4_SYSV_ABI Func_F74BA759B9C8D2A1() {
@@ -130,14 +270,313 @@ int PS4_SYSV_ABI Func_F74BA759B9C8D2A1() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceLncUtilAcquireCpuBudgetOfExtraAudioDevices() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
+namespace {
+
+constexpr u64 LncIpmiMagicSentinel = 0xdeadbadecafebeafULL;
+constexpr u64 LncEventBufferSize = 0x1558;
+constexpr u32 LncMaxRebootStatusEntries = 16;
+constexpr u32 LncStatusEntrySize = 0x42c;
+constexpr u32 LncAppStatusSize = 0xc;
+constexpr u32 LncGpuCrashStatusSize = 0x524;
+constexpr u32 LncApp0DirPathMax = 0x400;
+constexpr u32 LncTitleIdSize = 0x10;
+constexpr size_t LncTitleIdLen = 9;
+
+struct LncUtilClientState {
+    std::mutex call_mutex;
+    u32 ref_count{0};
+    u32 ipmi_client_kid{0};
+    s32 self_app_id{-1};
+    u64 suspend_block_count_sema{0};
+    u64 suspend_block_app_sema{0};
+    u64 async_call_sema{0};
+    u64 keep_alive_sema{0};
+    std::atomic<u32> async_seq{0};
+};
+
+std::mutex g_lnc_clients_mutex;
+std::unordered_map<s32, std::shared_ptr<LncUtilClientState>> g_lnc_clients;
+
+s32 LncIpmiResult(s32 call_ret, s32 out_ret) {
+    if (call_ret == 0) {
+        return out_ret;
+    }
+    return Kernel::ErrnoToSceKernelError(*Kernel::__Error());
+}
+
+std::shared_ptr<LncUtilClientState> LncGetInitializedClient() {
+    const s32 pid = Core::CurProc().pid;
+    std::scoped_lock lk{g_lnc_clients_mutex};
+    const auto it = g_lnc_clients.find(pid);
+    if (it == g_lnc_clients.end() || it->second->ref_count == 0 ||
+        it->second->ipmi_client_kid == 0) {
+        return nullptr;
+    }
+    return it->second;
+}
+
+s32 LncInvokeSync(const std::shared_ptr<LncUtilClientState>& state, u32 method_id,
+                  std::span<const Kernel::IpmiDataInfo> in_data,
+                  std::span<Kernel::IpmiBufferInfo> out_buf, bool lock_client = true) {
+    if (!state || state->ipmi_client_kid == 0) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    struct {
+        u32 method_id;
+        u32 num_in;
+        u32 num_out;
+        u32 pad;
+        const Kernel::IpmiDataInfo* in_data;
+        Kernel::IpmiBufferInfo* out_buf;
+        s32* out_op_ret;
+        u32 flags;
+    } args{};
+    s32 op_ret = 0;
+    s32 out_ret = 0;
+    args.method_id = method_id;
+    args.num_in = static_cast<u32>(in_data.size());
+    args.num_out = static_cast<u32>(out_buf.size());
+    args.in_data = in_data.empty() ? nullptr : in_data.data();
+    args.out_buf = out_buf.empty() ? nullptr : out_buf.data();
+    args.out_op_ret = &op_ret;
+    // libSceIpmi ClientImpl::invokeSyncMethod sets flags=1.
+    args.flags = 1;
+
+    std::unique_lock call_lk{state->call_mutex, std::defer_lock};
+    if (lock_client) {
+        call_lk.lock();
+    }
+    const s32 rc = Kernel::ipmimgr_call(0x320, state->ipmi_client_kid, &out_ret, &args,
+                                        sizeof(args), LncIpmiMagicSentinel);
+    if (rc < 0) {
+        return Kernel::ErrnoToSceKernelError(*Kernel::__Error());
+    }
+    return out_ret != 0 ? out_ret : op_ret;
+}
+
+s32 LncInvokeAsyncAndWait(const std::shared_ptr<LncUtilClientState>& state, u32 async_method,
+                          u32 result_method, std::span<const Kernel::IpmiDataInfo> in_data) {
+    if (!state || state->ipmi_client_kid == 0) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    const u32 seq = state->async_seq.fetch_add(1, std::memory_order_relaxed);
+    const u32 evf_index = (seq >> 6) & 7U;
+    const u64 evf_bits = 1ULL << (seq & 63U);
+
+    if (state->async_call_sema != 0) {
+        Kernel::sceKernelWaitSema(state->async_call_sema, 1, nullptr);
+    }
+    const auto signal_sema = [&] {
+        if (state->async_call_sema != 0) {
+            Kernel::sceKernelSignalSema(state->async_call_sema, 1);
+        }
+    };
+
+    u32 handle = 0;
+    {
+        struct {
+            u32 method_id;
+            u32 evf_index;
+            u64 evf_bits;
+            u32 num_in;
+            u32 pad;
+            const Kernel::IpmiDataInfo* in_data;
+            u32* out_handle;
+            u32 mode;
+            u32 pad2;
+        } async_args{async_method,
+                     evf_index,
+                     evf_bits,
+                     static_cast<u32>(in_data.size()),
+                     0,
+                     in_data.empty() ? nullptr : in_data.data(),
+                     &handle,
+                     1,
+                     0};
+        s32 out_ret = 0;
+        const s32 rc = Kernel::ipmimgr_call(0x241, state->ipmi_client_kid, &out_ret, &async_args,
+                                            sizeof(async_args), LncIpmiMagicSentinel);
+        const s32 err = LncIpmiResult(rc, out_ret);
+        if (err < 0) {
+            signal_sema();
+            return err;
+        }
+    }
+
+    {
+        struct {
+            u32 index;
+            u64 bits;
+            u32 mode;
+            u64* out_bits;
+            u32* timeout_us;
+        } wait_args{evf_index, evf_bits, 0x21, nullptr, nullptr};
+        s32 out_ret = 0;
+        const s32 rc = Kernel::ipmimgr_call(0x490, state->ipmi_client_kid, &out_ret, &wait_args,
+                                            sizeof(wait_args), LncIpmiMagicSentinel);
+        const s32 err = LncIpmiResult(rc, out_ret);
+        if (err < 0) {
+            signal_sema();
+            return err;
+        }
+    }
+
+    s32 op_ret = 0;
+    {
+        struct {
+            u32 method_id;
+            u32 handle;
+            s32* out_op_ret;
+            u32 num_out;
+            u32 pad;
+            Kernel::IpmiBufferInfo* out_buf;
+            u32 mode;
+            u32 pad2;
+        } res_args{result_method, handle, &op_ret, 0, 0, nullptr, 1, 0};
+        s32 out_ret = 0;
+        const s32 rc = Kernel::ipmimgr_call(0x243, state->ipmi_client_kid, &out_ret, &res_args,
+                                            sizeof(res_args), LncIpmiMagicSentinel);
+        signal_sema();
+        const s32 err = LncIpmiResult(rc, out_ret);
+        return err < 0 ? err : op_ret;
+    }
+}
+
+s32 LncSimpleSync(u32 method_id) {
+    const auto state = LncGetInitializedClient();
+    if (!state) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    return LncInvokeSync(state, method_id, {}, {});
+}
+
+s32 LncQueryByAppId(u32 method_id, s32 app_id, void* out_ptr, u64 out_size) {
+    if (out_ptr == nullptr) {
+        return ORBIS_LNC_UTIL_ERROR_INVALID_ARGUMENT;
+    }
+    const auto state = LncGetInitializedClient();
+    if (!state) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    const Kernel::IpmiDataInfo in_info{&app_id, sizeof(app_id)};
+    Kernel::IpmiBufferInfo out_info{out_ptr, out_size, 0};
+    return LncInvokeSync(state, method_id, std::span{&in_info, 1}, std::span{&out_info, 1});
+}
+
+s32 LncQuerySelfStruct(u32 method_id, void* out_ptr, u64 out_size) {
+    if (out_ptr == nullptr) {
+        return ORBIS_LNC_UTIL_ERROR_INVALID_ARGUMENT;
+    }
+    const auto state = LncGetInitializedClient();
+    if (!state) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    Kernel::IpmiBufferInfo out_info{out_ptr, out_size, 0};
+    return LncInvokeSync(state, method_id, {}, std::span{&out_info, 1});
+}
+
+s32 LncAsyncAppParam(s32 app_id, u64 param, u32 async_method, u32 result_method) {
+    const auto state = LncGetInitializedClient();
+    if (!state) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    struct {
+        s32 app_id;
+        u32 pad;
+        u64 param;
+    } payload{app_id, 0, param};
+    const Kernel::IpmiDataInfo in_info{&payload, sizeof(payload)};
+    return LncInvokeAsyncAndWait(state, async_method, result_method, std::span{&in_info, 1});
+}
+
+s32 LncGetDaemonEvent(void* event, bool blocking, u32* timeout_us) {
+    if (event == nullptr) {
+        return ORBIS_LNC_UTIL_ERROR_INVALID_ARGUMENT;
+    }
+    const auto state = LncGetInitializedClient();
+    if (!state) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    std::array<u8, LncEventBufferSize> raw{};
+    u64 out_size = 0;
+    s32 out_ret = 0;
+    s32 rc = 0;
+    if (blocking) {
+        struct {
+            u32 index;
+            u32 pad;
+            void* buf;
+            u64* out_size;
+            u64 max_size;
+            u32* timeout_us;
+        } get_args{0, 0, raw.data(), &out_size, raw.size(), timeout_us};
+        rc = Kernel::ipmimgr_call(0x251, state->ipmi_client_kid, &out_ret, &get_args,
+                                  sizeof(get_args), LncIpmiMagicSentinel);
+    } else {
+        struct {
+            u32 index;
+            u32 pad;
+            void* buf;
+            u64* out_size;
+            u64 max_size;
+        } try_args{0, 0, raw.data(), &out_size, raw.size()};
+        rc = Kernel::ipmimgr_call(0x252, state->ipmi_client_kid, &out_ret, &try_args,
+                                  sizeof(try_args), LncIpmiMagicSentinel);
+    }
+    const s32 err = LncIpmiResult(rc, out_ret);
+    if (err != 0) {
+        return err;
+    }
+    auto* dst = static_cast<u8*>(event);
+    std::memcpy(dst + 0x0, raw.data() + 0x0, sizeof(u32));
+    std::memcpy(dst + 0x4, raw.data() + 0x14, sizeof(u32));
+    std::memcpy(dst + 0x8, raw.data() + 0x18, sizeof(u32));
+    std::memcpy(dst + 0xc, raw.data() + 0x102c, sizeof(u32));
+    std::strncpy(reinterpret_cast<char*>(dst + 0x10),
+                 reinterpret_cast<const char*>(raw.data() + 0x1550), 4);
+    dst[0x13] = '\0';
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceLncUtilAcquireCpuBudgetOfImeForBigApp() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
+s32 LncKillAppCommon(s32 app_id, u32 force, s32 reason) {
+    const auto state = LncGetInitializedClient();
+    if (!state) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    struct {
+        s32 app_id;
+        u32 force;
+        s32 reason;
+    } payload{app_id, force, reason};
+    const Kernel::IpmiDataInfo in_info{&payload, sizeof(payload)};
+    return LncInvokeAsyncAndWait(state, 0x30002, 0x30003, std::span{&in_info, 1});
+}
+
+s32 LncPollAppStatusBit(s32 app_id, u64 pattern, u8* out_flag) {
+    if (out_flag == nullptr) {
+        return ORBIS_LNC_UTIL_ERROR_INVALID_ARGUMENT;
+    }
+    char name[32]{};
+    std::snprintf(name, sizeof(name), "SceLncUtilAppStatus%08x", app_id);
+    u64 ef = 0;
+    if (Kernel::sceKernelOpenEventFlag(&ef, name) != 0) {
+        return ORBIS_LNC_UTIL_ERROR_INVALID_STATE;
+    }
+    u64 result = 0;
+    const s32 res = Kernel::sceKernelPollEventFlag(ef, pattern, 2, &result);
+    Kernel::sceKernelCloseEventFlag(ef);
+    *out_flag = (res == 0) ? 1 : 0;
     return ORBIS_OK;
+}
+
+} // namespace
+
+int PS4_SYSV_ABI sceLncUtilAcquireCpuBudgetOfExtraAudioDevices() {
+    return LncSimpleSync(0x30046);
+}
+
+int PS4_SYSV_ABI sceLncUtilAcquireCpuBudgetOfImeForBigApp() {
+    return LncSimpleSync(0x30048);
 }
 
 int PS4_SYSV_ABI sceLncUtilAcquireCpuBudgetOfInGameStore() {
@@ -146,8 +585,7 @@ int PS4_SYSV_ABI sceLncUtilAcquireCpuBudgetOfInGameStore() {
 }
 
 int PS4_SYSV_ABI sceLncUtilActivateCdlg() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+    return LncSimpleSync(0x30033);
 }
 
 int PS4_SYSV_ABI sceLncUtilAddLocalProcess() {
@@ -160,9 +598,8 @@ int PS4_SYSV_ABI sceLncUtilBlockAppSuspend() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceLncUtilBlockingGetEventForDaemon() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilBlockingGetEventForDaemon(void* event, u32* timeout_us) {
+    return LncGetDaemonEvent(event, true, timeout_us);
 }
 
 int PS4_SYSV_ABI sceLncUtilContinueApp() {
@@ -171,38 +608,31 @@ int PS4_SYSV_ABI sceLncUtilContinueApp() {
 }
 
 int PS4_SYSV_ABI sceLncUtilCrashSyscore() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+    return LncSimpleSync(0x3003f);
 }
 
 int PS4_SYSV_ABI sceLncUtilDeactivateCdlg() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+    return LncSimpleSync(0x30034);
 }
 
 int PS4_SYSV_ABI sceLncUtilDeclareReadyForSuspend() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+    return LncSimpleSync(0x30017);
 }
 
 int PS4_SYSV_ABI sceLncUtilDisableSuspendNotification() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+    return LncSimpleSync(0x30016);
 }
 
 int PS4_SYSV_ABI sceLncUtilEnableSuspendNotification() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+    return LncSimpleSync(0x30015);
 }
 
 int PS4_SYSV_ABI sceLncUtilFinishSpecialResume() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+    return LncSimpleSync(0x30014);
 }
 
-int PS4_SYSV_ABI sceLncUtilForceKillApp() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilForceKillApp(s32 app_id) {
+    return LncKillAppCommon(app_id, 1, 0);
 }
 
 int PS4_SYSV_ABI sceLncUtilForceKillLocalProcess() {
@@ -210,59 +640,70 @@ int PS4_SYSV_ABI sceLncUtilForceKillLocalProcess() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceLncUtilGetApp0DirPath() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilGetApp0DirPath(s32 app_id, char* app0_dir_path) {
+    return LncQueryByAppId(0x30023, app_id, app0_dir_path, LncApp0DirPathMax);
 }
 
-int PS4_SYSV_ABI sceLncUtilGetAppCategory() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilGetAppCategory(s32 app_id, u32* category) {
+    return LncQueryByAppId(0x30024, app_id, category, sizeof(u32));
 }
 
-int PS4_SYSV_ABI sceLncUtilGetAppFocusedAppStatus() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilGetAppFocusedAppStatus(void* status) {
+    return LncQuerySelfStruct(0x30020, status, LncAppStatusSize);
 }
 
-int PS4_SYSV_ABI sceLncUtilGetAppId() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilGetAppId(const char* title_id) {
+    if (title_id == nullptr || std::strlen(title_id) != LncTitleIdLen) {
+        return ORBIS_LNC_UTIL_ERROR_INVALID_ARGUMENT;
+    }
+    const auto state = LncGetInitializedClient();
+    if (!state) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    const Kernel::IpmiDataInfo in_info{title_id, LncTitleIdLen + 1};
+    return LncInvokeSync(state, 0x3001c, std::span{&in_info, 1}, {});
 }
 
 int PS4_SYSV_ABI sceLncUtilGetAppIdOfBigApp() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+    return LncSimpleSync(0x30021);
 }
 
 int PS4_SYSV_ABI sceLncUtilGetAppIdOfMiniApp() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+    return LncSimpleSync(0x30022);
 }
 
-int PS4_SYSV_ABI sceLncUtilGetAppLaunchedUser() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilGetAppLaunchedUser(s32 app_id, s32* user_id) {
+    return LncQueryByAppId(0x3001e, app_id, user_id, sizeof(s32));
 }
 
-int PS4_SYSV_ABI sceLncUtilGetAppStatus() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilGetAppStatus(void* status) {
+    return LncQuerySelfStruct(0x30013, status, LncAppStatusSize);
 }
 
-int PS4_SYSV_ABI sceLncUtilGetAppStatusListForShellUIReboot() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilGetAppStatusListForShellUIReboot(void* out_status_list, u32 num_entries,
+                                                            u32* out_entries) {
+    if (out_status_list == nullptr || out_entries == nullptr ||
+        num_entries > LncMaxRebootStatusEntries) {
+        return ORBIS_LNC_UTIL_ERROR_INVALID_ARGUMENT;
+    }
+    const auto state = LncGetInitializedClient();
+    if (!state) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    const Kernel::IpmiDataInfo in_info{&num_entries, sizeof(num_entries)};
+    Kernel::IpmiBufferInfo out_bufs[2]{
+        {out_status_list, static_cast<u64>(num_entries) * LncStatusEntrySize, 0},
+        {out_entries, sizeof(u32), 0},
+    };
+    return LncInvokeSync(state, 0x3002f, std::span{&in_info, 1}, std::span{out_bufs});
 }
 
-int PS4_SYSV_ABI sceLncUtilGetAppTitleId() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilGetAppTitleId(s32 app_id, char* title_id) {
+    return LncQueryByAppId(0x3001b, app_id, title_id, LncTitleIdSize);
 }
 
-int PS4_SYSV_ABI sceLncUtilGetAppType() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilGetAppType(s32 app_id, s32* app_type) {
+    return LncQueryByAppId(0x3001f, app_id, app_type, sizeof(s32));
 }
 
 int PS4_SYSV_ABI sceLncUtilGetCdlgExec() {
@@ -280,19 +721,37 @@ int PS4_SYSV_ABI sceLncUtilGetDbgExecutablePath() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceLncUtilGetEventForDaemon() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilGetEventForDaemon(void* event) {
+    return LncGetDaemonEvent(event, false, nullptr);
 }
 
-int PS4_SYSV_ABI sceLncUtilGetEventForShellUI() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilGetEventForShellUI(void* event) {
+    if (event == nullptr) {
+        return ORBIS_LNC_UTIL_ERROR_INVALID_ARGUMENT;
+    }
+    const auto state = LncGetInitializedClient();
+    if (!state) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    if (state->keep_alive_sema != 0) {
+        Kernel::sceKernelPollSema(state->keep_alive_sema, 1);
+    }
+    u64 out_size = 0;
+    struct {
+        u32 index;
+        u32 pad;
+        void* buf;
+        u64* out_size;
+        u64 max_size;
+    } args{0, 0, event, &out_size, LncEventBufferSize};
+    s32 out_ret = 0;
+    const s32 rc = Kernel::ipmimgr_call(0x252, state->ipmi_client_kid, &out_ret, &args,
+                                        sizeof(args), LncIpmiMagicSentinel);
+    return LncIpmiResult(rc, out_ret);
 }
 
-int PS4_SYSV_ABI sceLncUtilGetGpuCrashFullDumpAppStatus() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilGetGpuCrashFullDumpAppStatus(void* out_status) {
+    return LncQuerySelfStruct(0x30030, out_status, LncGpuCrashStatusSize);
 }
 
 int PS4_SYSV_ABI sceLncUtilGetLocalProcessStatusList() {
@@ -316,23 +775,117 @@ int PS4_SYSV_ABI sceLncUtilGetResultLaunchAppByTitleId() {
 }
 
 int PS4_SYSV_ABI sceLncUtilInitialize() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
+    const s32 pid = Core::CurProc().pid;
+    std::shared_ptr<LncUtilClientState> state;
+    {
+        std::scoped_lock lk{g_lnc_clients_mutex};
+        auto& slot = g_lnc_clients[pid];
+        if (slot && slot->ref_count > 0 && slot->ipmi_client_kid != 0) {
+            ++slot->ref_count;
+            return ORBIS_OK;
+        }
+        slot = std::make_shared<LncUtilClientState>();
+        slot->ref_count = 1;
+        state = slot;
+    }
+
+    Kernel::WaitForIpmiService("SceLncService", std::chrono::seconds(5));
+
+    std::array<u8, 0x150> client_cfg{};
+    const u64 cfg_size = client_cfg.size();
+    const u32 sync_max = 1;
+    const u64 io_limit = 0x6000;
+    const u32 async_max = 2;
+    const u32 num_evf = 1;
+    const u64 msg_q_size = 0x40ULL * (0x1558ULL + 0x10ULL);
+    const u32 num_msg_q = 1;
+    std::memcpy(client_cfg.data() + 0x00, &cfg_size, sizeof(cfg_size));
+    std::memcpy(client_cfg.data() + 0x08, &sync_max, sizeof(sync_max));
+    std::memcpy(client_cfg.data() + 0x10, &io_limit, sizeof(io_limit));
+    std::memcpy(client_cfg.data() + 0x18, &io_limit, sizeof(io_limit));
+    std::memcpy(client_cfg.data() + 0x20, &async_max, sizeof(async_max));
+    std::memcpy(client_cfg.data() + 0x28, &io_limit, sizeof(io_limit));
+    std::memcpy(client_cfg.data() + 0x30, &io_limit, sizeof(io_limit));
+    std::memcpy(client_cfg.data() + 0x38, &num_evf, sizeof(num_evf));
+    std::memcpy(client_cfg.data() + 0x40, &msg_q_size, sizeof(msg_q_size));
+    std::memcpy(client_cfg.data() + 0x140, &num_msg_q, sizeof(num_msg_q));
+
+    struct {
+        void* user_impl;
+        const char* service_name;
+        const void* config;
+    } create_args{nullptr, "SceLncService", client_cfg.data()};
+    s32 kid = 0;
+    s32 rc = Kernel::ipmimgr_call(0x002, 0, &kid, &create_args, sizeof(create_args),
+                                  LncIpmiMagicSentinel);
+    if (rc < 0 || kid <= 0) {
+        const s32 err = LncIpmiResult(rc, ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED);
+        std::scoped_lock lk{g_lnc_clients_mutex};
+        g_lnc_clients.erase(pid);
+        return err;
+    }
+
+    s32 out_status = 0;
+    s32 out_ret = 0;
+    struct {
+        const void* user_data;
+        u64 user_data_size;
+        s32* out_status;
+        s32* out_flags;
+    } conn_args{nullptr, 0, &out_status, nullptr};
+    rc = Kernel::ipmimgr_call(0x400, static_cast<u32>(kid), &out_ret, &conn_args, sizeof(conn_args),
+                              LncIpmiMagicSentinel);
+    const s32 conn_err = (rc < 0 || out_ret != 0) ? LncIpmiResult(rc, out_ret) : out_status;
+    if (conn_err < 0) {
+        s32 dummy = 0;
+        Kernel::ipmimgr_call(0x003, static_cast<u32>(kid), &dummy, nullptr, 0,
+                             LncIpmiMagicSentinel);
+        std::scoped_lock lk{g_lnc_clients_mutex};
+        g_lnc_clients.erase(pid);
+        return conn_err;
+    }
+
+    state->ipmi_client_kid = static_cast<u32>(kid);
+    Kernel::sceKernelCreateSema(&state->async_call_sema, "SceLncAsyncCallSema", 2, 2, 2, nullptr);
+
+    s32 app_status[3]{-1, 0, 0};
+    Kernel::IpmiBufferInfo status_out{app_status, LncAppStatusSize, 0};
+    if (LncInvokeSync(state, 0x30013, {}, std::span{&status_out, 1}) == 0) {
+        state->self_app_id = app_status[0];
+    }
+    if (state->self_app_id != -1) {
+        Kernel::sceKernelCreateSema(&state->suspend_block_count_sema, "SceLncSuspendBlockCount", 0,
+                                    0, 0x7fffffff, nullptr);
+        char block_name[32]{};
+        std::snprintf(block_name, sizeof(block_name), "SceLncSuspendBlock%08x", state->self_app_id);
+        Kernel::sceKernelOpenSema(&state->suspend_block_app_sema, block_name);
+    }
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceLncUtilIsActiveCdlg() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilIsActiveCdlg(u8* is_active) {
+    const auto state = LncGetInitializedClient();
+    if (!state) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    return LncPollAppStatusBit(state->self_app_id, 2, is_active);
 }
 
-int PS4_SYSV_ABI sceLncUtilIsAppLaunched() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilIsAppLaunched(const char* title_id, u8* is_launched) {
+    if (title_id == nullptr || std::strlen(title_id) != LncTitleIdLen || is_launched == nullptr) {
+        return ORBIS_LNC_UTIL_ERROR_INVALID_ARGUMENT;
+    }
+    const auto state = LncGetInitializedClient();
+    if (!state) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    const Kernel::IpmiDataInfo in_info{title_id, LncTitleIdLen + 1};
+    Kernel::IpmiBufferInfo out_info{is_launched, sizeof(u8), 0};
+    return LncInvokeSync(state, 0x3001d, std::span{&in_info, 1}, std::span{&out_info, 1});
 }
 
-int PS4_SYSV_ABI sceLncUtilIsAppSuspended() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilIsAppSuspended(s32 app_id, u8* is_suspended) {
+    return LncPollAppStatusBit(app_id, 1, is_suspended);
 }
 
 int PS4_SYSV_ABI sceLncUtilIsCpuBudgetOfExtraAudioDevicesAvailable() {
@@ -340,9 +893,8 @@ int PS4_SYSV_ABI sceLncUtilIsCpuBudgetOfExtraAudioDevicesAvailable() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceLncUtilIsPs2Emu() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilIsPs2Emu(u8* is_ps2_emu) {
+    return LncQuerySelfStruct(0x30018, is_ps2_emu, sizeof(u8));
 }
 
 int PS4_SYSV_ABI sceLncUtilIsShellUiFgAndGameBgCpuMode() {
@@ -355,14 +907,12 @@ int PS4_SYSV_ABI sceLncUtilKickCoredumpOnlyProcMem() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceLncUtilKillApp() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilKillApp(s32 app_id) {
+    return LncKillAppCommon(app_id, 0, 0);
 }
 
-int PS4_SYSV_ABI sceLncUtilKillAppWithReason() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilKillAppWithReason(s32 app_id, s32 reason) {
+    return LncKillAppCommon(app_id, 0, reason);
 }
 
 int PS4_SYSV_ABI sceLncUtilKillLocalProcess() {
@@ -370,9 +920,33 @@ int PS4_SYSV_ABI sceLncUtilKillLocalProcess() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceLncUtilLaunchApp() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilLaunchApp(const char* title_id, const char* const* argv,
+                                     const void* param) {
+    if (title_id == nullptr || std::strlen(title_id) != LncTitleIdLen || param == nullptr) {
+        return ORBIS_LNC_UTIL_ERROR_INVALID_ARGUMENT;
+    }
+    const auto state = LncGetInitializedClient();
+    if (!state) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    std::vector<char> packed_args;
+    if (argv != nullptr) {
+        for (size_t i = 0; argv[i] != nullptr; ++i) {
+            const size_t len = std::strlen(argv[i]) + 1;
+            if (packed_args.size() + len > 0x1000) {
+                return ORBIS_LNC_UTIL_ERROR_INVALID_ARGUMENT;
+            }
+            packed_args.insert(packed_args.end(), argv[i], argv[i] + len);
+        }
+    }
+    const u32 argv_len = static_cast<u32>(packed_args.size());
+    const Kernel::IpmiDataInfo in_data[4]{
+        {&argv_len, sizeof(argv_len)},
+        {title_id, LncTitleIdLen + 1},
+        {packed_args.empty() ? nullptr : packed_args.data(), packed_args.size()},
+        {param, 0x18},
+    };
+    return LncInvokeAsyncAndWait(state, 0x30000, 0x30001, std::span{in_data});
 }
 
 int PS4_SYSV_ABI sceLncUtilLoadExec() {
@@ -390,9 +964,13 @@ int PS4_SYSV_ABI sceLncUtilNotifyCoredumpRequestProgress() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceLncUtilNotifyVshReady() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilNotifyVshReady(u32 arg) {
+    const auto state = LncGetInitializedClient();
+    if (!state) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    const Kernel::IpmiDataInfo in_info{&arg, sizeof(arg)};
+    return LncInvokeSync(state, 0x3003e, std::span{&in_info, 1}, {});
 }
 
 int PS4_SYSV_ABI sceLncUtilRaiseException() {
@@ -405,24 +983,37 @@ int PS4_SYSV_ABI sceLncUtilRaiseExceptionLocalProcess() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceLncUtilRegisterCdlgSharedMemoryName() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilRegisterCdlgSharedMemoryName(const char* name) {
+    if (name == nullptr) {
+        return ORBIS_LNC_UTIL_ERROR_INVALID_ARGUMENT;
+    }
+    const auto state = LncGetInitializedClient();
+    if (!state) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    const Kernel::IpmiDataInfo in_info{name, std::strlen(name) + 1};
+    return LncInvokeSync(state, 0x30044, std::span{&in_info, 1}, {});
 }
 
 int PS4_SYSV_ABI sceLncUtilRegisterDaemon() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+    return LncSimpleSync(0x30031);
 }
 
 int PS4_SYSV_ABI sceLncUtilRegisterShellUI() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+    const auto state = LncGetInitializedClient();
+    if (!state) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    std::scoped_lock lk{state->call_mutex};
+    const s32 res = LncInvokeSync(state, 0x30019, {}, {}, false);
+    if (res >= 0) {
+        Kernel::sceKernelOpenSema(&state->keep_alive_sema, "SceLncUtilKeepAliveShellUI");
+    }
+    return res;
 }
 
 int PS4_SYSV_ABI sceLncUtilReleaseCpuBudgetOfExtraAudioDevices() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+    return LncSimpleSync(0x30047);
 }
 
 int PS4_SYSV_ABI sceLncUtilReleaseCpuBudgetOfImeForBigApp() {
@@ -435,9 +1026,8 @@ int PS4_SYSV_ABI sceLncUtilReleaseCpuBudgetOfInGameStore() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceLncUtilResumeApp() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilResumeApp(s32 app_id, u64 param) {
+    return LncAsyncAppParam(app_id, param, 0x3002b, 0x3002c);
 }
 
 int PS4_SYSV_ABI sceLncUtilResumeLocalProcess() {
@@ -445,9 +1035,8 @@ int PS4_SYSV_ABI sceLncUtilResumeLocalProcess() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceLncUtilSetAppFocus() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilSetAppFocus(s32 app_id, u64 param) {
+    return LncAsyncAppParam(app_id, param, 0x30025, 0x30026);
 }
 
 int PS4_SYSV_ABI sceLncUtilSetCdlgExec() {
@@ -455,9 +1044,13 @@ int PS4_SYSV_ABI sceLncUtilSetCdlgExec() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceLncUtilSetControllerFocus() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilSetControllerFocus(s32 app_id) {
+    const auto state = LncGetInitializedClient();
+    if (!state) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    const Kernel::IpmiDataInfo in_info{&app_id, sizeof(app_id)};
+    return LncInvokeAsyncAndWait(state, 0x30027, 0x30028, std::span{&in_info, 1});
 }
 
 int PS4_SYSV_ABI sceLncUtilSetControllerFocusPermission() {
@@ -475,14 +1068,21 @@ int PS4_SYSV_ABI sceLncUtilStartLaunchAppByTitleId() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceLncUtilSuspendApp() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilSuspendApp(s32 app_id, u64 param) {
+    return LncAsyncAppParam(app_id, param, 0x30029, 0x3002a);
 }
 
-int PS4_SYSV_ABI sceLncUtilSuspendBackgroundApp() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilSuspendBackgroundApp(s32 arg0, s32 arg1) {
+    const auto state = LncGetInitializedClient();
+    if (!state) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    struct {
+        s32 arg0;
+        s32 arg1;
+    } payload{arg0, arg1};
+    const Kernel::IpmiDataInfo in_info{&payload, sizeof(payload)};
+    return LncInvokeAsyncAndWait(state, 0x3002d, 0x3002e, std::span{&in_info, 1});
 }
 
 int PS4_SYSV_ABI sceLncUtilSuspendLocalProcess() {
@@ -496,7 +1096,40 @@ int PS4_SYSV_ABI sceLncUtilSystemSuspend() {
 }
 
 int PS4_SYSV_ABI sceLncUtilTerminate() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
+    const s32 pid = Core::CurProc().pid;
+    std::shared_ptr<LncUtilClientState> state;
+    {
+        std::scoped_lock lk{g_lnc_clients_mutex};
+        const auto it = g_lnc_clients.find(pid);
+        if (it == g_lnc_clients.end() || it->second->ref_count == 0) {
+            return ORBIS_OK;
+        }
+        if (--it->second->ref_count > 0) {
+            return ORBIS_OK;
+        }
+        state = std::move(it->second);
+        g_lnc_clients.erase(it);
+    }
+
+    if (state->async_call_sema != 0) {
+        Kernel::sceKernelDeleteSema(state->async_call_sema);
+    }
+    if (state->suspend_block_count_sema != 0) {
+        Kernel::sceKernelDeleteSema(state->suspend_block_count_sema);
+    }
+    if (state->suspend_block_app_sema != 0) {
+        Kernel::sceKernelCloseSema(state->suspend_block_app_sema);
+    }
+    if (state->keep_alive_sema != 0) {
+        Kernel::sceKernelCloseSema(state->keep_alive_sema);
+    }
+    if (state->ipmi_client_kid != 0) {
+        s32 dummy = 0;
+        Kernel::ipmimgr_call(0x520, state->ipmi_client_kid, &dummy, nullptr, 0,
+                             LncIpmiMagicSentinel);
+        Kernel::ipmimgr_call(0x003, state->ipmi_client_kid, &dummy, nullptr, 0,
+                             LncIpmiMagicSentinel);
+    }
     return ORBIS_OK;
 }
 
@@ -510,19 +1143,34 @@ int PS4_SYSV_ABI sceLncUtilUnblockAppSuspend() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceLncUtilUnregisterCdlgSharedMemoryName() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilUnregisterCdlgSharedMemoryName(const char* name) {
+    if (name == nullptr) {
+        return ORBIS_LNC_UTIL_ERROR_INVALID_ARGUMENT;
+    }
+    const auto state = LncGetInitializedClient();
+    if (!state) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    const Kernel::IpmiDataInfo in_info{name, std::strlen(name) + 1};
+    return LncInvokeSync(state, 0x30045, std::span{&in_info, 1}, {});
 }
 
 int PS4_SYSV_ABI sceLncUtilUnregisterDaemon() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+    return LncSimpleSync(0x30032);
 }
 
 int PS4_SYSV_ABI sceLncUtilUnregisterShellUI() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+    const auto state = LncGetInitializedClient();
+    if (!state) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    std::scoped_lock lk{state->call_mutex};
+    const s32 res = LncInvokeSync(state, 0x3001a, {}, {}, false);
+    if (res >= 0 && state->keep_alive_sema != 0) {
+        Kernel::sceKernelCloseSema(state->keep_alive_sema);
+        state->keep_alive_sema = 0;
+    }
+    return res;
 }
 
 int PS4_SYSV_ABI sceSystemServiceActivateHevcSoft() {
@@ -961,18 +1609,33 @@ int PS4_SYSV_ABI sceShellCoreUtilGetDeviceIndexBehaviorWithTimeout() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceShellCoreUtilGetEffectiveTotalSizeOfUserPartition() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
+s32 PS4_SYSV_ABI sceShellCoreUtilGetEffectiveTotalSizeOfUserPartition(u64* total_size) {
+    if (total_size == nullptr) {
+        return ORBIS_SHELL_CORE_UTIL_ERROR_INVALID_ARGUMENT;
+    }
+    std::error_code ec;
+    const auto info =
+        std::filesystem::space(Common::FS::GetUserPath(Common::FS::PathType::UserDir), ec);
+    *total_size = ec ? 0 : info.capacity;
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceShellCoreUtilGetFreeSizeOfAvContentsTmp() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+u64 PS4_SYSV_ABI sceShellCoreUtilGetFreeSizeOfAvContentsTmp() {
+    std::error_code ec;
+    const auto info =
+        std::filesystem::space(Common::FS::GetUserPath(Common::FS::PathType::UserDir), ec);
+    return ec ? 0 : info.available;
 }
 
-int PS4_SYSV_ABI sceShellCoreUtilGetFreeSizeOfUserPartition() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
+s32 PS4_SYSV_ABI sceShellCoreUtilGetFreeSizeOfUserPartition(u64* free_size, u64* total_size) {
+    if (free_size == nullptr || total_size == nullptr) {
+        return ORBIS_SHELL_CORE_UTIL_ERROR_INVALID_ARGUMENT;
+    }
+    std::error_code ec;
+    const auto info =
+        std::filesystem::space(Common::FS::GetUserPath(Common::FS::PathType::UserDir), ec);
+    *free_size = ec ? 0 : info.available;
+    *total_size = ec ? 0 : info.capacity;
     return ORBIS_OK;
 }
 
@@ -1188,7 +1851,7 @@ int PS4_SYSV_ABI sceShellCoreUtilGetUserFocus() {
 
 int PS4_SYSV_ABI sceShellCoreUtilGetUserIdOfMorpheusUser() {
     LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+    return UserService::ORBIS_USER_SERVICE_USER_ID_INVALID;
 }
 
 int PS4_SYSV_ABI sceShellCoreUtilGetVersionNumberOfCameraCalibrationData() {
