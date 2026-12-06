@@ -10,6 +10,7 @@
 #include "core/libraries/audio/audioout.h"
 #include "core/libraries/audio3d/audio3d.h"
 #include "core/libraries/audio3d/audio3d_openal.h"
+#include "core/libraries/audiodec/audiodec.h"
 #include "core/libraries/avplayer/avplayer.h"
 #include "core/libraries/camera/camera.h"
 #include "core/libraries/companion/companion_httpd.h"
@@ -17,6 +18,8 @@
 #include "core/libraries/content_export/content_export.h"
 #include "core/libraries/disc_map/disc_map.h"
 #include "core/libraries/fiber/fiber.h"
+#include "core/libraries/font/font.h"
+#include "core/libraries/font/fontft.h"
 #include "core/libraries/game_custom_data_dialog/game_custom_data_dialog.h"
 #include "core/libraries/game_live_streaming/gamelivestreaming.h"
 #include "core/libraries/gnmdriver/gnmdriver.h"
@@ -33,6 +36,8 @@
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/keyboard/keyboard.h"
 #include "core/libraries/libc_internal/libc_internal.h"
+#include "core/libraries/libpng/pngdec.h"
+#include "core/libraries/libpng/pngenc.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/mouse/mouse.h"
 #include "core/libraries/move/move.h"
@@ -43,6 +48,7 @@
 #include "core/libraries/network/netctl.h"
 #include "core/libraries/network/ssl.h"
 #include "core/libraries/network/ssl2.h"
+#include "core/libraries/ngs2/ngs2.h"
 #include "core/libraries/np/np_auth/np_auth.h"
 #include "core/libraries/np/np_commerce/np_commerce.h"
 #include "core/libraries/np/np_common.h"
@@ -66,6 +72,7 @@
 #include "core/libraries/random/random.h"
 #include "core/libraries/razor_cpu/razor_cpu.h"
 #include "core/libraries/remote_play/remoteplay.h"
+#include "core/libraries/rtc/rtc.h"
 #include "core/libraries/rudp/rudp.h"
 #include "core/libraries/save_data/dialog/savedatadialog.h"
 #include "core/libraries/save_data/savedata.h"
@@ -78,6 +85,7 @@
 #include "core/libraries/system/systemservice.h"
 #include "core/libraries/system/sysutil.h"
 #include "core/libraries/system/userservice.h"
+#include "core/libraries/system_gesture/system_gesture.h"
 #include "core/libraries/ulobjmgr/ulobjmgr.h"
 #include "core/libraries/usbd/usbd.h"
 #include "core/libraries/usbd/usbstorage.h"
@@ -193,6 +201,74 @@ static constexpr HleSysModule HLE_LIBRARIES[] = {
     // nothing.
     // {"libSceSsl.sprx", Libraries::Ssl::RegisterLib},
 };
+
+static constexpr HleSysModule ALLOWED_LLE_MODULES[] = {
+    {"libSceNgs2.sprx", &Libraries::Ngs2::RegisterLib},
+    {"libSceUlt.sprx", nullptr},
+    {"libSceAvPlayer.sprx", &Libraries::AvPlayer::RegisterLib},
+    {"libSceAvPlayerStreaming.sprx", nullptr},
+    {"libSceRtc.sprx", &Libraries::Rtc::RegisterLib},
+    {"libSceJpegDec.sprx", &Libraries::JpegDec::RegisterLib},
+    {"libSceJpegEnc.sprx", &Libraries::JpegEnc::RegisterLib},
+    {"libScePngDec.sprx", &Libraries::PngDec::RegisterLib},
+    {"libScePngEnc.sprx", &Libraries::PngEnc::RegisterLib},
+    {"libSceJson.sprx", nullptr},
+    {"libSceJson2.sprx", nullptr},
+    {"libSceCesCs.sprx", nullptr},
+    {"libSceAt9Enc.sprx", nullptr},
+    {"libSceAudiodec.sprx", &Libraries::Audiodec::RegisterLib},
+    {"libSceAudiodecCpu.sprx", nullptr},
+    {"libSceAudiodecCpuDdp.sprx", nullptr},
+    {"libSceAudiodecCpuM4aac.sprx", nullptr},
+    {"libSceAudiodecCpuDtsHdLbr.sprx", nullptr},
+    {"libSceAudiodecCpuHevag.sprx", nullptr},
+    {"libSceFont.sprx", &Libraries::Font::RegisterLib},
+    {"libSceFontFt.sprx", &Libraries::FontFt::RegisterLib},
+    {"libSceFreeTypeOt.sprx", nullptr},
+    {"libSceFreeTypeOl.sprx", nullptr},
+    {"libSceFreeTypeOptOl.sprx", nullptr},
+    {"libSceBeisobmf.sprx", nullptr},
+    {"libSceBemp2sys.sprx", nullptr},
+    {"libSceVideoNativeExtEssential.sprx", nullptr},
+    {"libSceRudp.sprx", &Libraries::Rudp::RegisterLib},
+    {"libSceWkFontConfig.sprx", nullptr},
+    {"libScePsmKitSystem.sprx", nullptr},
+    {"libSceDepth.sprx", nullptr},
+    {"libScePadTracker.sprx", nullptr},
+    {"libSceMoveTracker.sprx", nullptr},
+    {"libSceSystemGesture.sprx", &Libraries::SystemGesture::RegisterLib},
+    {"libSceXml.sprx", nullptr},
+};
+
+static const HleSysModule* FindAllowedLleModule(std::string_view module_name) {
+    const auto it = std::ranges::find_if(ALLOWED_LLE_MODULES, [&](const HleSysModule& module) {
+        return module_name == module.module_name;
+    });
+    return it == std::end(ALLOWED_LLE_MODULES) ? nullptr : it;
+}
+
+bool IsSystemModuleLleAllowed(std::string_view module_name) {
+    return FindAllowedLleModule(module_name) != nullptr;
+}
+
+const HleModuleDefinition* FindOrRegisterHleModule(HleModuleRegistry& hle_modules,
+                                                   std::string_view module_name) {
+    if (const auto* definition = hle_modules.FindModule(module_name)) {
+        return definition;
+    }
+    if (const auto* lle_entry = FindAllowedLleModule(module_name);
+        lle_entry && lle_entry->callback) {
+        auto name = module_name;
+        if (name.ends_with(".sprx")) {
+            name.remove_suffix(5);
+        }
+        HleModuleDefinition definition{.name = std::string{name}};
+        lle_entry->callback(definition);
+        hle_modules.RegisterModule(std::move(definition));
+        return hle_modules.FindModule(module_name);
+    }
+    return nullptr;
+}
 
 void InitHLELibs(HleModuleRegistry& hle_modules) {
     Core::InitializeGuestClock();

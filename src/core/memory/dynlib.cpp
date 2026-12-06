@@ -378,8 +378,8 @@ s32 DynlibsInfo::ProcInitializeStep1(ExecImageParams& image, LibraryInfo*& objec
             return error;
         }
     } else {
-        const auto dynlib_phdr = std::ranges::find_if(
-            headers, [](const auto& phdr) { return phdr.p_type == PT_SCE_DYNLIBDATA; });
+        const auto dynlib_phdr =
+            std::ranges::find(headers, PT_SCE_DYNLIBDATA, &elf_program_header::p_type);
         if (dynlib_phdr != headers.end() &&
             dynlib_phdr->p_filesz >= libprogram->info.fingerprint.size()) {
             libprogram->elf.TryLoadSegment(
@@ -439,45 +439,34 @@ s32 DynlibsInfo::ProcInitializeStep3(const Libraries::HleModuleRegistry& hle_mod
 
     const auto load_module = [&](std::string_view name, s32& error) -> LibraryInfo* {
         error = ORBIS_OK;
-        auto path = EmulatorSettings.GetSysModulesDir() / name;
-        const auto title_path =
-            path.parent_path() / Common::ElfInfo::Instance().GameSerial() / name;
-        if (std::filesystem::exists(title_path)) {
-            path = title_path;
-        }
-        {
+        LibraryInfo* object = nullptr;
+        if (Libraries::IsSystemModuleLleAllowed(name)) {
             std::scoped_lock lock{sx_bind};
             const u32 flags =
                 0x40U |
                 (p_vmspace->GetVmMap().GetProcessBudget() == BudgetPtype::BigApp ? 0x20U : 0U);
-            auto* object = PreloadPrxModules(path, libprogram, flags, false, error);
-            if (object) {
-                const bool in_main = std::ranges::any_of(
-                    list_main, [object](const ObjListEntry& entry) { return entry.obj == object; });
-                if (!in_main) {
-                    list_main.push_back(*new ObjListEntry{}).obj = object;
-                }
-                return object;
+            object = PreloadPrxModules(EmulatorSettings.GetSysModulesDir() / name, libprogram,
+                                       flags, false, error);
+            if (!object && error != ORBIS_KERNEL_ERROR_ENOENT) {
+                return nullptr;
             }
         }
-        if (error != ORBIS_KERNEL_ERROR_ENOENT) {
-            return nullptr;
-        }
-        const auto definition = hle_modules.FindModule(name);
-        if (definition) {
+        if (!object) {
+            const auto* definition = hle_modules.FindModule(name);
+            if (!definition) {
+                error = ORBIS_KERNEL_ERROR_ENOENT;
+                return nullptr;
+            }
             std::scoped_lock lock{sx_bind};
-            auto* object = CreateHleModule(*definition, error);
-            if (object) {
-                const bool in_main = std::ranges::any_of(
-                    list_main, [object](const ObjListEntry& entry) { return entry.obj == object; });
-                if (!in_main) {
-                    list_main.push_back(*new ObjListEntry{}).obj = object;
-                }
+            object = CreateHleModule(*definition, error);
+            if (!object) {
+                return nullptr;
             }
-            return object;
         }
-        error = ORBIS_KERNEL_ERROR_ENOENT;
-        return nullptr;
+        if (!std::ranges::contains(list_main, object, &ObjListEntry::obj)) {
+            list_main.push_back(*new ObjListEntry{}).obj = object;
+        }
+        return object;
     };
 
     s32 error{};
@@ -2355,6 +2344,20 @@ s32 SysDynlibDlsym(Proc& process, s32 handle, const char* symbol, void** address
     return ORBIS_OK;
 }
 
+static bool IsSystemModulePath(const std::filesystem::path& module_path) {
+    const auto guest_path = module_path.generic_string();
+    const auto sandbox = std::string{"/"} + Libraries::Kernel::sceKernelGetFsSandboxRandomWord();
+    if (guest_path.starts_with("/system/") || guest_path.starts_with("/sys/common/lib/") ||
+        guest_path.starts_with(sandbox + "/common/lib/") ||
+        guest_path.starts_with(sandbox + "/priv/lib/")) {
+        return true;
+    }
+    const auto host_system =
+        EmulatorSettings.GetSysModulesDir().lexically_normal().generic_string();
+    return !host_system.empty() &&
+           module_path.lexically_normal().generic_string().starts_with(host_system + '/');
+}
+
 s32 SysDynlibLoadPrx(Proc& process, const char* path, u32 flags, s32* handle) {
     auto& dl = process.p_dynlib;
     if (!dl.libprogram || !dl.libprogram->IsDynamic()) {
@@ -2378,26 +2381,46 @@ s32 SysDynlibLoadPrx(Proc& process, const char* path, u32 flags, s32* handle) {
 
     LOG_INFO(Kernel_Sce, "path = {}, flags = {:#x}", path, flags);
 
-    const std::filesystem::path module_path{std::string_view(path, length)};
+    std::filesystem::path module_path{std::string_view(path, length)};
+    const auto filename = module_path.filename().string();
+    const bool is_system = IsSystemModulePath(module_path);
+    bool allow_lle = !is_system;
+
+    if (is_system) {
+        const auto& game_serial = Common::ElfInfo::Instance().GameSerial();
+        const auto override_path = EmulatorSettings.GetSysModulesDir() / game_serial / filename;
+        if (!game_serial.empty()) {
+            if (std::filesystem::exists(override_path)) {
+                module_path = override_path;
+                allow_lle = true;
+            }
+        }
+        allow_lle |= Libraries::IsSystemModuleLleAllowed(filename);
+    }
+
     LibraryInfo* object{};
     bool needs_init{};
     const u32 load_flags =
         flags | (dl.p_vmspace->GetVmMap().GetProcessBudget() == BudgetPtype::BigApp ? 1U : 0U);
-    const s32 error = dl.LoadPrx(module_path, object, needs_init, load_flags);
-    if (error != ORBIS_OK) {
-        if (error == ORBIS_KERNEL_ERROR_ENOENT &&
-            (module_path.is_absolute() || (length != 0 && path[0] == '/') ||
-             dl.sdk_version < Common::ElfInfo::FW_400)) {
-            if (const auto definition =
-                    process.hle_modules.FindModule(module_path.filename().string())) {
-                return SysDynlibLoadHle(process, *definition, handle, flags);
-            }
-        }
-        return error;
+    const s32 error = allow_lle ? dl.LoadPrx(module_path, object, needs_init, load_flags)
+                                : ORBIS_KERNEL_ERROR_ENOENT;
+    if (error == ORBIS_OK) {
+        (void)needs_init;
+        *handle = object->id;
+        return ORBIS_OK;
     }
-    (void)needs_init;
-    *handle = object->id;
-    return ORBIS_OK;
+    if (error == ORBIS_KERNEL_ERROR_ENOENT &&
+        (is_system || module_path.is_absolute() || (length != 0 && path[0] == '/') ||
+         dl.sdk_version < Common::ElfInfo::FW_400)) {
+        if (const auto* definition =
+                Libraries::FindOrRegisterHleModule(process.hle_modules, filename)) {
+            if (is_system && allow_lle) {
+                LOG_INFO(Loader, "Can't load {}, switching to HLE", filename);
+            }
+            return SysDynlibLoadHle(process, *definition, handle, flags);
+        }
+    }
+    return error;
 }
 
 s32 SysDynlibLoadHle(Proc& process, const Libraries::HleModuleDefinition& definition, s32* handle,
