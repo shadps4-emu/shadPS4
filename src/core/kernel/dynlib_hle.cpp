@@ -15,10 +15,10 @@
 #include "core/aerolib/stubs.h"
 #include "core/devtools/widget/module_list.h"
 #include "core/emulator_settings.h"
+#include "core/kernel/dynlib.h"
+#include "core/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/sysmodule/sysmodule_internal.h"
-#include "core/memory/dynlib.h"
-#include "core/memory/kernel.h"
 
 namespace Core {
 

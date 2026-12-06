@@ -1058,35 +1058,35 @@ set(CORE src/core/aerolib/stubs.cpp
          ${CAMERA_LIBS}
          ${COMPANION_LIBS}
          ${DEV_TOOLS}
-         src/core/memory/address_space.cpp
-         src/core/memory/address_space.h
-         src/core/memory/blockpool.cpp
-         src/core/memory/blockpool.h
-         src/core/memory/budget.h
-         src/core/memory/dmem_map.cpp
-         src/core/memory/dmem_map.h
-         src/core/memory/kernel.cpp
-         src/core/memory/kernel.h
-         src/core/memory/flexible_pool.h
-         src/core/memory/rmap_splay_tree.h
-         src/core/memory/queue.h
-         src/core/memory/splay_tree.h
-         src/core/memory/vm_map.cpp
-         src/core/memory/vm_map.h
-         src/core/memory/vm_object.h
+         src/core/kernel/address_space.cpp
+         src/core/kernel/address_space.h
+         src/core/kernel/blockpool.cpp
+         src/core/kernel/blockpool.h
+         src/core/kernel/budget.h
+         src/core/kernel/dmem_map.cpp
+         src/core/kernel/dmem_map.h
+         src/core/kernel/kernel.cpp
+         src/core/kernel/kernel.h
+         src/core/kernel/flexible_pool.h
+         src/core/kernel/rmap_splay_tree.h
+         src/core/kernel/queue.h
+         src/core/kernel/splay_tree.h
+         src/core/kernel/vm_map.cpp
+         src/core/kernel/vm_map.h
+         src/core/kernel/vm_object.h
          src/core/debug_state.cpp
          src/core/debug_state.h
          src/core/debugger.cpp
          src/core/debugger.h
-         src/core/memory/dynlib.cpp
-         src/core/memory/dynlib.h
-         src/core/memory/dynlib_hle.cpp
-         src/core/memory/exec.cpp
-         src/core/memory/exec.h
-         src/core/memory/self.cpp
-         src/core/memory/self.h
-         src/core/memory/self_patches.cpp
-         src/core/memory/self_patches.h
+         src/core/kernel/dynlib.cpp
+         src/core/kernel/dynlib.h
+         src/core/kernel/dynlib_hle.cpp
+         src/core/kernel/exec.cpp
+         src/core/kernel/exec.h
+         src/core/kernel/self.cpp
+         src/core/kernel/self.h
+         src/core/kernel/self_patches.cpp
+         src/core/kernel/self_patches.h
          src/core/platform.h
          src/core/signals.cpp
          src/core/signals.h

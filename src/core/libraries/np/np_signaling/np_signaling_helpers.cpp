@@ -12,6 +12,7 @@
 #include "common/alignment.h"
 #include "common/logging/log.h"
 #include "common/singleton.h"
+#include "core/kernel/kernel.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/memory.h"
@@ -27,7 +28,6 @@
 #include "core/libraries/np/np_signaling/np_signaling_state.h"
 #include "core/libraries/np/np_signaling/np_signaling_transport.h"
 #include "core/libraries/np/signaling_handler.h"
-#include "core/memory/kernel.h"
 
 namespace Libraries::Np::NpSignaling {
 const LibkernelImports* g_libkernel{};

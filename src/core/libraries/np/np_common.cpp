@@ -8,6 +8,7 @@
 #include <cstring>
 #include <fmt/format.h>
 #include "common/logging/log.h"
+#include "core/kernel/dynlib.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/process.h"
@@ -18,7 +19,6 @@
 #include "core/libraries/np/np_common.h"
 #include "core/libraries/np/np_error.h"
 #include "core/libraries/np/np_types.h"
-#include "core/memory/dynlib.h"
 
 namespace Libraries::Np::NpCommon {
 

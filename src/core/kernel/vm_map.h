@@ -10,9 +10,9 @@
 #include "common/enum.h"
 #include "common/sx_lock.h"
 #include "common/types.h"
-#include "core/memory/budget.h"
-#include "core/memory/splay_tree.h"
-#include "core/memory/vm_object.h"
+#include "core/kernel/budget.h"
+#include "core/kernel/splay_tree.h"
+#include "core/kernel/vm_object.h"
 
 namespace Vulkan {
 class Rasterizer;

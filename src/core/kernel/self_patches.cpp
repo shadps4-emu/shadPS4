@@ -7,11 +7,11 @@
 #include "common/logging/log.h"
 #include "common/memory_patcher.h"
 #include "core/cpu_patches.h"
+#include "core/kernel/dynlib.h"
+#include "core/kernel/kernel.h"
+#include "core/kernel/self_patches.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/loader/dwarf.h"
-#include "core/memory/dynlib.h"
-#include "core/memory/kernel.h"
-#include "core/memory/self_patches.h"
 
 namespace Core::SelfPatches {
 

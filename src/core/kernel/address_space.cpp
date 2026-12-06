@@ -11,9 +11,9 @@
 #include "common/elf_info.h"
 #include "common/error.h"
 #include "core/emulator_settings.h"
+#include "core/kernel/address_space.h"
+#include "core/kernel/vm_map.h"
 #include "core/libraries/kernel/memory.h"
-#include "core/memory/address_space.h"
-#include "core/memory/vm_map.h"
 
 #ifdef _WIN32
 #include <windows.h>

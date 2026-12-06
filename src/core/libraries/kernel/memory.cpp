@@ -18,14 +18,14 @@
 #include "core/file_sys/devices/blockpool_device.h"
 #include "core/file_sys/devices/dmem_device.h"
 #include "core/file_sys/fs.h"
+#include "core/kernel/dynlib.h"
+#include "core/kernel/kernel.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/memory.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/posix_error.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
-#include "core/memory/dynlib.h"
-#include "core/memory/kernel.h"
 
 namespace Libraries::Kernel {
 

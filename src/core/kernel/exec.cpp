@@ -7,11 +7,11 @@
 #include <string>
 
 #include "common/alignment.h"
+#include "core/kernel/dynlib.h"
+#include "core/kernel/exec.h"
+#include "core/kernel/kernel.h"
+#include "core/kernel/self.h"
 #include "core/libraries/kernel/orbis_error.h"
-#include "core/memory/dynlib.h"
-#include "core/memory/exec.h"
-#include "core/memory/kernel.h"
-#include "core/memory/self.h"
 
 namespace Core {
 

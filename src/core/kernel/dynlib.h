@@ -12,10 +12,10 @@
 #include "common/arch.h"
 #include "common/sx_lock.h"
 #include "core/emulator_settings.h"
+#include "core/kernel/queue.h"
 #include "core/libraries/kernel/threads.h"
 #include "core/libraries/libs.h"
 #include "core/loader/elf.h"
-#include "core/memory/queue.h"
 
 namespace Core {
 

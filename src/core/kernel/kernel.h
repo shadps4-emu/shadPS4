@@ -12,12 +12,12 @@
 
 #include "common/singleton.h"
 #include "common/types.h"
-#include "core/memory/address_space.h"
-#include "core/memory/blockpool.h"
-#include "core/memory/budget.h"
-#include "core/memory/dmem_map.h"
-#include "core/memory/flexible_pool.h"
-#include "core/memory/vm_map.h"
+#include "core/kernel/address_space.h"
+#include "core/kernel/blockpool.h"
+#include "core/kernel/budget.h"
+#include "core/kernel/dmem_map.h"
+#include "core/kernel/flexible_pool.h"
+#include "core/kernel/vm_map.h"
 
 namespace Vulkan {
 class Rasterizer;

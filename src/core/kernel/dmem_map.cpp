@@ -5,11 +5,11 @@
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "common/elf_info.h"
+#include "core/kernel/address_space.h"
+#include "core/kernel/dmem_map.h"
+#include "core/kernel/kernel.h"
+#include "core/kernel/vm_map.h"
 #include "core/libraries/kernel/orbis_error.h"
-#include "core/memory/address_space.h"
-#include "core/memory/dmem_map.h"
-#include "core/memory/kernel.h"
-#include "core/memory/vm_map.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 
 namespace Core {

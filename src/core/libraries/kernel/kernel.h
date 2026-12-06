@@ -4,8 +4,8 @@
 #pragma once
 
 #include "common/types.h"
+#include "core/kernel/dynlib.h"
 #include "core/libraries/kernel/orbis_error.h"
-#include "core/memory/dynlib.h"
 
 namespace Libraries {
 struct HleModuleDefinition;

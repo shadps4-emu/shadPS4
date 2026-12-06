@@ -6,6 +6,7 @@
 
 #include "common/elf_info.h"
 #include "common/logging/log.h"
+#include "core/kernel/dynlib.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
@@ -13,7 +14,6 @@
 #include "core/libraries/sysmodule/sysmodule.h"
 #include "core/libraries/sysmodule/sysmodule_error.h"
 #include "core/libraries/sysmodule/sysmodule_internal.h"
-#include "core/memory/dynlib.h"
 
 namespace Libraries::SysModule {
 

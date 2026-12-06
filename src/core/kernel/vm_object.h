@@ -8,9 +8,9 @@
 #include "common/enum.h"
 #include "common/types.h"
 #include "core/file_sys/fs.h"
-#include "core/memory/blockpool.h"
-#include "core/memory/budget.h"
-#include "core/memory/flexible_pool.h"
+#include "core/kernel/blockpool.h"
+#include "core/kernel/budget.h"
+#include "core/kernel/flexible_pool.h"
 
 namespace Core {
 

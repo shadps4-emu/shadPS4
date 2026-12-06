@@ -12,13 +12,13 @@
 #include "common/logging/log.h"
 #include "core/cpu_patches.h"
 #include "core/emulator_settings.h"
+#include "core/kernel/dynlib.h"
+#include "core/kernel/exec.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/kernel/threads.h"
 #include "core/libraries/libs.h"
-#include "core/memory/dynlib.h"
-#include "core/memory/exec.h"
 
 namespace Libraries::Kernel {
 

@@ -42,7 +42,7 @@
 #include <uuid/uuid.h>
 #endif
 #include <common/singleton.h>
-#include <core/memory/dynlib.h>
+#include <core/kernel/dynlib.h>
 #include "aio.h"
 
 namespace Libraries::Kernel {

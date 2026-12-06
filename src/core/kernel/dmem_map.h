@@ -9,8 +9,8 @@
 
 #include "common/enum.h"
 #include "common/types.h"
-#include "core/memory/rmap_splay_tree.h"
-#include "core/memory/splay_tree.h"
+#include "core/kernel/rmap_splay_tree.h"
+#include "core/kernel/splay_tree.h"
 
 namespace Vulkan {
 class Rasterizer;

@@ -3,8 +3,8 @@
 
 #include "common/logging/log.h"
 #include "core/file_sys/devices/dmem_device.h"
+#include "core/kernel/kernel.h"
 #include "core/libraries/kernel/memory.h"
-#include "core/memory/kernel.h"
 
 namespace Core::Devices {
 
