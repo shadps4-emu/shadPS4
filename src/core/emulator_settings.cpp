@@ -211,7 +211,7 @@ void EmulatorSettingsImpl::SetFontsDir(const std::filesystem::path& dir) {
 
 std::filesystem::path EmulatorSettingsImpl::GetAddonInstallDir() {
     if (m_general.addon_install_dir.value.empty()) {
-        return Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "addcont";
+        return Common::FS::GetUserPath(Common::FS::PathType::UserPartitionDir) / "addcont";
     }
     return m_general.addon_install_dir.value;
 }
