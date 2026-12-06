@@ -358,19 +358,28 @@ int PS4_SYSV_ABI scePadOpen(Libraries::UserService::OrbisUserServiceUserId userI
         return ORBIS_PAD_ERROR_INVALID_ARG;
     }
     auto u = UserManagement.GetUserByID(userId);
-    if (!u) {
+    s32 controller_slot = -1;
+    if (u) {
+        controller_slot = u->player_index - 1;
+    } else {
+        for (s32 i = 0; i < 4; ++i) {
+            if (controllers[i] != nullptr && controllers[i]->user_id == userId) {
+                controller_slot = i;
+                break;
+            }
+        }
+    }
+    if (controller_slot < 0) {
         return ORBIS_DEVICE_SERVICE_ERROR_USER_NOT_LOGIN;
     }
     s32 new_handle = pad_handle_counter++;
     pad_handle_map[{userId, type, index}] = new_handle;
 
     handle_to_controller_map[new_handle] =
-        controllers[type == (EmulatorSettings.IsUsingSpecialPad() ? 2 : 0)
-                        ? UserManagement.GetUserByID(userId)->player_index - 1
-                        : 4];
+        controllers[type == (EmulatorSettings.IsUsingSpecialPad() ? 2 : 0) ? controller_slot : 4];
     LOG_INFO(Lib_Pad,
              "called user_id = {}, type = {}, index = {}, player index = {}, out handle = {}",
-             userId, type, index, u->player_index, new_handle);
+             userId, type, index, controller_slot + 1, new_handle);
     scePadResetLightBar(new_handle);
     scePadResetOrientation(new_handle);
     return new_handle;
