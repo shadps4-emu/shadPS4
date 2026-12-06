@@ -461,6 +461,10 @@ set(SYSTEM_LIBS src/core/libraries/system/commondialog.cpp
                 src/core/libraries/system/systemservice.cpp
                 src/core/libraries/system/systemservice.h
                 src/core/libraries/system/systemservice_error.h
+                src/core/libraries/system/notification_ui.cpp
+                src/core/libraries/system/notification_ui.h
+                src/core/libraries/system/sysutil.cpp
+                src/core/libraries/system/sysutil.h
                 src/core/libraries/system/userservice.cpp
                 src/core/libraries/system/userservice.h
                 src/core/libraries/system/userservice_error.h
@@ -558,6 +562,8 @@ set(VIDEOOUT_LIB src/core/libraries/videoout/buffer.h
 
 set(HLE_LIBC_INTERNAL_LIB src/core/libraries/libc_internal/libc_internal.cpp
                  src/core/libraries/libc_internal/libc_internal.h
+                 src/core/libraries/libc_internal/libc_internal_ctype.cpp
+                 src/core/libraries/libc_internal/libc_internal_ctype.h
                  src/core/libraries/libc_internal/libc_internal_io.cpp
                  src/core/libraries/libc_internal/libc_internal_io.h
                  src/core/libraries/libc_internal/libc_internal_memory.cpp
@@ -1126,6 +1132,7 @@ set(SHADER_RECOMPILER src/shader_recompiler/profile.h
                       src/shader_recompiler/backend/spirv/emit_spirv_instructions.h
                       src/shader_recompiler/backend/spirv/emit_spirv_integer.cpp
                       src/shader_recompiler/backend/spirv/emit_spirv_logical.cpp
+                      src/shader_recompiler/backend/spirv/emit_spirv_ordered_count.cpp
                       src/shader_recompiler/backend/spirv/emit_spirv_quad_rect.cpp
                       src/shader_recompiler/backend/spirv/emit_spirv_quad_rect.h
                       src/shader_recompiler/backend/spirv/emit_spirv_select.cpp
