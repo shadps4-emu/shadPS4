@@ -4,6 +4,7 @@
 #include "common/arch.h"
 #include "common/elf_info.h"
 #include "common/singleton.h"
+#include "core/emulator_settings.h"
 #include "core/libraries/ajm/ajm.h"
 #include "core/libraries/app_content/app_content.h"
 #include "core/libraries/audio/audioin.h"
@@ -262,7 +263,7 @@ const HleModuleDefinition* FindOrRegisterHleModule(HleModuleRegistry& hle_module
         if (name.ends_with(".sprx")) {
             name.remove_suffix(5);
         }
-        HleModuleDefinition definition{.name = std::string{name}};
+        HleModuleDefinition definition{.name = name};
         lle_entry->callback(definition);
         hle_modules.RegisterModule(std::move(definition));
         return hle_modules.FindModule(module_name);

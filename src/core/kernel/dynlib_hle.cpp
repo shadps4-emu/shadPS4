@@ -182,7 +182,7 @@ LibraryInfo* DynlibsInfo::CreateHleModule(const Libraries::HleModuleDefinition& 
     }
 
     object->is_hle = true;
-    object->rtld_flags |= RtldFlagsSystem;
+    object->rtld_flags |= RtldFlags::System;
     object->hle_dt_init = definition.dt_init;
     object->hle_process_entry = definition.entry;
     object->hle_definition = &definition;

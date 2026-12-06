@@ -6,12 +6,9 @@
 #include <filesystem>
 #include <memory>
 #include <string>
-#include <utility>
 #include <vector>
-
-#include "common/arch.h"
+#include "common/enum.h"
 #include "common/sx_lock.h"
-#include "core/emulator_settings.h"
 #include "core/kernel/queue.h"
 #include "core/libraries/kernel/threads.h"
 #include "core/libraries/libs.h"
@@ -19,13 +16,18 @@
 
 namespace Core {
 
-inline constexpr u16 RtldFlagsMainProgram = 0x1;
-inline constexpr u16 RtldFlagsInitList = 0x10;
-inline constexpr u16 RtldFlagsDagInited = 0x40;
-inline constexpr u16 RtldFlagsSystem = 0x100;
-inline constexpr u16 RtldFlagsAppModule = 0x400;
-inline constexpr u16 RtldFlagsJumpSlotsDone = 0x800;
-inline constexpr u16 RtldFlagsOnFiniList = 0x1000;
+enum class RtldFlags : u16 {
+    MainProgram = 0x1,
+    TlsDone = 0x8,
+    InitList = 0x10,
+    DagInited = 0x40,
+    System = 0x100,
+    AppModule = 0x400,
+    JumpSlotsDone = 0x800,
+    OnFiniList = 0x1000,
+};
+DECLARE_ENUM_FLAG_OPERATORS(RtldFlags)
+
 inline constexpr u32 DynlibsInfoHideSegments = 0x1;
 inline constexpr u32 DynlibsInfoHideInfoEx = 0x2;
 
@@ -198,7 +200,7 @@ struct LibraryInfo {
     }
 
     bool IsSystemLib() const {
-        return (rtld_flags & RtldFlagsSystem) != 0;
+        return True(rtld_flags & RtldFlags::System);
     }
 
     bool IsDynamic() const noexcept {
@@ -232,7 +234,7 @@ struct LibraryInfo {
     VAddr data_addr{};
     u64 data_size{};
     u32 ref_count{};
-    u16 rtld_flags{};
+    RtldFlags rtld_flags{};
     bool started{};
     bool is_hle{};
     VAddr hle_metadata_addr{};

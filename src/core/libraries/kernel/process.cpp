@@ -169,7 +169,7 @@ static s32 LoadStartModuleImpl(const char* module_filename, u64 args, const void
     s32 start_result{};
     bool ran_init = false;
     if (object->is_hle) {
-        if (object->hle_dt_init && (object->rtld_flags & Core::RtldFlagsOnFiniList) == 0) {
+        if (object->hle_dt_init && False(object->rtld_flags & Core::RtldFlags::OnFiniList)) {
             void* module_start_param = dl.Dlsym(handle, "BaOKcng8g88", true);
             start_result = object->hle_dt_init(args, argp, module_start_param);
             ran_init = true;

@@ -8,6 +8,7 @@
 #include "common/alignment.h"
 #include "common/arch.h"
 #include "common/logging/log.h"
+#include "core/emulator_settings.h"
 #include "core/kernel/dynlib.h"
 #include "core/kernel/exec.h"
 #include "core/kernel/kernel.h"
@@ -437,11 +438,11 @@ static s32 LoadSelfImage(Image& obj, SelfImageKind kind, bool wire = false,
                : process_budget;
     if constexpr (std::is_same_v<Image, LibraryInfo>) {
         if (budget == BudgetPtype::System) {
-            obj.rtld_flags |= RtldFlagsSystem;
+            obj.rtld_flags |= RtldFlags::System;
         }
         if (guest_path.starts_with("/app0/sce_module/") || guest_path.contains("/lib/libc.sprx") ||
             guest_path.contains("/lib/libSceFios2.sprx")) {
-            obj.rtld_flags |= RtldFlagsAppModule;
+            obj.rtld_flags |= RtldFlags::AppModule;
         }
     }
     const bool fixed = /*!shared && type != ET_SCE_DYNEXEC*/ false;

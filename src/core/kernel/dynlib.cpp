@@ -35,7 +35,6 @@
 namespace Core {
 
 static constexpr u32 DynlibsInfoLegacySdk = 1U << 5;
-static constexpr u16 RtldFlagsTlsDone = 1U << 3;
 static constexpr u64 LazyPltMarker = 0xeffffffe00000000ULL;
 static std::once_flag lazy_plt_handler_once;
 static std::mutex sx_subr_dynlib;
@@ -364,7 +363,7 @@ s32 DynlibsInfo::ProcInitializeStep1(ExecImageParams& image, LibraryInfo*& objec
     lib->relro_addr = image.relro_addr;
     lib->relro_size = image.relro_size;
     lib->info = image.info;
-    lib->rtld_flags |= RtldFlagsMainProgram;
+    lib->rtld_flags |= RtldFlags::MainProgram;
 
     pending_exec = std::move(lib);
     libprogram = pending_exec.get();
@@ -402,7 +401,7 @@ s32 DynlibsInfo::ProcInitializeStep2() {
         if (const auto error = DigestDynamic(*obj); error != ORBIS_OK) {
             return error;
         }
-        obj->rtld_flags |= RtldFlagsInitList;
+        obj->rtld_flags |= RtldFlags::InitList;
         sym_zero.st_info = STB_GLOBAL << 4;
         sym_zero.st_value = 0 - obj->relocbase;
         AllocateReloBits(*obj);
@@ -557,7 +556,7 @@ void DynlibsInfo::LoadCustomModules() {
 }
 
 void DynlibsInfo::InitDag(LibraryInfo& root, u32 object_count) {
-    if ((root.rtld_flags & RtldFlagsDagInited) != 0) {
+    if (True(root.rtld_flags & RtldFlags::DagInited)) {
         return;
     }
     auto donelist = std::make_unique_for_overwrite<LibraryInfo*[]>(std::max(object_count, 1u));
@@ -589,18 +588,18 @@ void DynlibsInfo::InitDag(LibraryInfo& root, u32 object_count) {
             root.dagmembers.push_back(*new ObjListEntry{}).obj = needed.obj;
         }
     }
-    root.rtld_flags |= RtldFlagsDagInited;
+    root.rtld_flags |= RtldFlags::DagInited;
 }
 
 void DynlibsInfo::RefDag(LibraryInfo& root) {
-    ASSERT_MSG((root.rtld_flags & RtldFlagsDagInited) != 0, "RefDag: DAG is not initialized");
+    ASSERT_MSG(True(root.rtld_flags & RtldFlags::DagInited), "DAG is not initialized");
     for (const auto& member : root.dagmembers) {
         ++member.obj->ref_count;
     }
 }
 
 void DynlibsInfo::UnrefDag(LibraryInfo& root) {
-    ASSERT_MSG((root.rtld_flags & RtldFlagsDagInited) != 0, "UnrefDag: DAG is not initialized");
+    ASSERT_MSG(True(root.rtld_flags & RtldFlags::DagInited), "DAG is not initialized");
     for (const auto& member : root.dagmembers) {
         if (member.obj->ref_count > 0) {
             --member.obj->ref_count;
@@ -609,12 +608,12 @@ void DynlibsInfo::UnrefDag(LibraryInfo& root) {
 }
 
 void DynlibsInfo::SetLoadPrxFlags(LibraryInfo& object, u32 flags) {
-    object.rtld_flags &= ~(RtldFlagsJumpSlotsDone | RtldFlagsOnFiniList);
+    object.rtld_flags &= ~(RtldFlags::JumpSlotsDone | RtldFlags::OnFiniList);
     if (flags & 0x20000) {
-        object.rtld_flags |= RtldFlagsJumpSlotsDone;
+        object.rtld_flags |= RtldFlags::JumpSlotsDone;
     }
     if (flags & 0x40000) {
-        object.rtld_flags |= RtldFlagsOnFiniList;
+        object.rtld_flags |= RtldFlags::OnFiniList;
     }
 }
 
@@ -788,7 +787,7 @@ s32 DynlibsInfo::LoadNeededSharedObjects() {
 
 s32 DynlibsInfo::AssignStaticTls(LibraryInfo& object) {
     auto& tls = object.tls;
-    if ((object.rtld_flags & RtldFlagsTlsDone) != 0) {
+    if (True(object.rtld_flags & RtldFlags::TlsDone)) {
         return ORBIS_OK;
     }
 
@@ -816,7 +815,7 @@ s32 DynlibsInfo::AssignStaticTls(LibraryInfo& object) {
         tls_static_size = std::max(tls_static_size, static_cast<size_t>(offset));
     }
 
-    object.rtld_flags |= RtldFlagsTlsDone;
+    object.rtld_flags |= RtldFlags::TlsDone;
     return ORBIS_OK;
 }
 
@@ -839,7 +838,7 @@ s32 DynlibsInfo::RelocateObject(LibraryInfo* root) {
     }
     s32 error = ChangeRelroProtectionAll(MemoryProt::CpuRead | MemoryProt::CpuWrite);
     if (error == ORBIS_OK) {
-        const bool relocate_jmp_slots = (root->rtld_flags & RtldFlagsJumpSlotsDone) == 0;
+        const bool relocate_jmp_slots = False(root->rtld_flags & RtldFlags::JumpSlotsDone);
         error = RelocateOneObject(*root, relocate_jmp_slots);
         if (error == ORBIS_OK) {
             for (auto& entry : objects) {
@@ -942,8 +941,8 @@ s32 DynlibsInfo::RelocJmpSlot(LibraryInfo& object, u32 index, bool from_fault,
     u64 data{};
     bool mark_relocation_done = true;
     if (definition.symbol && definition.object) {
-        if (from_fault && (object.rtld_flags & RtldFlagsJumpSlotsDone) == 0 &&
-            (definition.object->rtld_flags & RtldFlagsJumpSlotsDone) == 0) {
+        if (from_fault && False(object.rtld_flags & RtldFlags::JumpSlotsDone) &&
+            False(definition.object->rtld_flags & RtldFlags::JumpSlotsDone)) {
             return ORBIS_KERNEL_ERROR_ENOEXEC;
         }
         if (definition.symbol->GetVisibility() == STV_HIDDEN && definition.object != &object) {
@@ -1260,7 +1259,7 @@ void* DynlibsInfo::DoDlsym(LibraryInfo& object, std::string_view name, bool enco
     const auto search = [&](SymLook& req) -> void* {
         InitSymLookHash(req);
         DoneList done{obj_count};
-        if (object.rtld_flags & RtldFlagsMainProgram) {
+        if (True(object.rtld_flags & RtldFlags::MainProgram)) {
             SymLookGlobal(req, done);
         } else {
             SymLookList(req, object.dagmembers, done);
@@ -1413,7 +1412,7 @@ s32 DynlibsInfo::RelocEntry(LibraryInfo& object, const elf_relocation& rela, u32
     case R_X86_64_NONE:
         return ORBIS_OK;
     case R_X86_64_COPY:
-        if ((object.rtld_flags & RtldFlagsMainProgram) != 0) {
+        if (False(object.rtld_flags & RtldFlags::MainProgram)) {
             return ORBIS_OK;
         }
         LOG_ERROR(Core_Linker, "Unexpected COPY relocation in {}", object.name);
@@ -1517,7 +1516,7 @@ s32 DynlibsInfo::RelocEntry(LibraryInfo& object, const elf_relocation& rela, u32
                 if (const auto error = AssignStaticTls(*def.object); error != ORBIS_OK) {
                     return error;
                 }
-                if ((def.object->rtld_flags & RtldFlagsTlsDone) == 0) {
+                if (False(def.object->rtld_flags & RtldFlags::TlsDone)) {
                     LOG_ERROR(Core_Linker, "No space for static TLS in {}", def.object->name);
                     return ORBIS_KERNEL_ERROR_ENOEXEC;
                 }
@@ -2324,10 +2323,10 @@ s32 SysDynlibDlsym(Proc& process, s32 handle, const char* symbol, void** address
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
     const bool from_libkernel = caller && caller == dl.libkernel;
-    constexpr auto protected_objects = RtldFlagsSystem | RtldFlagsAppModule;
+    constexpr auto protected_objects = RtldFlags::System | RtldFlags::AppModule;
     if (caller && !from_libkernel && dl.sdk_version >= Common::ElfInfo::FW_400 &&
-        (caller->rtld_flags & protected_objects) == 0 &&
-        (target->rtld_flags & protected_objects) != 0) {
+        False(caller->rtld_flags & protected_objects) &&
+        True(target->rtld_flags & protected_objects)) {
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
     const bool encoded = from_libkernel && (query == "BaOKcng8g88" || query == "KpDMrPHvt3Q");
@@ -2458,10 +2457,10 @@ s32 SysDynlibGetObjMember(Proc& process, s32 handle, u32 member, VAddr* value) {
     VAddr result{};
     switch (member) {
     case 1:
-        result = (object->rtld_flags & RtldFlagsOnFiniList) == 0 ? object->init_proc_addr : 0;
+        result = False(object->rtld_flags & RtldFlags::OnFiniList) ? object->init_proc_addr : 0;
         break;
     case 2:
-        result = (object->rtld_flags & RtldFlagsOnFiniList) == 0 ? object->fini_proc_addr : 0;
+        result = False(object->rtld_flags & RtldFlags::OnFiniList) ? object->fini_proc_addr : 0;
         break;
     case 3:
         result = object->eh_frame_hdr_addr;
@@ -2593,7 +2592,7 @@ s32 SysDynlibGetInfoEx(Proc& process, s32 handle, u32 flags, OrbisKernelModuleIn
     result.tls_index = object->tls.modid & 0xffff;
     if ((flags & 1) != 0) {
         result.tls_index |= (object->IsSystemLib() ? 1u : 0u) << 16;
-        result.tls_index |= ((object->rtld_flags & RtldFlagsMainProgram) ? 1u : 0u) << 17;
+        result.tls_index |= (True(object->rtld_flags & RtldFlags::MainProgram) ? 1u : 0u) << 17;
     }
 
     result.tls_init_addr = object->tls.image_virtual_addr;
@@ -2608,7 +2607,7 @@ s32 SysDynlibGetInfoEx(Proc& process, s32 handle, u32 flags, OrbisKernelModuleIn
     result.ref_count = object->ref_count;
 
     if ((dl.bits & DynlibsInfoHideInfoEx) == 0) {
-        if ((object->rtld_flags & RtldFlagsOnFiniList) == 0) {
+        if (False(object->rtld_flags & RtldFlags::OnFiniList)) {
             result.init_proc_addr = object->init_proc_addr;
             result.fini_proc_addr = object->fini_proc_addr;
         }
