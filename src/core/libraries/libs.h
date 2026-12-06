@@ -187,17 +187,29 @@ public:
             name.remove_suffix(Extension.size());
         }
         std::scoped_lock lock{m_mutex};
-        const auto it = std::ranges::find_if(m_modules, [&](const auto& module) {
-            auto registered_name = module->name;
-            if (registered_name.ends_with(Extension)) {
-                registered_name.remove_suffix(Extension.size());
-            }
-            return registered_name == name;
-        });
-        if (it == m_modules.end()) {
-            return nullptr;
+        const auto find_exact = [&](std::string_view target) -> const HleModuleDefinition* {
+            const auto it = std::ranges::find_if(m_modules, [&](const auto& module) {
+                auto registered_name = std::string_view{module->name};
+                if (registered_name.ends_with(Extension)) {
+                    registered_name.remove_suffix(Extension.size());
+                }
+                return registered_name == target;
+            });
+            return it == m_modules.end() ? nullptr : it->get();
+        };
+        if (const auto* exact = find_exact(name)) {
+            return exact;
         }
-        return it->get();
+        for (const std::string_view suffix : {"ForNeoMode", "ForNeo", "_padebug", "_debug"}) {
+            if (name.ends_with(suffix)) {
+                auto base = name;
+                base.remove_suffix(suffix.size());
+                if (const auto* match = find_exact(base)) {
+                    return match;
+                }
+            }
+        }
+        return nullptr;
     }
 
 private:
@@ -206,5 +218,8 @@ private:
 };
 
 void InitHLELibs(HleModuleRegistry& hle_modules);
+bool IsSystemModuleLleAllowed(std::string_view module_name);
+const HleModuleDefinition* FindOrRegisterHleModule(HleModuleRegistry& hle_modules,
+                                                   std::string_view module_name);
 
 } // namespace Libraries
