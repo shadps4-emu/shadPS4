@@ -35,11 +35,12 @@ s32 PS4_SYSV_ABI Func_4B07893BBB77A649(u64 arg0) {
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("BG26hBGiNlw", "ulobjmgr", 1, "ulobjmgr", _sceUlobjmgrRegisterObject);
-    LIB_FUNCTION("Smf+fUNblPc", "ulobjmgr", 1, "ulobjmgr", _sceUlobjmgrUnregisterObject);
-    LIB_FUNCTION("HZ9Q2c+4BU4", "ulobjmgr", 1, "ulobjmgr", Func_1D9F50D9CFB8054E);
-    LIB_FUNCTION("SweJO7t3pkk", "ulobjmgr", 1, "ulobjmgr", Func_4B07893BBB77A649);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("ulobjmgr", 1, "ulobjmgr");
+    lib.Export<&_sceUlobjmgrRegisterObject>("BG26hBGiNlw");
+    lib.Export<&_sceUlobjmgrUnregisterObject>("Smf+fUNblPc");
+    lib.Export<&Func_1D9F50D9CFB8054E>("HZ9Q2c+4BU4");
+    lib.Export<&Func_4B07893BBB77A649>("SweJO7t3pkk");
 };
 
 } // namespace Libraries::Ulobjmgr

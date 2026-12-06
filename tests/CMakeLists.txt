@@ -284,7 +284,6 @@ set(HTTP_TEST_SOURCES
     stubs/common_stub.cpp
     stubs/scm_rev_stub.cpp
     stubs/sdl_stub.cpp
-    stubs/loader_stub.cpp
     stubs/core_stub.cpp
     stubs/signals_stub.cpp
     stubs/file_sys_stub.cpp
@@ -473,7 +472,6 @@ set(NET_LIB_TEST_SOURCES
     stubs/common_stub.cpp
     stubs/scm_rev_stub.cpp
     stubs/sdl_stub.cpp
-    stubs/loader_stub.cpp
     stubs/core_stub.cpp
     stubs/signals_stub.cpp
     stubs/file_sys_stub.cpp

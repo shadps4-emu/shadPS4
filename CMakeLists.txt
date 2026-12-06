@@ -6,6 +6,7 @@ cmake_minimum_required(VERSION 3.24)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
+include_directories(SYSTEM "${CMAKE_CURRENT_SOURCE_DIR}/externals/boost-pfr/include")
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 if(APPLE)
@@ -1017,8 +1018,6 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/loader/dwarf.h
          src/core/loader/elf.cpp
          src/core/loader/elf.h
-         src/core/loader/symbols_resolver.h
-         src/core/loader/symbols_resolver.cpp
          src/core/libraries/libs.h
          src/core/libraries/libs.cpp
          ${AJM_LIB}
@@ -1058,6 +1057,7 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/memory/kernel.h
          src/core/memory/flexible_pool.h
          src/core/memory/rmap_splay_tree.h
+         src/core/memory/queue.h
          src/core/memory/splay_tree.h
          src/core/memory/vm_map.cpp
          src/core/memory/vm_map.h
@@ -1066,10 +1066,15 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/debug_state.h
          src/core/debugger.cpp
          src/core/debugger.h
-         src/core/linker.cpp
-         src/core/linker.h
-         src/core/module.cpp
-         src/core/module.h
+         src/core/memory/dynlib.cpp
+         src/core/memory/dynlib.h
+         src/core/memory/dynlib_hle.cpp
+         src/core/memory/exec.cpp
+         src/core/memory/exec.h
+         src/core/memory/self.cpp
+         src/core/memory/self.h
+         src/core/memory/self_patches.cpp
+         src/core/memory/self_patches.h
          src/core/platform.h
          src/core/signals.cpp
          src/core/signals.h

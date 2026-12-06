@@ -7,8 +7,8 @@
 #include "common/types.h"
 #include "ime_common.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::ImeDialog {
@@ -51,5 +51,5 @@ int PS4_SYSV_ABI sceImeDialogInitInternal3(int* param_1, u32* param_2, u32 param
 int PS4_SYSV_ABI sceImeDialogSetPanelPosition(s32 posx, s32 posy);
 Error PS4_SYSV_ABI sceImeDialogTerm();
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::ImeDialog

@@ -85,7 +85,7 @@ bool PushSDLEvent(SDL_Event const& e) {
         s.x_axis = (s32)e.motion.xrel;
         s.y_axis = (s32)e.motion.yrel;
         s.wheel = 0;
-        s.timestamp = Libraries::Kernel::sceKernelGetProcessTime();
+        s.timestamp = Core::GetGuestProcessTime();
 
         mouse_states[index].Push(s);
         break;
@@ -100,7 +100,7 @@ bool PushSDLEvent(SDL_Event const& e) {
         s.y_axis = 0;
         s.wheel = 0;
         s.buttons |= OrbisButtonFromSDL(e.button.button);
-        s.timestamp = Libraries::Kernel::sceKernelGetProcessTime();
+        s.timestamp = Core::GetGuestProcessTime();
 
         mouse_states[index].Push(s);
         break;
@@ -115,7 +115,7 @@ bool PushSDLEvent(SDL_Event const& e) {
         s.y_axis = 0;
         s.wheel = 0;
         s.buttons &= ~OrbisButtonFromSDL(e.button.button);
-        s.timestamp = Libraries::Kernel::sceKernelGetProcessTime();
+        s.timestamp = Core::GetGuestProcessTime();
 
         mouse_states[index].Push(s);
         break;
@@ -130,7 +130,7 @@ bool PushSDLEvent(SDL_Event const& e) {
         s.y_axis = 0;
         s.wheel = e.wheel.y;
         s.tilt = e.wheel.x;
-        s.timestamp = Libraries::Kernel::sceKernelGetProcessTime();
+        s.timestamp = Core::GetGuestProcessTime();
 
         mouse_states[index].Push(s);
         break;

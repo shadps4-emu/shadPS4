@@ -7,17 +7,17 @@
 
 namespace Libraries::Kernel {
 
-void RegisterThreads(Core::Loader::SymbolsResolver* sym) {
-    RegisterBarrier(sym);
-    RegisterMutex(sym);
-    RegisterCond(sym);
-    RegisterRwlock(sym);
-    RegisterSemaphore(sym);
-    RegisterSpec(sym);
-    RegisterThreadAttr(sym);
-    RegisterThread(sym);
-    RegisterRtld(sym);
-    RegisterPthreadClean(sym);
+void RegisterThreads(HleModuleDefinition& module) {
+    RegisterBarrier(module);
+    RegisterMutex(module);
+    RegisterCond(module);
+    RegisterRwlock(module);
+    RegisterSemaphore(module);
+    RegisterSpec(module);
+    RegisterThreadAttr(module);
+    RegisterThread(module);
+    RegisterRtld(module);
+    RegisterPthreadClean(module);
 }
 
 } // namespace Libraries::Kernel
