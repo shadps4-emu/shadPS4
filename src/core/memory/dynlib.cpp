@@ -369,7 +369,9 @@ std::filesystem::path DynlibsInfo::ResolveModulePath(const std::filesystem::path
         if (std::filesystem::exists(sys_candidate)) {
             return sys_candidate;
         }
-        if (is_system_proc && (path == "libSceNpCommon.prx" || path == "libSceNpManager.prx")) {
+        if (is_system_proc &&
+            (path == "libSceNpCommon.prx" || path == "libSceNpManager.prx" ||
+             path == "libSceUserService.prx" || path == "libSceLoginMgrServer.prx")) {
             auto sprx_candidate = sys_candidate;
             sprx_candidate.replace_extension(".sprx");
             if (std::filesystem::exists(sprx_candidate)) {
@@ -1475,12 +1477,21 @@ void DynlibsInfo::RelocEntry(LibraryInfo& object, const elf_relocation& rela, u3
 }
 
 bool DynlibsInfo::ShouldSkipHleSymbol(std::string_view module) const {
-    if (!is_system_proc || (module != "libSceNpCommon" && module != "libSceNpManager")) {
+    if (!is_system_proc) {
         return false;
     }
     const auto& sys_dir = EmulatorSettings.GetSysModulesDir();
-    return std::filesystem::exists(sys_dir / "libSceNpCommon.sprx") &&
-           std::filesystem::exists(sys_dir / "libSceNpManager.sprx");
+    if (module == "libSceNpCommon" || module == "libSceNpManager") {
+        return std::filesystem::exists(sys_dir / "libSceNpCommon.sprx") &&
+               std::filesystem::exists(sys_dir / "libSceNpManager.sprx");
+    }
+    if (module == "libSceUserService") {
+        return std::filesystem::exists(sys_dir / "libSceUserService.sprx");
+    }
+    if (module == "libSceLoginMgrServer") {
+        return std::filesystem::exists(sys_dir / "libSceLoginMgrServer.sprx");
+    }
+    return false;
 }
 
 bool DynlibsInfo::ResolveHleSymbol(std::string_view name, Loader::SymbolType sym_type,

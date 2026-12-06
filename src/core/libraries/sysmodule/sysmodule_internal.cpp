@@ -328,10 +328,11 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
         // Iterate through the allowed array
         const auto it = std::ranges::find_if(
             ModulesToLoad, [&](Core::SysModules module) { return mod_name == module.module_name; });
-        const bool is_system_np_lle =
+        const bool is_system_lle =
             proc.process_type == Kernel::ORBIS_KERNEL_PROCESS_TYPE_SYSTEM &&
-            (mod_name == "libSceNpCommon.sprx" || mod_name == "libSceNpManager.sprx");
-        if (it == ModulesToLoad.end() && !is_system_np_lle) {
+            (mod_name == "libSceNpCommon.sprx" || mod_name == "libSceNpManager.sprx" ||
+             mod_name == "libSceUserService.sprx" || mod_name == "libSceLoginMgrServer.sprx");
+        if (it == ModulesToLoad.end() && !is_system_lle) {
             // Not an allowed LLE, stub success without warning.
             // Some internal checks rely on a handle, stub a valid one.
             UpdateSysmoduleState(proc, index, 1, AllocStubHandle(proc));
