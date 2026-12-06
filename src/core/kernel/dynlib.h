@@ -47,6 +47,8 @@ struct OrbisKernelMemParam {
 static_assert(sizeof(OrbisKernelMemParam) == 0x38);
 
 struct OrbisProcParam {
+    static constexpr u32 Magic = 0x4942524f;
+
     u64 size;
     u32 magic;
     u32 entry_count;

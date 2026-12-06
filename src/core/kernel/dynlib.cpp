@@ -2687,7 +2687,7 @@ static s32 DmemProcessRelocated(Proc& process) {
             std::memset(reinterpret_cast<u8*>(&proc_param) + proc_param.size, 0,
                         sizeof(proc_param) - proc_param.size);
         }
-        if (proc_param.magic != 0x4942524f) {
+        if (proc_param.magic != OrbisProcParam::Magic) {
             return ORBIS_KERNEL_ERROR_ENOEXEC;
         }
     }
