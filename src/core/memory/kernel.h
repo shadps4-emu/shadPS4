@@ -137,6 +137,8 @@ public:
 
     void InvalidateMemory(VAddr addr, u64 size) const;
 
+    void SetPrtAperture(u32 id, VAddr addr, u64 size) const;
+
 private:
     AddressSpace impl;
     BudgetState budget;
