@@ -3080,8 +3080,8 @@ int PS4_SYSV_ABI sceSystemStateMgrExtendShutdownTimerForPostAutoUpdateProcess() 
 }
 
 int PS4_SYSV_ABI sceSystemStateMgrGetCurrentState() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+    // 1000 (0x3e8) = SCE_SYSTEM_STATE_MGR_STATE_NORMAL (500 = standby, 0 = init).
+    return 1000;
 }
 
 int PS4_SYSV_ABI sceSystemStateMgrGetTriggerCode() {
