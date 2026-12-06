@@ -16,6 +16,7 @@
 #include "common/elf_info.h"
 #include "common/logging/log.h"
 #include "common/singleton.h"
+#include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
 #include "core/libraries/kernel/ipmi.h"
 #include "core/libraries/kernel/kernel.h"
@@ -1427,6 +1428,8 @@ std::unordered_map<u64, u32> g_syscore_canvas_handles;
 std::mutex g_mbus_mutex;
 std::unordered_map<s32, bool> g_mbus_event_observers;
 std::unordered_map<s32, u32> g_mbus_scratch_event_masks;
+std::unordered_map<u64, s32> g_mbus_device_users;
+std::unordered_map<u64, u32> g_mbus_device_scratch;
 u32 g_mbus_auto_login_mode = 0;
 
 constexpr u64 CanvasKey(s32 pid, u16 index) {
@@ -1484,6 +1487,32 @@ std::vector<std::string> UnpackNulStrings(const void* data, u64 size) {
         offset += len + 1;
     }
     return out;
+}
+
+void BroadcastMbusEvent(u32 event_id, u64 device_id, s32 bus_type, s32 device_type, s32 user_id) {
+    std::array<u8, 0x30> ev{};
+    std::memcpy(ev.data() + 0x00, &event_id, sizeof(event_id));
+    std::memcpy(ev.data() + 0x08, &device_id, sizeof(device_id));
+    std::memcpy(ev.data() + 0x10, &bus_type, sizeof(bus_type));
+    std::memcpy(ev.data() + 0x14, &device_type, sizeof(device_type));
+    std::memcpy(ev.data() + 0x1c, &user_id, sizeof(user_id));
+
+    std::vector<std::shared_ptr<IpmiClient>> targets;
+    {
+        std::scoped_lock lk{g_ipmi_mutex};
+        for (const auto& [_, cli] : g_clients) {
+            if (cli && cli->connected && cli->service_name == "SceMbusIpc") {
+                targets.push_back(cli);
+            }
+        }
+    }
+    for (const auto& cli : targets) {
+        {
+            std::scoped_lock clk{cli->mutex};
+            cli->msg_queue.push_back(IpmiMsg{1U, {ev.begin(), ev.end()}});
+        }
+        cli->ev_cv.notify_all();
+    }
 }
 
 s32 LookupCanvasByPid(s32 pid, u16 index, std::span<IpmiBufferInfo> out_buf) {
@@ -1907,7 +1936,160 @@ void RegisterIpmi(Core::Loader::SymbolsResolver* sym) {
         "SceMbusIpc",
         [](u32 method_id, std::span<const IpmiDataInfo> in_data, std::span<IpmiBufferInfo> out_buf,
            s32* out_op_ret) -> s32 {
+            constexpr u32 kDeviceInfoSize = 0x100;
+            // Bus type 4/5 are RemotePlay/SharePlay in libScePsm; 1 is local USB.
+            constexpr s32 kBusTypeUsb = 1;
+            constexpr s32 kDeviceTypePad = 2;
+            constexpr u16 kSonyVid = 0x054c;
+            constexpr u16 kDs4Pid = 0x09cc;
+            constexpr s32 kMbusErrNotFound = static_cast<s32>(0x809b0082);
+
+            const auto resolve_device_user = [](u64 device_id, s32 ctrl_user_id) -> s32 {
+                {
+                    std::scoped_lock lk{g_mbus_mutex};
+                    if (const auto it = g_mbus_device_users.find(device_id);
+                        it != g_mbus_device_users.end()) {
+                        return it->second;
+                    }
+                }
+                const bool system_user_service_lle =
+                    Core::PrimaryProc().process_type == ORBIS_KERNEL_PROCESS_TYPE_SYSTEM &&
+                    std::filesystem::exists(EmulatorSettings.GetSysModulesDir() /
+                                            "libSceUserService.sprx");
+                if (system_user_service_lle) {
+                    return Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID;
+                }
+                // Valid user IDs require top nibble 0x1..0x3; otherwise report unassigned (-1).
+                const u32 uid_prefix = static_cast<u32>(ctrl_user_id) & 0xf0000000U;
+                return (uid_prefix == 0x10000000U || uid_prefix == 0x20000000U ||
+                        uid_prefix == 0x30000000U)
+                           ? ctrl_user_id
+                           : Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID;
+            };
+
+            const auto fill_device_info = [&](u64 device_id, s32 user_id, u8* dst) {
+                u32 scratch = 0;
+                {
+                    std::scoped_lock lk{g_mbus_mutex};
+                    if (const auto it = g_mbus_device_scratch.find(device_id);
+                        it != g_mbus_device_scratch.end()) {
+                        scratch = it->second;
+                    }
+                }
+                std::array<u8, kDeviceInfoSize> info{};
+                constexpr u32 kNumFunctions = 1;
+                std::memcpy(info.data() + 0x00, &device_id, sizeof(device_id));
+                std::memcpy(info.data() + 0x08, &kBusTypeUsb, sizeof(kBusTypeUsb));
+                std::memcpy(info.data() + 0x0c, &kDeviceTypePad, sizeof(kDeviceTypePad));
+                // Function entry 0 at +0x18 (16 bytes): type=0 (Pad), sub_type=0, state=0 (active).
+                std::memcpy(info.data() + 0x14, &kNumFunctions, sizeof(kNumFunctions));
+                std::memcpy(info.data() + 0xc8, &user_id, sizeof(user_id));
+                std::memcpy(info.data() + 0xe0, &scratch, sizeof(scratch));
+                std::memcpy(info.data() + 0xe4, &kSonyVid, sizeof(kSonyVid));
+                std::memcpy(info.data() + 0xe6, &kDs4Pid, sizeof(kDs4Pid));
+                std::memcpy(dst, info.data(), kDeviceInfoSize);
+            };
+
             switch (method_id) {
+            case 0xce110004: { // sceMbusBindDeviceWithUserId
+                struct BindRequest {
+                    u64 device_id;
+                    s32 user_id;
+                    s32 pid;
+                } req{};
+                if (!ReadIn(in_data, 0, req)) {
+                    return SetOpRet(out_op_ret, ORBIS_KERNEL_ERROR_EINVAL);
+                }
+                {
+                    std::scoped_lock lk{g_mbus_mutex};
+                    g_mbus_device_users[req.device_id] = req.user_id;
+                }
+                if (req.device_id >= Libraries::Pad::ORBIS_PAD_DEVICE_ID_BASE &&
+                    req.device_id < Libraries::Pad::ORBIS_PAD_DEVICE_ID_BASE + 4) {
+                    const size_t slot = static_cast<size_t>(
+                        req.device_id - Libraries::Pad::ORBIS_PAD_DEVICE_ID_BASE);
+                    auto& controllers = *Common::Singleton<Input::GameControllers>::Instance();
+                    if (auto* ctrl = controllers[slot]; ctrl != nullptr) {
+                        ctrl->user_id = req.user_id;
+                    }
+                }
+                constexpr u32 kMbusEventDeviceOwnerChanged = 0x10;
+                BroadcastMbusEvent(kMbusEventDeviceOwnerChanged, req.device_id, kBusTypeUsb,
+                                   kDeviceTypePad, req.user_id);
+                return SetOpRet(out_op_ret, ORBIS_OK);
+            }
+            case 0xce11001d: { // sceMbusGetDeviceInfo_
+                struct GetDeviceInfoRequest {
+                    u64 device_id;
+                    s32 pid;
+                    u32 pad;
+                } req{};
+                if (out_buf.empty() || out_buf[0].data == nullptr ||
+                    out_buf[0].capacity < kDeviceInfoSize || !ReadIn(in_data, 0, req)) {
+                    return SetOpRet(out_op_ret, ORBIS_KERNEL_ERROR_EINVAL);
+                }
+                if (req.device_id < Libraries::Pad::ORBIS_PAD_DEVICE_ID_BASE ||
+                    req.device_id >= Libraries::Pad::ORBIS_PAD_DEVICE_ID_BASE + 4) {
+                    return SetOpRet(out_op_ret, kMbusErrNotFound);
+                }
+                const size_t slot =
+                    static_cast<size_t>(req.device_id - Libraries::Pad::ORBIS_PAD_DEVICE_ID_BASE);
+                auto& controllers = *Common::Singleton<Input::GameControllers>::Instance();
+                auto* ctrl = controllers[slot];
+                if (ctrl == nullptr || !ctrl->ReadState().connected) {
+                    return SetOpRet(out_op_ret, kMbusErrNotFound);
+                }
+                const s32 user_id = resolve_device_user(req.device_id, ctrl->user_id);
+                fill_device_info(req.device_id, user_id, static_cast<u8*>(out_buf[0].data));
+                out_buf[0].out_size = kDeviceInfoSize;
+                return SetOpRet(out_op_ret, ORBIS_OK);
+            }
+            case 0xce110020: { // sceMbusUserLogin
+                struct UserEventRequest {
+                    s32 user_id;
+                    s32 pid;
+                } req{};
+                if (!ReadIn(in_data, 0, req)) {
+                    return SetOpRet(out_op_ret, ORBIS_KERNEL_ERROR_EINVAL);
+                }
+                return SetOpRet(out_op_ret, ORBIS_OK);
+            }
+            case 0xce110021: { // sceMbusUserLogout
+                struct UserEventRequest {
+                    s32 user_id;
+                    s32 pid;
+                } req{};
+                if (!ReadIn(in_data, 0, req)) {
+                    return SetOpRet(out_op_ret, ORBIS_KERNEL_ERROR_EINVAL);
+                }
+                auto& controllers = *Common::Singleton<Input::GameControllers>::Instance();
+                std::vector<u64> unbound_devices;
+                {
+                    std::scoped_lock lk{g_mbus_mutex};
+                    for (auto& [dev_id, uid] : g_mbus_device_users) {
+                        if (uid == req.user_id) {
+                            uid = Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID;
+                            unbound_devices.push_back(dev_id);
+                            if (dev_id >= Libraries::Pad::ORBIS_PAD_DEVICE_ID_BASE &&
+                                dev_id < Libraries::Pad::ORBIS_PAD_DEVICE_ID_BASE + 4) {
+                                const size_t slot = static_cast<size_t>(
+                                    dev_id - Libraries::Pad::ORBIS_PAD_DEVICE_ID_BASE);
+                                if (auto* ctrl = controllers[slot]; ctrl != nullptr) {
+                                    ctrl->user_id =
+                                        Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID;
+                                }
+                            }
+                        }
+                    }
+                }
+                constexpr u32 kMbusEventDeviceOwnerChanged = 0x10;
+                for (const u64 dev_id : unbound_devices) {
+                    BroadcastMbusEvent(kMbusEventDeviceOwnerChanged, dev_id, kBusTypeUsb,
+                                       kDeviceTypePad,
+                                       Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID);
+                }
+                return SetOpRet(out_op_ret, ORBIS_OK);
+            }
             case 0xce110028: { // sceMbusGetDeviceInfoByCondition_
                 struct MbusConditionRequest {
                     u64 device_id;
@@ -1925,12 +2107,6 @@ void RegisterIpmi(Core::Loader::SymbolsResolver* sym) {
                 if (out_buf.size() < 3 || out_buf[0].data == nullptr || !ReadIn(in_data, 0, req)) {
                     return SetOpRet(out_op_ret, ORBIS_KERNEL_ERROR_EINVAL);
                 }
-                constexpr u32 kDeviceInfoSize = 0x100;
-                // Bus type 4/5 are RemotePlay/SharePlay in libScePsm; 1 is local USB.
-                constexpr s32 kBusTypeUsb = 1;
-                constexpr s32 kDeviceTypePad = 2;
-                constexpr u16 kSonyVid = 0x054c;
-                constexpr u16 kDs4Pid = 0x09cc;
                 const u32 max_count = std::min(
                     req.max_count, static_cast<u32>(out_buf[0].capacity / kDeviceInfoSize));
                 auto& controllers = *Common::Singleton<Input::GameControllers>::Instance();
@@ -1942,28 +2118,15 @@ void RegisterIpmi(Core::Loader::SymbolsResolver* sym) {
                         continue;
                     }
                     const u64 device_id = Libraries::Pad::ORBIS_PAD_DEVICE_ID_BASE + i;
-                    // Valid user IDs require top nibble 0x1..0x3; otherwise report unassigned (-1).
-                    const u32 uid_prefix = static_cast<u32>(ctrl->user_id) & 0xf0000000U;
-                    const s32 user_id =
-                        (uid_prefix == 0x10000000U || uid_prefix == 0x20000000U ||
-                         uid_prefix == 0x30000000U)
-                            ? ctrl->user_id
-                            : Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID;
+                    const s32 user_id = resolve_device_user(device_id, ctrl->user_id);
                     if ((req.device_id != ~0ULL && req.device_id != device_id) ||
                         (req.bus_type != -1 && req.bus_type != kBusTypeUsb) ||
                         (req.device_type != -1 && req.device_type != kDeviceTypePad) ||
                         (req.user_id != -1 && req.user_id != user_id)) {
                         continue;
                     }
-                    std::array<u8, kDeviceInfoSize> info{};
-                    std::memcpy(info.data() + 0x00, &device_id, sizeof(device_id));
-                    std::memcpy(info.data() + 0x08, &kBusTypeUsb, sizeof(kBusTypeUsb));
-                    std::memcpy(info.data() + 0x0c, &kDeviceTypePad, sizeof(kDeviceTypePad));
-                    std::memcpy(info.data() + 0xc8, &user_id, sizeof(user_id));
-                    std::memcpy(info.data() + 0xe4, &kSonyVid, sizeof(kSonyVid));
-                    std::memcpy(info.data() + 0xe6, &kDs4Pid, sizeof(kDs4Pid));
-                    std::memcpy(dst + static_cast<size_t>(count) * kDeviceInfoSize, info.data(),
-                                kDeviceInfoSize);
+                    fill_device_info(device_id, user_id,
+                                     dst + static_cast<size_t>(count) * kDeviceInfoSize);
                     ++count;
                 }
                 out_buf[0].out_size = count * kDeviceInfoSize;
@@ -1971,6 +2134,23 @@ void RegisterIpmi(Core::Loader::SymbolsResolver* sym) {
                 WriteOut(out_buf, 1, count);
                 WriteOut(out_buf, 2, zero);
                 return SetOpRet(out_op_ret, static_cast<s32>(count));
+            }
+            case 0xce11002e: { // sceMbusSetScratchData
+                struct ScratchDataRequest {
+                    u64 device_id;
+                    u32 data;
+                    u32 flags;
+                    s32 pid;
+                    u32 pad;
+                } req{};
+                if (!ReadIn(in_data, 0, req)) {
+                    return SetOpRet(out_op_ret, ORBIS_KERNEL_ERROR_EINVAL);
+                }
+                {
+                    std::scoped_lock lk{g_mbus_mutex};
+                    g_mbus_device_scratch[req.device_id] = req.data;
+                }
+                return SetOpRet(out_op_ret, ORBIS_OK);
             }
             case 0xce110029: { // PollEvents
                 if (out_buf.empty()) {
