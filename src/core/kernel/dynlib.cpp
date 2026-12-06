@@ -436,10 +436,10 @@ s32 DynlibsInfo::ProcInitializeStep3(const Libraries::HleModuleRegistry& hle_mod
     }
     list_main.push_back(*new ObjListEntry{}).obj = libprogram;
 
-    const auto load_module = [&](std::string_view name, s32& error) -> LibraryInfo* {
+    const auto load_module = [&](std::string_view name, s32& error, bool allow_lle) -> LibraryInfo* {
         error = ORBIS_OK;
         LibraryInfo* object = nullptr;
-        if (Libraries::IsSystemModuleLleAllowed(name)) {
+        if (allow_lle) {
             std::scoped_lock lock{sx_bind};
             const u32 flags =
                 0x40U |
@@ -469,11 +469,11 @@ s32 DynlibsInfo::ProcInitializeStep3(const Libraries::HleModuleRegistry& hle_mod
     };
 
     s32 error{};
-    libkernel = load_module("libkernel.sprx", error);
+    libkernel = load_module("libkernel.sprx", error, false);
     if (!libkernel) {
         return error;
     }
-    libc_internal = load_module("libSceLibcInternal.sprx", error);
+    libc_internal = load_module("libSceLibcInternal.sprx", error, true);
     if (!libc_internal) {
         return error;
     }
