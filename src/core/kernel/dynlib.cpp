@@ -436,7 +436,8 @@ s32 DynlibsInfo::ProcInitializeStep3(const Libraries::HleModuleRegistry& hle_mod
     }
     list_main.push_back(*new ObjListEntry{}).obj = libprogram;
 
-    const auto load_module = [&](std::string_view name, s32& error, bool allow_lle) -> LibraryInfo* {
+    const auto load_module = [&](std::string_view name, s32& error,
+                                 bool allow_lle) -> LibraryInfo* {
         error = ORBIS_OK;
         LibraryInfo* object = nullptr;
         if (allow_lle) {
