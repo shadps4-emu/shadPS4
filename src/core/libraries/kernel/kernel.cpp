@@ -792,6 +792,8 @@ s32 PS4_SYSV_ABI __sys_regmgr_call(u32 op, u32 key, void* result, void* value, u
     constexpr u32 RegKeyTimeFormat = 0x05030000;
     constexpr u32 RegKeyDateSummerTime = 0x05040000;
     constexpr u32 RegKeyUserRecoverySlot = 0x07410000;
+    constexpr u32 RegKeyUserIdBase = 0x07800100;
+    constexpr u32 RegKeyUserSlotMask = 0xfff0ffff;
 
     auto get_region = [&]() -> s32 {
         if (const auto it = s_reg.ints.find(RegKeySystemUpdatePsCode); it != s_reg.ints.end()) {
@@ -802,9 +804,9 @@ s32 PS4_SYSV_ABI __sys_regmgr_call(u32 op, u32 key, void* result, void* value, u
         return EmulatorSettings.IsDevKit() ? 11 : 2;
     };
 
-    auto get_reg_int = [&](u32 reg_key) -> s32 {
-        if (const auto it = s_reg.ints.find(reg_key); it != s_reg.ints.end()) {
-            return it->second;
+    auto get_reg_int_init_val = [&](u32 reg_key) -> s32 {
+        if ((reg_key & RegKeyUserSlotMask) == RegKeyUserIdBase) {
+            return -1;
         }
         switch (reg_key) {
         case RegKeySystemLanguage:
@@ -825,6 +827,13 @@ s32 PS4_SYSV_ABI __sys_regmgr_call(u32 op, u32 key, void* result, void* value, u
         }
     };
 
+    auto get_reg_int = [&](u32 reg_key) -> s32 {
+        if (const auto it = s_reg.ints.find(reg_key); it != s_reg.ints.end()) {
+            return it->second;
+        }
+        return get_reg_int_init_val(reg_key);
+    };
+
     switch (op) {
     case 1: { // SetInt
         if (value == nullptr || len < sizeof(s32)) {
@@ -840,11 +849,16 @@ s32 PS4_SYSV_ABI __sys_regmgr_call(u32 op, u32 key, void* result, void* value, u
         return set_res(ORBIS_OK);
     }
     case 2: // GetInt
-    case 7: // sceRegMgrGetIntInitVal
         if (value == nullptr || len < sizeof(s32)) {
             return set_res(ORBIS_KERNEL_ERROR_EINVAL);
         }
         *static_cast<s32*>(value) = get_reg_int(key);
+        return set_res(ORBIS_OK);
+    case 7: // sceRegMgrGetIntInitVal
+        if (value == nullptr || len < sizeof(s32)) {
+            return set_res(ORBIS_KERNEL_ERROR_EINVAL);
+        }
+        *static_cast<s32*>(value) = get_reg_int_init_val(key);
         return set_res(ORBIS_OK);
     case 3: { // SetStr
         if (value == nullptr || len == 0) {
