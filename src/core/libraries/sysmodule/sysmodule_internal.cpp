@@ -8,6 +8,7 @@
 #include "core/file_sys/fs.h"
 #include "core/libraries/audiodec/audiodec.h"
 #include "core/libraries/avplayer/avplayer.h"
+#include "core/libraries/beisobmf/beisobmf.h"
 #include "core/libraries/disc_map/disc_map.h"
 #include "core/libraries/font/font.h"
 #include "core/libraries/font/fontft.h"
@@ -240,7 +241,7 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
              {"libSceFreeTypeOt.sprx", nullptr},
              {"libSceFreeTypeOl.sprx", nullptr},
              {"libSceFreeTypeOptOl.sprx", nullptr},
-             {"libSceBeisobmf.sprx", nullptr},
+             {"libSceBeisobmf.sprx", &Libraries::Beisobmf::RegisterLib},
              {"libSceBemp2sys.sprx", nullptr},
              {"libSceVideoNativeExtEssential.sprx", nullptr},
              {"libSceRudp.sprx", &Libraries::Rudp::RegisterLib},
