@@ -155,11 +155,12 @@ static s32 LoadStartModuleImpl(const char* module_filename, u64 args, const void
         return error;
     }
     if (!EmulatorSettings.IsDevKit() && module_param_addr != 0) {
-        const auto* module_param = reinterpret_cast<const u64*>(module_param_addr);
-        if (object->module_param_size < 0x18 || module_param[0] < 0x18) {
+        const auto* module_param =
+            reinterpret_cast<const Core::OrbisModuleParam*>(module_param_addr);
+        if (module_param->size < sizeof(Core::OrbisModuleParam)) {
             return ORBIS_KERNEL_ERROR_ENOEXEC;
         }
-        const u32 module_sdk = *reinterpret_cast<const u32*>(module_param_addr + 0x10) & 0xffff0000;
+        const u32 module_sdk = module_param->sdk_version & 0xffff0000;
         if (module_sdk > CURRENT_FIRMWARE_VERSION) {
             return ORBIS_KERNEL_ERROR_ESDKVERSION;
         }

@@ -64,6 +64,16 @@ struct OrbisProcParam {
     u64 unknown1;
 };
 
+struct OrbisModuleParam {
+    static constexpr u32 Magic = 0x3c13f4bf;
+
+    u64 size;
+    u32 magic;
+    u32 version;
+    u32 sdk_version;
+    u32 reserved;
+};
+
 using ExitFunc = PS4_SYSV_ABI void (*)();
 
 struct HeapAPI {

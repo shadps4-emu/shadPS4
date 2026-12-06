@@ -7,6 +7,7 @@
 #include <string>
 
 #include "common/alignment.h"
+#include "common/arch.h"
 #include "core/kernel/dynlib.h"
 #include "core/kernel/exec.h"
 #include "core/kernel/kernel.h"
