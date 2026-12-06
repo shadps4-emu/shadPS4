@@ -16,6 +16,7 @@
 #include "common/lru_cache.h"
 #include "common/multi_level_page_table.h"
 #include "common/slot_vector.h"
+#include "core/emulator_settings.h"
 #include "shader_recompiler/resource.h"
 #include "video_core/texture_cache/blit_helper.h"
 #include "video_core/texture_cache/image.h"
@@ -360,6 +361,9 @@ private:
     void DownloadImageMemory(ImageId image_id,
                              DownloadMemoryFlags flags = DownloadMemoryFlags::None);
 
+    /// Checks if an image should be downloaded
+    bool ShouldDownloadImage(const Image& image);
+
     /// Register image in the page table
     void RegisterImage(ImageId image);
 
@@ -427,7 +431,7 @@ private:
     u64 gc_tick = 0;
     Common::LRUCache<Image> image_lru_cache;
     Common::LRUCache<Sampler> sampler_lru_cache;
-    const bool readback_linear_images;
+    const GpuImageReadbacksMode image_readbacks_mode;
     std::mutex download_images_mutex;
     absl::flat_hash_map<VAddr, MetaDataInfo> surface_metas;
 };

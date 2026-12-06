@@ -117,6 +117,8 @@ private:
     const std::vector<std::string> hideCursorOptions = {"Never", "Idle", "Always"};
     const std::vector<std::string> trophySideOptions = {"left", "right", "top", "bottom"};
     const std::vector<std::string> readbacksModeOptions = {"Disabled", "Relaxed", "Precise"};
+    const std::vector<std::string> imageReadbacksModeOptions = {"Disabled", "Linear",
+                                                                "Linear + Small Tiled", "Full"};
 
     //////////////// Setting Variables
     //////////////// Note:: Use int for all comboboxes as needed by ImGui
@@ -155,7 +157,7 @@ private:
 
     // Experimental tab
     int readbacksModeSetting;
-    bool readbackLinearImagesSetting;
+    int linearReadbacksModeSetting;
     bool directMemoryAccessSetting;
     bool windowsGuestRedZoneProtectionModeSetting;
     bool devkitConsoleSetting;
