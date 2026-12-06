@@ -655,6 +655,12 @@ set(FIBER_LIB src/core/libraries/fiber/fiber_context.cpp
               src/core/libraries/fiber/fiber_error.h
 )
 
+set(BEISOBMF_LIB src/core/libraries/beisobmf/beisobmf.cpp
+                 src/core/libraries/beisobmf/beisobmf.h
+                 src/core/libraries/beisobmf/isobmf_decoder.cpp
+                 src/core/libraries/beisobmf/isobmf_decoder.h
+)
+
 set(VDEC_LIB src/core/libraries/videodec/video_utils.cpp
              src/core/libraries/videodec/video_utils.h
              src/core/libraries/videodec/vdeccore.cpp
@@ -1023,6 +1029,7 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/libraries/libs.cpp
          ${AJM_LIB}
          ${AVPLAYER_LIB}
+         ${BEISOBMF_LIB}
          ${AUDIO_LIB}
          ${GNM_LIB}
          ${KERNEL_LIB}
