@@ -74,6 +74,7 @@ bool UserSettingsImpl::Load() {
         if (!std::filesystem::exists(path)) {
             if (m_userManager.GetUsers().user.empty())
                 m_userManager.GetUsers() = m_userManager.CreateDefaultUsers();
+            m_userManager.EnsureUserDirectories();
             Save();
             return false;
         }
@@ -102,6 +103,7 @@ bool UserSettingsImpl::Load() {
         if (m_userManager.GetUsers().commit_hash != Common::g_scm_rev)
             Save();
 
+        m_userManager.EnsureUserDirectories();
         return true;
     } catch (const std::exception& e) {
         UNREACHABLE_MSG("Error loading user settings: {}", e.what());
