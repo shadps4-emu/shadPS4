@@ -77,8 +77,15 @@ protected:
             PT type;
             const char* sub;
         } dirs[] = {
-            {PT::UserDir, ""},         {PT::LogDir, "log"},       {PT::HomeDir, "home"},
-            {PT::TempDataDir, "temp"}, {PT::GameDataDir, "data"},
+            {PT::UserDir, ""},
+            {PT::UserPartitionDir, "user"},
+            {PT::LogDir, "log"},
+            {PT::HomeDir, "user/home"},
+            {PT::TrophyDir, "user/trophy/conf"},
+            {PT::LicensesDir, "user/license"},
+            {PT::TempDataDir, "user/temp"},
+            {PT::GameDataDir, "user/data"},
+            {PT::DownloadDir, "user/download"},
         };
         for (const auto& d : dirs) {
             fs::path p = d.sub[0] ? (temp_root / d.sub) : temp_root;
@@ -157,13 +164,13 @@ TEST_F(SaveDataTest, Ps4PathsAndSqliteSchemaAndZeroLegacyPaths) {
     EXPECT_EQ(res.mountStatus, 1u);
     ASSERT_EQ(sceSaveDataUmount(&res.mountPoint), ORBIS_OK);
 
-    const fs::path expected_save =
-        temp_root / "home" / "10000001" / "savedata" / kTitleId / "slot0" / "sce_sys" / "param.sfo";
+    const fs::path expected_save = temp_root / "user" / "home" / "10000001" / "savedata" /
+                                   kTitleId / "slot0" / "sce_sys" / "param.sfo";
     const fs::path expected_db =
         temp_root / "system_data" / "savedata" / "10000001" / "db" / "user" / "savedata.db";
     EXPECT_TRUE(fs::exists(expected_save));
     EXPECT_TRUE(fs::exists(expected_db));
-    EXPECT_FALSE(fs::exists(temp_root / "home" / std::to_string(kUid1) / "savedata"));
+    EXPECT_FALSE(fs::exists(temp_root / "user" / "home" / std::to_string(kUid1) / "savedata"));
     EXPECT_FALSE(fs::exists(expected_save.parent_path().parent_path() / "sce_backup"));
     EXPECT_FALSE(fs::exists(expected_save.parent_path() / "corrupted"));
 
@@ -583,6 +590,60 @@ TEST_F(SaveDataTest, DialogValidationProgressClampAndBrokenDbItem) {
     Dialog::SaveDialogState state_copy = Dialog::GetDialogStateForTest();
     EXPECT_EQ(state_copy.GetState<Dialog::SaveDialogState::ProgressBarState>().progress, 100u);
     ASSERT_EQ(Dialog::sceSaveDataDialogTerminate(), Libraries::CommonDialog::Error::OK);
+}
+
+TEST_F(SaveDataTest, UserIdValidationLegacyMappingAndPureDefaults) {
+    EXPECT_FALSE(IsValidUserId(-1));
+    EXPECT_FALSE(IsValidUserId(0));
+    EXPECT_FALSE(IsValidUserId(1000));
+    EXPECT_FALSE(IsValidUserId(USER_ID_MIN - 1));
+    EXPECT_TRUE(IsValidUserId(USER_ID_MIN));
+    EXPECT_TRUE(IsValidUserId(0x15a380a3));
+    EXPECT_TRUE(IsValidUserId(USER_ID_MAX));
+    EXPECT_FALSE(IsValidUserId(USER_ID_MAX + 1));
+
+    EXPECT_EQ(MapLegacyUserId(1000), USER_ID_MIN);
+    EXPECT_EQ(MapLegacyUserId(1001), USER_ID_MIN + 1);
+    EXPECT_EQ(MapLegacyUserId(1003), USER_ID_MIN + 3);
+    EXPECT_EQ(MapLegacyUserId(0), USER_ID_MIN);
+    EXPECT_EQ(MapLegacyUserId(5), USER_ID_MIN + 5);
+    EXPECT_EQ(MapLegacyUserId(0x15a380a3), 0x15a380a3);
+    EXPECT_EQ(MapLegacyUserId(-1), USER_ID_MIN);
+
+    const fs::path isolated_home = temp_root / "isolated_home";
+    fs::create_directories(isolated_home);
+    EmulatorSettings.SetHomeDir(isolated_home);
+
+    UserManager mgr;
+    const Users defaults = mgr.CreateDefaultUsers();
+    ASSERT_EQ(defaults.user.size(), 4u);
+    EXPECT_EQ(defaults.user[0].user_id, USER_ID_MIN);
+    EXPECT_EQ(defaults.user[1].user_id, USER_ID_MIN + 1);
+    EXPECT_EQ(defaults.user[2].user_id, USER_ID_MIN + 2);
+    EXPECT_EQ(defaults.user[3].user_id, USER_ID_MIN + 3);
+
+    // CreateDefaultUsers must not create directories on disk as a side effect.
+    EXPECT_TRUE(fs::is_empty(isolated_home));
+
+    mgr.GetUsers().user = {defaults.user[0]};
+    mgr.EnsureUserDirectories();
+    EXPECT_TRUE(fs::is_directory(isolated_home / "10000000" / "savedata"));
+    EXPECT_TRUE(fs::is_directory(isolated_home / "10000000" / "trophy"));
+    EXPECT_TRUE(fs::is_directory(isolated_home / "10000000" / "inputs"));
+    EXPECT_FALSE(fs::exists(isolated_home / "10000001"));
+}
+
+TEST_F(SaveDataTest, UserPartitionLayoutAndDefaultAddonDir) {
+    using PT = Common::FS::PathType;
+    const fs::path user_part = Common::FS::GetUserPath(PT::UserPartitionDir);
+    EXPECT_EQ(user_part, temp_root / "user");
+    EXPECT_EQ(Common::FS::GetUserPath(PT::HomeDir), user_part / "home");
+    EXPECT_EQ(Common::FS::GetUserPath(PT::TrophyDir), user_part / "trophy" / "conf");
+    EXPECT_EQ(Common::FS::GetUserPath(PT::LicensesDir), user_part / "license");
+    EXPECT_EQ(Common::FS::GetUserPath(PT::GameDataDir), user_part / "data");
+    EXPECT_EQ(Common::FS::GetUserPath(PT::TempDataDir), user_part / "temp");
+    EXPECT_EQ(Common::FS::GetUserPath(PT::DownloadDir), user_part / "download");
+    EXPECT_EQ(EmulatorSettings.GetAddonInstallDir(), user_part / "addcont");
 }
 
 } // namespace

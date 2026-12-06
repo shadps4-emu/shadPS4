@@ -146,7 +146,8 @@ static void MoveFolder(fs::path const& _from, fs::path const& _to) {
 }
 
 static void CheckAndMigrateSaves(TransferOption option) {
-    auto const new_save_dir = EmulatorSettings.GetHomeDir() / FormatUidHex(1000) / "savedata";
+    auto const new_save_dir =
+        EmulatorSettings.GetHomeDir() / FormatUidHex(USER_ID_MIN) / "savedata";
     auto const old_save_dir =
         Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "savedata" / "1";
     if (fs::exists(old_save_dir) && !fs::is_empty(old_save_dir)) {
@@ -175,7 +176,7 @@ static void CheckAndMigrateSaves(TransferOption option) {
 }
 
 static void CheckAndMigrateTrophies(TransferOption option) {
-    auto const user_dir = EmulatorSettings.GetHomeDir() / FormatUidHex(1000);
+    auto const user_dir = EmulatorSettings.GetHomeDir() / FormatUidHex(USER_ID_MIN);
     auto const old_trophy_base_dir =
         Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "game_data";
     auto const new_trophy_global_dir = Common::FS::GetUserPath(Common::FS::PathType::TrophyDir);
@@ -243,7 +244,7 @@ Users UserManager::CreateDefaultUsers() {
     Users default_users;
     default_users.user = {
         {
-            .user_id = 1000,
+            .user_id = USER_ID_MIN,
             .user_name = "shadPS4",
             .user_color = 1,
             .player_index = 1,
@@ -254,7 +255,7 @@ Users UserManager::CreateDefaultUsers() {
             .shadnet_enabled = false,
         },
         {
-            .user_id = 1001,
+            .user_id = USER_ID_MIN + 1,
             .user_name = "shadPS4-2",
             .user_color = 2,
             .player_index = 2,
@@ -265,7 +266,7 @@ Users UserManager::CreateDefaultUsers() {
             .shadnet_enabled = false,
         },
         {
-            .user_id = 1002,
+            .user_id = USER_ID_MIN + 2,
             .user_name = "shadPS4-3",
             .user_color = 3,
             .player_index = 3,
@@ -276,7 +277,7 @@ Users UserManager::CreateDefaultUsers() {
             .shadnet_enabled = false,
         },
         {
-            .user_id = 1003,
+            .user_id = USER_ID_MIN + 3,
             .user_name = "shadPS4-4",
             .user_color = 4,
             .player_index = 4,
@@ -288,23 +289,36 @@ Users UserManager::CreateDefaultUsers() {
         },
     };
 
-    for (auto& u : default_users.user) {
-        const auto user_dir = EmulatorSettings.GetHomeDir() / FormatUidHex(u.user_id);
+    return default_users;
+}
 
-        if (!std::filesystem::exists(user_dir)) {
-            std::filesystem::create_directory(user_dir);
-            std::filesystem::create_directory(user_dir / "savedata");
-            std::filesystem::create_directory(user_dir / "trophy");
-            std::filesystem::create_directory(user_dir / "inputs");
-            if (u.user_id == 1000) {
+void UserManager::EnsureUserDirectories() const {
+    const auto home_dir = EmulatorSettings.GetHomeDir();
+    std::error_code ec;
+    fs::create_directories(home_dir, ec);
+
+    const bool has_legacy_dino =
+        fs::exists(Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "savedata" / "1", ec);
+    const bool migration_done = fs::exists(home_dir / ".user_data_migration_v2.complete", ec);
+    bool prompted = false;
+
+    for (const auto& u : m_users.user) {
+        if (u.user_id < 0) {
+            continue;
+        }
+        const auto user_dir = home_dir / FormatUidHex(u.user_id);
+        if (!fs::exists(user_dir, ec)) {
+            fs::create_directories(user_dir / "savedata", ec);
+            fs::create_directories(user_dir / "trophy", ec);
+            fs::create_directories(user_dir / "inputs", ec);
+            if (!prompted && !migration_done && has_legacy_dino && u.user_id == USER_ID_MIN) {
+                prompted = true;
                 TransferOption user_choice = AskMigrationOption();
                 CheckAndMigrateSaves(user_choice);
                 CheckAndMigrateTrophies(user_choice);
             }
         }
     }
-
-    return default_users;
 }
 
 bool UserManager::SetDefaultUser(u32 user_id) {
