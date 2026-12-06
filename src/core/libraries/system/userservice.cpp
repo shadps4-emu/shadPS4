@@ -106,8 +106,12 @@ int PS4_SYSV_ABI sceUserServiceGetDefaultNewUserGroupName() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceUserServiceGetDeletedUserInfo() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
+s32 PS4_SYSV_ABI sceUserServiceGetDeletedUserInfo(u32 type, void* out_buf, u64 buf_size,
+                                                  u64* out_size) {
+    if (out_buf == nullptr || out_size == nullptr) {
+        return ORBIS_USER_SERVICE_ERROR_INVALID_ARGUMENT;
+    }
+    *out_size = 0;
     return ORBIS_OK;
 }
 

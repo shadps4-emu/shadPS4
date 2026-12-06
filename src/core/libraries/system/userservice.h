@@ -85,7 +85,8 @@ int PS4_SYSV_ABI sceUserServiceGetAutoLoginEnabled();
 int PS4_SYSV_ABI sceUserServiceGetCreatedVersion();
 int PS4_SYSV_ABI sceUserServiceGetCurrentUserGroupIndex();
 int PS4_SYSV_ABI sceUserServiceGetDefaultNewUserGroupName();
-int PS4_SYSV_ABI sceUserServiceGetDeletedUserInfo();
+s32 PS4_SYSV_ABI sceUserServiceGetDeletedUserInfo(u32 type, void* out_buf, u64 buf_size,
+                                                  u64* out_size);
 int PS4_SYSV_ABI sceUserServiceGetDiscPlayerFlag();
 int PS4_SYSV_ABI sceUserServiceGetEvent(OrbisUserServiceEvent* event);
 int PS4_SYSV_ABI sceUserServiceGetEventCalendarType();
