@@ -63,6 +63,10 @@ enum class OrbisVideoOutInternalEventId : s16 {
     SysVblank = 0x63,
 };
 
+constexpr u64 MakeVideoOutEventIdent(OrbisVideoOutInternalEventId event_id, s32 handle) {
+    return (static_cast<u64>(event_id) << 48) | (static_cast<u64>(handle & 0xf7) << 40);
+}
+
 enum class AspectRatioMode : s32 {
     Ratio16_9 = 0,
 };
@@ -140,6 +144,8 @@ s32 PS4_SYSV_ABI sceVideoOutAdjustColor(s32 handle, const SceVideoOutColorSettin
 
 // Internal system functions
 s32 sceVideoOutSubmitEopFlip(s32 handle, u32 buf_id, u32 mode, s64 flip_arg, void** unk);
+void EnsureCompositorPortOpen();
+void SubmitCompositorFlip(VAddr address, const BufferAttribute& attribute, s64 flip_arg);
 
 void RegisterLib(Core::Loader::SymbolsResolver* sym);
 

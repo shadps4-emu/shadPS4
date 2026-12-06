@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include <array>
 #include <mutex>
+#include <optional>
 #include "common/types.h"
 
 namespace Libraries::NetCtl {
@@ -30,14 +32,25 @@ public:
 
     s32 RegisterCallback(OrbisNetCtlCallback func, void* arg);
     s32 UnregisterCallback(int cid);
+    s32 RegisterIpcCallback(OrbisNetCtlCallback func, void* arg);
+    s32 UnregisterIpcCallback(int cid);
     s32 RegisterNpToolkitCallback(OrbisNetCtlCallbackForNpToolkit func, void* arg);
     s32 UnregisterNpToolkitCallback(int cid);
     void CheckCallback();
     void CheckNpToolkitCallback();
+    void ClearIpcEvent(int event_type);
+    void Connect();
+    void Disconnect();
+    int GetState();
+    int GetResult(int event_type);
 
 public:
     std::array<NetCtlCallbackForNpToolkit, 8> nptool_callbacks{};
     std::array<NetCtlCallback, 8> callbacks{};
+    std::array<NetCtlCallback, 8> ipc_callbacks{};
+    std::optional<int> state_override;
+    u32 pending_ipc_events{0};
+    int last_error{0};
     std::mutex m_mutex;
 };
 } // namespace Libraries::NetCtl

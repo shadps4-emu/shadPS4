@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -38,6 +38,19 @@ struct OrbisKernelAioRWRequest {
     OrbisKernelAioResult* result;
     s32 fd;
 };
+
+struct OrbisKernelAioParamQueue {
+    u32 prio_mid;
+    u32 prio_high;
+    u32 enable_split;
+    u32 read_split_size;
+    u32 write_split_size;
+};
+
+struct OrbisKernelAioParam {
+    OrbisKernelAioParamQueue queues[3];
+};
+static_assert(sizeof(OrbisKernelAioParam) == 60);
 
 void RegisterAio(Core::Loader::SymbolsResolver* sym);
 } // namespace Libraries::Kernel

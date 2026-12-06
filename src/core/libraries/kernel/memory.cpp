@@ -6,6 +6,7 @@
 #include <windows.h>
 #else
 #include <sys/mman.h>
+#include <unistd.h>
 #endif
 #include <fmt/format.h>
 
@@ -24,7 +25,7 @@
 #include "core/libraries/kernel/posix_error.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
-#include "core/linker.h"
+#include "core/memory/dynlib.h"
 #include "core/memory/kernel.h"
 
 namespace Libraries::Kernel {
@@ -116,6 +117,29 @@ s32 PS4_SYSV_ABI sceKernelReleaseDirectMemory(u64 start, u64 len) {
         .size = len,
     };
     return g_dmem_device->ioctl(Core::Devices::DmemDevice::ReleaseMemory, &release_args);
+}
+
+s32 PS4_SYSV_ABI sceKernelProtectDirectMemory(PAddr start, u64 size, s32 prot) {
+    auto protect_args = Core::Devices::DmemDevice::ProtectMemoryArgs{
+        .start = start,
+        .size = size,
+        .pid = 0,
+        .prot = static_cast<u32>(prot),
+    };
+    return g_dmem_device->ioctl(Core::Devices::DmemDevice::ProtectMemory, &protect_args);
+}
+
+s32 PS4_SYSV_ABI sceKernelProtectDirectMemoryForPID(PAddr start, u64 size, s32 prot, s32 pid) {
+    if (pid == 0) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+    auto protect_args = Core::Devices::DmemDevice::ProtectMemoryArgs{
+        .start = start,
+        .size = size,
+        .pid = pid,
+        .prot = static_cast<u32>(prot),
+    };
+    return g_dmem_device->ioctl(Core::Devices::DmemDevice::ProtectMemory, &protect_args);
 }
 
 s32 PS4_SYSV_ABI sceKernelAvailableDirectMemorySize(u64 search_start, u64 search_end, u64 alignment,
@@ -465,8 +489,7 @@ s32 PS4_SYSV_ABI sceKernelAvailableFlexibleMemorySize(u64* out_size) {
 }
 
 void PS4_SYSV_ABI _sceKernelRtldSetApplicationHeapAPI(void* func[]) {
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
-    linker->SetHeapAPI(func);
+    Core::CurProc().p_dynlib.SetHeapApi(func);
 }
 
 s32 PS4_SYSV_ABI sceKernelGetDirectMemoryType(u64 addr, s32* out_memory_type, VAddr* out_start,
@@ -693,7 +716,10 @@ s32 PS4_SYSV_ABI sceKernelMemoryPoolBatch(const OrbisKernelMemoryPoolBatchEntry*
             break;
         }
         case OrbisKernelMemoryPoolOpcode::Move: {
-            UNREACHABLE_MSG("Unimplemented sceKernelMemoryPoolBatch opcode Move");
+            result =
+                sceKernelMemoryPoolMove(entry.move_params.dest_addr, entry.move_params.src_addr,
+                                        entry.move_params.len, entry.flags);
+            break;
         }
         default: {
             result = ORBIS_KERNEL_ERROR_EINVAL;
@@ -710,6 +736,49 @@ s32 PS4_SYSV_ABI sceKernelMemoryPoolBatch(const OrbisKernelMemoryPoolBatchEntry*
         *num_processed = processed;
     }
     return result;
+}
+
+s32 PS4_SYSV_ABI sceKernelMemoryPoolMove(VAddr dest_addr, VAddr src_addr, u64 len, u64 flags) {
+    if (flags != 0) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+    return g_memory->PoolMove(dest_addr, src_addr, len);
+}
+
+static s32 SceToPosixStatus(s32 sce_ret) {
+    if (sce_ret == ORBIS_OK) {
+        return 0;
+    }
+    ErrSceToPosix(sce_ret);
+    return -1;
+}
+
+s32 PS4_SYSV_ABI blockpool_open(s32 flags) {
+    if (flags != 0) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    auto* h = Common::Singleton<Core::FileSys::HandleTable>::Instance();
+    const s32 fd = h->CreateHandle();
+    auto* file = h->GetFile(fd);
+    file->is_opened = true;
+    file->type = Core::FileSys::FileType::Blockpool;
+    file->device = Core::Devices::BlockpoolDevice::Create(fd, nullptr, 0, 0);
+    return fd;
+}
+
+s32 PS4_SYSV_ABI blockpool_map(VAddr addr, u64 len, s32 type, s32 prot, u32 flags) {
+    return SceToPosixStatus(sceKernelMemoryPoolCommit(addr, len, type, prot, flags));
+}
+
+s32 PS4_SYSV_ABI blockpool_unmap(VAddr addr, u64 len, u32 flags) {
+    return SceToPosixStatus(sceKernelMemoryPoolDecommit(addr, len, flags));
+}
+
+s32 PS4_SYSV_ABI blockpool_batch(const OrbisKernelMemoryPoolBatchEntry* entries, s32 count,
+                                 s32* num_processed, u32 flags) {
+    return SceToPosixStatus(
+        sceKernelMemoryPoolBatch(entries, count, num_processed, static_cast<s32>(flags)));
 }
 
 s32 PS4_SYSV_ABI sceKernelMemoryPoolGetBlockStats(OrbisKernelMemoryPoolBlockStats* out_stats,
@@ -874,10 +943,143 @@ s32 PS4_SYSV_ABI sceKernelReleaseFlexibleMemory(void* addr, u64 len) {
     return ORBIS_OK;
 }
 
+s32 PS4_SYSV_ABI posix_madvise(void* addr, u64 len, s32 behav) {
+    if (addr == nullptr || behav < 0 || behav > 10) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    if (len == 0) {
+        return 0;
+    }
+    const VAddr raw_addr = reinterpret_cast<VAddr>(addr);
+    if (raw_addr + len < raw_addr) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+
+#if defined(__APPLE__) || defined(__linux__)
+    const u64 page_size = static_cast<u64>(std::max<long>(sysconf(_SC_PAGESIZE), 4096));
+    if (behav == 5) {
+#ifdef MADV_FREE
+        // Restrict destructive MADV_FREE to whole host pages and ignore EINVAL on MAP_SHARED dmem.
+        const VAddr start = Common::AlignUp(raw_addr, page_size);
+        const VAddr end = Common::AlignDown(raw_addr + len, page_size);
+        if (end > start) {
+            madvise(reinterpret_cast<void*>(start), end - start, MADV_FREE);
+        }
+#endif
+        return 0;
+    }
+
+    int host_behav = -1;
+    switch (behav) {
+    case 0:
+        host_behav = MADV_NORMAL;
+        break;
+    case 1:
+        host_behav = MADV_RANDOM;
+        break;
+    case 2:
+        host_behav = MADV_SEQUENTIAL;
+        break;
+    case 3:
+        host_behav = MADV_WILLNEED;
+        break;
+    case 4:
+        // FreeBSD MADV_DONTNEED preserves contents; Linux MADV_DONTNEED zeros anonymous RAM.
+#if defined(__APPLE__)
+        host_behav = MADV_DONTNEED;
+#elif defined(MADV_COLD)
+        host_behav = MADV_COLD;
+#endif
+        break;
+    default:
+        break;
+    }
+    if (host_behav == -1) {
+        return 0;
+    }
+
+    const VAddr start = Common::AlignDown(raw_addr, page_size);
+    const VAddr end = Common::AlignUp(raw_addr + len, page_size);
+    if (end < start) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    if (madvise(reinterpret_cast<void*>(start), end - start, host_behav) != 0) {
+        *__Error() = errno == ENOMEM ? POSIX_ENOMEM : POSIX_EINVAL;
+        return -1;
+    }
+#elif defined(_WIN32)
+    if (behav == 5) {
+        const VAddr start = Common::AlignUp(raw_addr, 4096ULL);
+        const VAddr end = Common::AlignDown(raw_addr + len, 4096ULL);
+        if (end > start) {
+            VirtualAlloc(reinterpret_cast<void*>(start), end - start, MEM_RESET, PAGE_READWRITE);
+        }
+    }
+#endif
+    return 0;
+}
+
+s32 PS4_SYSV_ABI posix_mincore(const void* addr, u64 len, u8* vec) {
+    if (len == 0) {
+        return 0;
+    }
+    const VAddr raw_addr = reinterpret_cast<VAddr>(addr);
+    if (addr == nullptr || raw_addr + len < raw_addr) {
+        *__Error() = POSIX_ENOMEM;
+        return -1;
+    }
+    if (vec == nullptr) {
+        *__Error() = POSIX_EFAULT;
+        return -1;
+    }
+    return SceToPosixStatus(g_memory->Mincore(raw_addr, len, vec));
+}
+
 s32 PS4_SYSV_ABI posix_msync(void* addr, u64 len, s32 flags) {
-    LOG_ERROR(Kernel_Vmm, "(STUBBED) called, addr = {}, len = {:#x}, flags = {}", fmt::ptr(addr),
-              len, flags);
+    if (len == 0) {
+        return 0;
+    }
+    const VAddr raw_addr = reinterpret_cast<VAddr>(addr);
+    if (addr == nullptr || raw_addr + len < raw_addr) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    return SceToPosixStatus(g_memory->SyncMemory(raw_addr, len, flags));
+}
+
+s32 PS4_SYSV_ABI sceKernelMsync(void* addr, u64 len, s32 flags) {
+    if (posix_msync(addr, len, flags) < 0) {
+        return ErrnoToSceKernelError(*__Error());
+    }
     return ORBIS_OK;
+}
+
+s32 PS4_SYSV_ABI posix_mlockall(s32 flags) {
+    if (flags == 0 || (flags & ~0x3) != 0) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    return 0;
+}
+
+s32 PS4_SYSV_ABI sceKernelMlockall(s32 flags) {
+    if (posix_mlockall(flags) < 0) {
+        return ErrnoToSceKernelError(*__Error());
+    }
+    return ORBIS_OK;
+}
+
+s32 PS4_SYSV_ABI posix_munlockall() {
+    *__Error() = POSIX_EOPNOTSUPP;
+    return -1;
+}
+
+s32 PS4_SYSV_ABI sceKernelMunlockall() {
+    posix_munlockall();
+    return ORBIS_KERNEL_ERROR_ENOTSUP;
 }
 
 static constexpr s32 MAX_PRT_APERTURES = 3;
@@ -975,7 +1177,15 @@ void RegisterMemory(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("Vzl66WmfLvk", "libkernel", 1, "libkernel", sceKernelMemoryPoolCommit);
     LIB_FUNCTION("LXo1tpFqJGs", "libkernel", 1, "libkernel", sceKernelMemoryPoolDecommit);
     LIB_FUNCTION("YN878uKRBbE", "libkernel", 1, "libkernel", sceKernelMemoryPoolBatch);
+    LIB_FUNCTION("e1GIcX4AlY4", "libkernel", 1, "libkernel", sceKernelMemoryPoolMove);
     LIB_FUNCTION("bvD+95Q6asU", "libkernel", 1, "libkernel", sceKernelMemoryPoolGetBlockStats);
+    LIB_FUNCTION("JVgZfJt3ZqQ", "libkernel", 1, "libkernel", blockpool_open);
+    LIB_FUNCTION("99XpfyBTg9c", "libkernel", 1, "libkernel", blockpool_map);
+    LIB_FUNCTION("KZchfealTT4", "libkernel", 1, "libkernel", blockpool_unmap);
+    LIB_FUNCTION("-pOg5A6Yr6g", "libkernel", 1, "libkernel", blockpool_batch);
+
+    LIB_FUNCTION("k1jIkFHa9OU", "libkernel", 1, "libkernel", sceKernelProtectDirectMemory);
+    LIB_FUNCTION("cBp0Ad-24LA", "libkernel", 1, "libkernel", sceKernelProtectDirectMemoryForPID);
 
     LIB_FUNCTION("BPE9s9vQQXo", "libkernel", 1, "libkernel", posix_mmap);
     LIB_FUNCTION("BPE9s9vQQXo", "libScePosix", 1, "libkernel", posix_mmap);
@@ -987,9 +1197,20 @@ void RegisterMemory(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("xQIIfJ860sk", "libkernel", 1, "libkernel", sceKernelMunlock);
     LIB_FUNCTION("OG4RsDwLguo", "libkernel", 1, "libkernel", posix_munlock);
     LIB_FUNCTION("OG4RsDwLguo", "libScePosix", 1, "libkernel", posix_munlock);
+    LIB_FUNCTION("x7g7Ebeo8-U", "libkernel", 1, "libkernel", posix_mlockall);
+    LIB_FUNCTION("x7g7Ebeo8-U", "libScePosix", 1, "libkernel", posix_mlockall);
+    LIB_FUNCTION("EfqmKkirJF0", "libkernel", 1, "libkernel", sceKernelMlockall);
+    LIB_FUNCTION("NpLBpgVV7PU", "libkernel", 1, "libkernel", posix_munlockall);
+    LIB_FUNCTION("NpLBpgVV7PU", "libScePosix", 1, "libkernel", posix_munlockall);
+    LIB_FUNCTION("lvD71jP2Mnk", "libkernel", 1, "libkernel", sceKernelMunlockall);
     LIB_FUNCTION("teiItL2boFw", "libkernel", 1, "libkernel", sceKernelReleaseFlexibleMemory);
+    LIB_FUNCTION("Jahsnh4KKkg", "libkernel", 1, "libkernel", posix_madvise);
+    LIB_FUNCTION("Jahsnh4KKkg", "libScePosix", 1, "libkernel", posix_madvise);
+    LIB_FUNCTION("+hFjyohmOU0", "libkernel", 1, "libkernel", posix_mincore);
+    LIB_FUNCTION("+hFjyohmOU0", "libScePosix", 1, "libkernel", posix_mincore);
     LIB_FUNCTION("tZY4+SZNFhA", "libkernel", 1, "libkernel", posix_msync);
     LIB_FUNCTION("tZY4+SZNFhA", "libScePosix", 1, "libkernel", posix_msync);
+    LIB_FUNCTION("DkNebxmJyVI", "libkernel", 1, "libkernel", sceKernelMsync);
 
     // PRT memory management
     LIB_FUNCTION("BohYr-F7-is", "libkernel", 1, "libkernel", sceKernelSetPrtAperture);

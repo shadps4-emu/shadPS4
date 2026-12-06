@@ -5,7 +5,7 @@
 
 #include "common/types.h"
 #include "core/libraries/kernel/orbis_error.h"
-#include "core/linker.h"
+#include "core/memory/dynlib.h"
 
 namespace Core::Loader {
 class SymbolsResolver;
@@ -19,8 +19,6 @@ void SetPosixErrno(s32 e);
 s32 NativeToPosixErrno(s32 const e);
 s32* PS4_SYSV_ABI __Error();
 const char* PS4_SYSV_ABI sceKernelGetFsSandboxRandomWord();
-
-extern Core::EntryParams entry_params;
 
 template <auto f>
 struct OrbisWrapperImpl;
@@ -59,6 +57,8 @@ enum OrbisKernelProcessType : s32 {
 
 s32 PS4_SYSV_ABI sceKernelGetProcessType(s32 pid);
 s32 PS4_SYSV_ABI sceKernelGetOpenPsId(void* psid);
+s32 PS4_SYSV_ABI sceKernelGetOpenPsIdForSystem(void* psid);
+s32 PS4_SYSV_ABI sceKernelGetIdPs(void* idps);
 
 struct AuthInfoData {
     u64 paid;
@@ -66,6 +66,8 @@ struct AuthInfoData {
     u64 attrs[4];
     u64 ucred[8];
 };
+
+s32 PS4_SYSV_ABI get_authinfo(s32 pid, AuthInfoData* p2);
 
 enum OrbisKernelTitleWorkaroundBits {
     BUG107292_EXTRA_USB_AUDIO_DEVICE = 0x0,
@@ -151,6 +153,8 @@ struct OrbisKernelAppInfo {
     s32 has_param_sfo;
     OrbisKernelTitleWorkaround title_workaround;
 };
+
+s32 PS4_SYSV_ABI sceKernelGetAppInfo(s32 pid, OrbisKernelAppInfo* app_info);
 
 void RegisterLib(Core::Loader::SymbolsResolver* sym);
 

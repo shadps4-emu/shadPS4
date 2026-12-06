@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <chrono>
 #include <climits>
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <unordered_map>
@@ -28,9 +30,13 @@
 #include "common/string_util.h"
 #include "core/file_sys/devices/console_device.h"
 #include "core/file_sys/devices/deci_tty_device.h"
+#include "core/file_sys/devices/devact_device.h"
+#include "core/file_sys/devices/devctl_device.h"
+#include "core/file_sys/devices/dipsw_device.h"
 #include "core/file_sys/devices/dmem_device.h"
 #include "core/file_sys/devices/logger.h"
 #include "core/file_sys/devices/nop_device.h"
+#include "core/file_sys/devices/npdrm_device.h"
 #include "core/file_sys/devices/random_device.h"
 #include "core/file_sys/devices/rng_device.h"
 #include "core/file_sys/devices/srandom_device.h"
@@ -41,10 +47,13 @@
 #include "core/file_sys/fs.h"
 #include "core/libraries/kernel/equeue.h"
 #include "core/libraries/kernel/file_system.h"
+#include "core/libraries/kernel/ipc.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/posix_error.h"
+#include "core/libraries/kernel/threads/exception.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/net/net_kernel.h"
+#include "core/memory/dynlib.h"
 #include "core/memory/kernel.h"
 #include "kernel.h"
 
@@ -91,8 +100,75 @@ static std::map<std::string, FactoryDevice> available_device = {
     {"/dev/rng",      &D::RngDevice::Create },
     {"/dev/zero",  &D::ZeroDevice::Create },
     {"/dev/dmem1", &D::DmemDevice::Create },
+    {"/dev/dipsw", &D::DipswDevice::Create },
+    {"/dev/devact",&D::DevactDevice::Create},
+    {"/dev/devctl",&D::DevctlDevice::Create},
+    {"/dev/npdrm", &D::NpdrmDevice::Create },
     // clang-format on
 };
+
+static std::mutex g_devfs_mounts_mtx;
+static std::vector<std::string> g_devfs_mounts;
+
+static std::optional<std::string> ResolveVirtualDevicePath(std::string_view path) {
+    if (path == "/dev" || path.starts_with("/dev/")) {
+        return std::string(path);
+    }
+    std::scoped_lock lock{g_devfs_mounts_mtx};
+    for (const auto& mount : g_devfs_mounts) {
+        if (path == mount) {
+            return std::string{"/dev"};
+        }
+        if (path.size() > mount.size() && path.starts_with(mount) && path[mount.size()] == '/') {
+            std::string mapped = "/dev";
+            mapped.append(path.substr(mount.size()));
+            return mapped;
+        }
+    }
+    return std::nullopt;
+}
+
+static bool IsVirtualDeviceDir(std::string_view dir) {
+    const auto resolved = ResolveVirtualDevicePath(dir);
+    if (!resolved) {
+        return false;
+    }
+    for (const auto& prefix : available_device | std::views::keys) {
+        if (prefix.size() > resolved->size() && prefix.starts_with(*resolved) &&
+            prefix[resolved->size()] == '/') {
+            return true;
+        }
+    }
+    return false;
+}
+
+static std::vector<Core::Directories::NormalDirectory::VirtualEntry> CollectVirtualDeviceDirEntries(
+    std::string_view dir) {
+    constexpr u8 dt_chr = 2;
+    constexpr u8 dt_dir = 4;
+    const auto resolved = ResolveVirtualDevicePath(dir);
+    std::vector<Core::Directories::NormalDirectory::VirtualEntry> entries;
+    if (!resolved) {
+        return entries;
+    }
+    std::map<std::string, u8> seen;
+    for (const auto& prefix : available_device | std::views::keys) {
+        if (prefix.size() <= resolved->size() || !prefix.starts_with(*resolved) ||
+            prefix[resolved->size()] != '/') {
+            continue;
+        }
+        const std::string_view rest = std::string_view{prefix}.substr(resolved->size() + 1);
+        const size_t slash = rest.find('/');
+        const std::string child{rest.substr(0, slash)};
+        const u8 d_type = (slash == std::string_view::npos) ? dt_chr : dt_dir;
+        seen.emplace(child, d_type);
+    }
+    entries.reserve(seen.size());
+    for (auto& [name, d_type] : seen) {
+        entries.push_back({name, d_type});
+    }
+    return entries;
+}
 
 namespace Libraries::Kernel {
 
@@ -129,6 +205,13 @@ struct FlockKeyHash {
     }
 };
 
+struct PosixRecordLock {
+    s32 pid = 0;
+    s16 type = 0;
+    s64 start = 0;
+    s64 end = 0;
+};
+
 struct FlockState {
     std::mutex mtx;
     std::condition_variable cv;
@@ -136,6 +219,13 @@ struct FlockState {
     Core::FileSys::File* exclusive_owner = nullptr;
     std::unordered_map<Core::FileSys::File*, u32> shared_holders;
     u32 total_waiters = 0;
+    std::vector<PosixRecordLock> record_locks;
+    u32 record_waiters = 0;
+
+    bool IsIdle() const {
+        return !is_exclusive && shared_holders.empty() && total_waiters == 0 &&
+               record_locks.empty() && record_waiters == 0;
+    }
 };
 
 std::mutex g_flock_map_mtx;
@@ -149,6 +239,95 @@ FlockKey GetFileLockKey(Core::FileSys::File* file) {
         return FlockKey{.fallback_name = file->m_host_name.string()};
     }
     return FlockKey{.fallback_name = file->m_guest_name};
+}
+
+std::shared_ptr<FlockState> GetOrCreateFlockState(const FlockKey& key) {
+    std::scoped_lock lock{g_flock_map_mtx};
+    auto it = g_flock_states.find(key);
+    if (it != g_flock_states.end()) {
+        return it->second;
+    }
+    auto state = std::make_shared<FlockState>();
+    g_flock_states.emplace(key, state);
+    return state;
+}
+
+void EraseIfIdleLocked(const FlockKey& key, const std::shared_ptr<FlockState>& state) {
+    if (!state->IsIdle()) {
+        return;
+    }
+    std::scoped_lock map_lock{g_flock_map_mtx};
+    if (state->IsIdle()) {
+        auto it = g_flock_states.find(key);
+        if (it != g_flock_states.end() && it->second == state) {
+            g_flock_states.erase(it);
+        }
+    }
+}
+
+void ReleaseRecordLocks(Core::FileSys::File* file, s32 owner_pid) {
+    if (file->type != Core::FileSys::FileType::Regular) {
+        return;
+    }
+    const FlockKey key = GetFileLockKey(file);
+    std::shared_ptr<FlockState> state;
+    {
+        std::scoped_lock lock{g_flock_map_mtx};
+        auto it = g_flock_states.find(key);
+        if (it != g_flock_states.end()) {
+            state = it->second;
+        }
+    }
+    if (!state) {
+        return;
+    }
+    std::scoped_lock lock{state->mtx};
+    const auto erased = std::erase_if(
+        state->record_locks, [owner_pid](const PosixRecordLock& r) { return r.pid == owner_pid; });
+    if (erased > 0) {
+        state->cv.notify_all();
+    }
+    EraseIfIdleLocked(key, state);
+}
+
+void ApplyRecordLockLocked(FlockState& state, s32 owner_pid, s16 req_type, s64 start, s64 end) {
+    std::vector<PosixRecordLock> updated;
+    updated.reserve(state.record_locks.size() + 2);
+    for (const auto& r : state.record_locks) {
+        if (r.pid != owner_pid || r.end <= start || r.start >= end) {
+            updated.push_back(r);
+            continue;
+        }
+        if (r.start < start) {
+            updated.push_back({owner_pid, r.type, r.start, start});
+        }
+        if (r.end > end) {
+            updated.push_back({owner_pid, r.type, end, r.end});
+        }
+    }
+    if (req_type != ORBIS_KERNEL_F_UNLCK) {
+        updated.push_back({owner_pid, req_type, start, end});
+    }
+    std::ranges::sort(updated, [](const PosixRecordLock& a, const PosixRecordLock& b) {
+        if (a.pid != b.pid) {
+            return a.pid < b.pid;
+        }
+        if (a.start != b.start) {
+            return a.start < b.start;
+        }
+        return a.end < b.end;
+    });
+    state.record_locks.clear();
+    for (const auto& r : updated) {
+        if (!state.record_locks.empty()) {
+            auto& prev = state.record_locks.back();
+            if (prev.pid == r.pid && prev.type == r.type && prev.end >= r.start) {
+                prev.end = std::max(prev.end, r.end);
+                continue;
+            }
+        }
+        state.record_locks.push_back(r);
+    }
 }
 
 void ReleaseFlockState(Core::FileSys::File* file) {
@@ -175,13 +354,7 @@ void ReleaseFlockState(Core::FileSys::File* file) {
         if (changed) {
             state->cv.notify_all();
         }
-        if (!state->is_exclusive && state->shared_holders.empty() && state->total_waiters == 0) {
-            std::scoped_lock map_lock{g_flock_map_mtx};
-            if (!state->is_exclusive && state->shared_holders.empty() &&
-                state->total_waiters == 0) {
-                g_flock_states.erase(key);
-            }
-        }
+        EraseIfIdleLocked(key, state);
     }
 }
 
@@ -252,15 +425,30 @@ s32 PS4_SYSV_ABI open(const char* raw_path, s32 flags, u16 mode) {
     auto* file = h->GetFile(handle);
     file->m_flags = flags;
 
-    if (path.starts_with("/dev/")) {
-        for (const auto& [prefix, factory] : available_device) {
-            if (path == prefix) {
-                file->is_opened = true;
-                file->type = Core::FileSys::FileType::Device;
-                file->m_guest_name = path;
-                file->device = factory(handle, path.data(), flags, mode);
-                return handle;
+    if (const auto dev_path = ResolveVirtualDevicePath(path)) {
+        if (dev_path->starts_with("/dev/")) {
+            for (const auto& [prefix, factory] : available_device) {
+                if (*dev_path == prefix) {
+                    file->is_opened = true;
+                    file->type = Core::FileSys::FileType::Device;
+                    file->m_guest_name = path;
+                    file->device = factory(handle, path.data(), flags, mode);
+                    return handle;
+                }
             }
+        }
+        if (auto dev_entries = CollectVirtualDeviceDirEntries(path); !dev_entries.empty()) {
+            if (write || rdwr || truncate) {
+                h->DeleteHandle(handle);
+                *__Error() = POSIX_EISDIR;
+                return -1;
+            }
+            file->type = Core::FileSys::FileType::Directory;
+            file->is_opened = true;
+            file->m_guest_name = path;
+            file->directory =
+                Core::Directories::NormalDirectory::CreateVirtual(path, std::move(dev_entries));
+            return handle;
         }
     }
 
@@ -447,8 +635,19 @@ s32 PS4_SYSV_ABI posix_pipe(s32 fildes[2]) {
         *__Error() = POSIX_EFAULT;
         return -1;
     }
-    return Libraries::Net::sys_socketpair(Libraries::Net::ORBIS_NET_AF_UNIX,
-                                          Libraries::Net::ORBIS_NET_SOCK_STREAM, 0, fildes);
+    const s32 ret = Libraries::Net::sys_socketpair(
+        Libraries::Net::ORBIS_NET_AF_UNIX, Libraries::Net::ORBIS_NET_SOCK_STREAM, 0, fildes);
+    if (ret == 0) {
+        auto* h = Common::Singleton<Core::FileSys::HandleTable>::Instance();
+        if (auto* r = h->GetFile(fildes[0])) {
+            r->is_pipe = true;
+            r->is_pipe_read = true;
+        }
+        if (auto* w = h->GetFile(fildes[1])) {
+            w->is_pipe = true;
+        }
+    }
+    return ret;
 }
 
 s32 PS4_SYSV_ABI sceKernelOpen(const char* path, s32 flags, /* SceKernelMode*/ u16 mode) {
@@ -474,12 +673,17 @@ s32 PS4_SYSV_ABI close(s32 fd) {
         return Libraries::Net::KernelClose(fd);
     }
     LOG_INFO(Kernel_Fs, "Closing {}", file->m_guest_name);
+    const auto* cur_proc = Core::TryCurProc();
+    ReleaseRecordLocks(file, cur_proc ? cur_proc->pid : 1);
     if (auto* to_delete = h->UnrefHandle(fd)) {
         ReleaseFlockState(to_delete);
         if (to_delete->type == Core::FileSys::FileType::Regular) {
             to_delete->handle.reset();
         } else if (to_delete->type == Core::FileSys::FileType::Equeue) {
             CloseEqueue(fd);
+        }
+        if (to_delete->is_shm) {
+            OnShmFileClosed(to_delete->m_host_name);
         }
         to_delete->is_opened = false;
         delete to_delete;
@@ -582,17 +786,144 @@ s32 PS4_SYSV_ABI posix_fcntl(s32 fd, s32 cmd, s64 arg) {
         return 0;
     }
     case ORBIS_KERNEL_F_OGETLK:
-    case ORBIS_KERNEL_F_GETLK: {
-        if (arg != 0) {
-            auto* fl = reinterpret_cast<OrbisKernelFlock*>(arg);
-            fl->l_type = ORBIS_KERNEL_F_UNLCK;
-        }
-        return 0;
-    }
+    case ORBIS_KERNEL_F_GETLK:
     case ORBIS_KERNEL_F_OSETLK:
     case ORBIS_KERNEL_F_OSETLKW:
     case ORBIS_KERNEL_F_SETLK:
     case ORBIS_KERNEL_F_SETLKW: {
+        if (arg == 0) {
+            *__Error() = POSIX_EFAULT;
+            return -1;
+        }
+        auto* fl = reinterpret_cast<OrbisKernelFlock*>(arg);
+        if (fl->l_type != ORBIS_KERNEL_F_RDLCK && fl->l_type != ORBIS_KERNEL_F_WRLCK &&
+            fl->l_type != ORBIS_KERNEL_F_UNLCK) {
+            *__Error() = POSIX_EINVAL;
+            return -1;
+        }
+        const bool is_get = (cmd == ORBIS_KERNEL_F_GETLK || cmd == ORBIS_KERNEL_F_OGETLK);
+        const bool is_wait = (cmd == ORBIS_KERNEL_F_SETLKW || cmd == ORBIS_KERNEL_F_OSETLKW);
+        if (is_get && fl->l_type == ORBIS_KERNEL_F_UNLCK) {
+            *__Error() = POSIX_EINVAL;
+            return -1;
+        }
+        if (!is_get) {
+            const s32 accmode = file->m_flags.load() & ORBIS_KERNEL_O_ACCMODE;
+            if (fl->l_type == ORBIS_KERNEL_F_RDLCK && accmode == ORBIS_KERNEL_O_WRONLY) {
+                *__Error() = POSIX_EBADF;
+                return -1;
+            }
+            if (fl->l_type == ORBIS_KERNEL_F_WRLCK && accmode != ORBIS_KERNEL_O_WRONLY &&
+                accmode != ORBIS_KERNEL_O_RDWR) {
+                *__Error() = POSIX_EBADF;
+                return -1;
+            }
+        }
+        s64 base = 0;
+        switch (fl->l_whence) {
+        case 0: // SEEK_SET
+            base = 0;
+            break;
+        case 1: // SEEK_CUR
+            if (file->type == Core::FileSys::FileType::Regular) {
+                std::scoped_lock file_lk{file->m_mutex};
+                base = file->Tell();
+            }
+            break;
+        case 2: // SEEK_END
+            if (file->type == Core::FileSys::FileType::Regular) {
+                std::scoped_lock file_lk{file->m_mutex};
+                base = file->GetSize();
+            }
+            break;
+        default:
+            *__Error() = POSIX_EINVAL;
+            return -1;
+        }
+        constexpr s64 kMaxEnd = std::numeric_limits<s64>::max();
+        s64 start = 0;
+        s64 end = 0;
+        if (fl->l_len == 0) {
+            start = base + fl->l_start;
+            end = kMaxEnd;
+        } else if (fl->l_len > 0) {
+            start = base + fl->l_start;
+            end = (start > kMaxEnd - fl->l_len) ? kMaxEnd : (start + fl->l_len);
+        } else {
+            end = base + fl->l_start;
+            start = end + fl->l_len;
+        }
+        if (start < 0 || end < start) {
+            *__Error() = POSIX_EINVAL;
+            return -1;
+        }
+        if (file->type != Core::FileSys::FileType::Regular) {
+            if (is_get) {
+                fl->l_type = ORBIS_KERNEL_F_UNLCK;
+            }
+            return 0;
+        }
+
+        const auto* cur_proc = Core::TryCurProc();
+        const s32 owner_pid = cur_proc ? cur_proc->pid : 1;
+        const FlockKey key = GetFileLockKey(file);
+        auto state = GetOrCreateFlockState(key);
+
+        std::unique_lock lk{state->mtx};
+        const auto find_conflict = [&]() -> const PosixRecordLock* {
+            for (const auto& r : state->record_locks) {
+                if (r.pid == owner_pid || r.end <= start || r.start >= end) {
+                    continue;
+                }
+                if (fl->l_type == ORBIS_KERNEL_F_WRLCK || r.type == ORBIS_KERNEL_F_WRLCK) {
+                    return &r;
+                }
+            }
+            return nullptr;
+        };
+
+        if (is_get) {
+            if (const auto* conflict = find_conflict()) {
+                fl->l_type = conflict->type;
+                fl->l_whence = 0;
+                fl->l_start = conflict->start;
+                fl->l_len = (conflict->end == kMaxEnd) ? 0 : (conflict->end - conflict->start);
+                fl->l_pid = conflict->pid;
+                fl->l_sysid = 0;
+            } else {
+                fl->l_type = ORBIS_KERNEL_F_UNLCK;
+            }
+            EraseIfIdleLocked(key, state);
+            return 0;
+        }
+
+        if (fl->l_type == ORBIS_KERNEL_F_UNLCK) {
+            ApplyRecordLockLocked(*state, owner_pid, ORBIS_KERNEL_F_UNLCK, start, end);
+            state->cv.notify_all();
+            EraseIfIdleLocked(key, state);
+            return 0;
+        }
+
+        if (find_conflict() != nullptr) {
+            if (!is_wait) {
+                *__Error() = POSIX_EAGAIN;
+                return -1;
+            }
+            state->record_waiters++;
+            while (find_conflict() != nullptr) {
+                if (cur_proc && cur_proc->exited) {
+                    state->record_waiters--;
+                    EraseIfIdleLocked(key, state);
+                    *__Error() = POSIX_EINTR;
+                    return -1;
+                }
+                state->cv.wait_for(lk, std::chrono::milliseconds(50));
+            }
+            state->record_waiters--;
+        }
+
+        ApplyRecordLockLocked(*state, owner_pid, fl->l_type, start, end);
+        state->cv.notify_all();
         return 0;
     }
     case ORBIS_KERNEL_F_READAHEAD:
@@ -609,7 +940,9 @@ s32 PS4_SYSV_ABI posix_fcntl(s32 fd, s32 cmd, s64 arg) {
 s32 PS4_SYSV_ABI sceKernelFcntl(s32 fd, s32 cmd, s64 arg) {
     s32 result = posix_fcntl(fd, cmd, arg);
     if (result < 0) {
-        LOG_ERROR(Kernel_Fs, "fd = {}, cmd = {}, error = {}", fd, cmd, *__Error());
+        if (*__Error() != POSIX_EAGAIN) {
+            LOG_ERROR(Kernel_Fs, "fd = {}, cmd = {}, error = {}", fd, cmd, *__Error());
+        }
         return ErrnoToSceKernelError(*__Error());
     }
     return result;
@@ -879,6 +1212,11 @@ s64 PS4_SYSV_ABI posix_lseek(s32 fd, s64 offset, s32 whence) {
         return -1;
     }
 
+    if (file->is_pipe) {
+        *__Error() = POSIX_ESPIPE;
+        return -1;
+    }
+
     std::scoped_lock lk{file->m_mutex};
     if (file->type == Core::FileSys::FileType::Device) {
         s64 result = file->device->lseek(offset, whence);
@@ -1015,7 +1353,7 @@ s32 PS4_SYSV_ABI posix_mkdir(const char* path, u16 mode) {
     const auto dir_name = mnt->GetHostPath(sanitized_path, &ro);
     LOG_INFO(Kernel_Fs, "path = {} -> host = {}", path, dir_name.string());
 
-    if (mnt->Exists(sanitized_path)) {
+    if (mnt->Exists(sanitized_path) || mnt->IsDirectory(sanitized_path)) {
         *__Error() = POSIX_EEXIST;
         return -1;
     }
@@ -1175,7 +1513,7 @@ s32 PS4_SYSV_ABI posix_chdir(const char* path) {
     return -1;
 }
 
-s32 PS4_SYSV_ABI posix_stat(const char* path, OrbisKernelStat* sb) {
+static s32 StatPath(const char* path, OrbisKernelStat* sb, bool follow_links) {
     if (path == nullptr || sb == nullptr) {
         *__Error() = POSIX_EFAULT;
         return -1;
@@ -1194,15 +1532,32 @@ s32 PS4_SYSV_ABI posix_stat(const char* path, OrbisKernelStat* sb) {
     const auto path_name = mnt->GetHostPath(path, &is_read_only);
     std::memset(sb, 0, sizeof(OrbisKernelStat));
 
-    const bool is_dir = mnt->IsDirectory(path);
+    std::error_code ec;
+    if (!follow_links && !path_name.empty() && fs::is_symlink(path_name, ec)) {
+        const auto target = fs::read_symlink(path_name, ec);
+        sb->st_mode = 0000777u | 0120000u;
+        sb->st_ino = 1;
+        sb->st_nlink = 1;
+        sb->st_size = ec ? 0 : static_cast<s64>(target.native().size());
+        sb->st_blksize = 4096;
+        sb->st_blocks = (sb->st_size + 511) / 512;
+        return ORBIS_OK;
+    }
+
+    const auto sanitized_path = Core::FileSys::MntPoints::SanitizeGuestPath(path);
+    const bool is_virtual_dev_dir =
+        sanitized_path.has_value() && IsVirtualDeviceDir(*sanitized_path);
+    const bool is_dir = is_virtual_dev_dir || mnt->IsDirectory(path);
     const bool is_file = !is_dir && mnt->Exists(path);
     const bool is_root = strncmp(path, "/", 2) == 0;
     if (!is_dir && !is_file && !is_root) {
         *__Error() = POSIX_ENOENT;
         return -1;
     }
-    if (is_root) {
-        LOG_WARNING(Kernel_Fs, "Attempting to access filesystem root");
+    if (is_root || is_virtual_dev_dir) {
+        if (is_root) {
+            LOG_WARNING(Kernel_Fs, "Attempting to access filesystem root");
+        }
         sb->st_mode = 0000777u | 0040000u;
         sb->st_ino = 2;
         sb->st_nlink = 2;
@@ -1216,7 +1571,6 @@ s32 PS4_SYSV_ABI posix_stat(const char* path, OrbisKernelStat* sb) {
     const auto now_sys = std::chrono::system_clock::now();
     const auto now_file = fs::file_time_type::clock::now();
     // calculate the file modified time
-    std::error_code ec;
     const auto mtime =
         fs::exists(path_name, ec) ? fs::last_write_time(path_name, ec) : fs::file_time_type{};
     const auto mtimestamp = now_sys + (mtime - now_file);
@@ -1268,8 +1622,51 @@ s32 PS4_SYSV_ABI posix_stat(const char* path, OrbisKernelStat* sb) {
     return ORBIS_OK;
 }
 
+s32 PS4_SYSV_ABI posix_stat(const char* path, OrbisKernelStat* sb) {
+    return StatPath(path, sb, true);
+}
+
 s32 PS4_SYSV_ABI posix_lstat(const char* path, OrbisKernelStat* sb) {
-    return posix_stat(path, sb);
+    return StatPath(path, sb, false);
+}
+
+s64 PS4_SYSV_ABI posix_readlink(const char* path, char* buf, size_t bufsiz) {
+    if (path == nullptr || buf == nullptr) {
+        *__Error() = POSIX_EFAULT;
+        return -1;
+    }
+    if (bufsiz == 0) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    if (std::strlen(path) >= ORBIS_MAX_PATH) {
+        *__Error() = POSIX_ENAMETOOLONG;
+        return -1;
+    }
+
+    auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+    const auto host_path = mnt->GetHostPath(std::string_view{path});
+
+    std::error_code ec;
+    const auto status = fs::symlink_status(host_path, ec);
+    if (host_path.empty() || ec || !fs::exists(status)) {
+        *__Error() = POSIX_ENOENT;
+        return -1;
+    }
+
+    if (fs::is_symlink(status)) {
+        const auto target = fs::read_symlink(host_path, ec).string();
+        if (ec) {
+            *__Error() = POSIX_EIO;
+            return -1;
+        }
+        const size_t copy_len = std::min(bufsiz, target.size());
+        std::memcpy(buf, target.data(), copy_len);
+        return static_cast<s64>(copy_len);
+    }
+
+    *__Error() = POSIX_EINVAL;
+    return -1;
 }
 
 s32 PS4_SYSV_ABI sceKernelStat(const char* path, OrbisKernelStat* sb) {
@@ -1292,17 +1689,10 @@ s32 PS4_SYSV_ABI sceKernelCheckReachability(const char* path) {
 
     const std::string_view view{path};
     auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
-    auto is_virtual_device_dir = [](const std::string& dir) {
-        for (const auto& prefix : available_device | std::views::keys) {
-            if (prefix.size() > dir.size() && prefix.starts_with(dir) &&
-                prefix[dir.size()] == '/') {
-                return true;
-            }
-        }
-        return false;
-    };
     auto resolve_component = [mnt](const std::string& parent_dir, std::string_view comp,
                                    bool require_dir, std::string& out_name) -> bool {
+        const auto* mount = parent_dir.empty() ? nullptr : mnt->GetMount(parent_dir);
+        const bool allow_ci = mount != nullptr && !mount->case_sensitive;
         auto dir = mnt->OpenDir(parent_dir.empty() ? "/" : parent_dir);
         if (!dir) {
             return false;
@@ -1319,14 +1709,14 @@ s32 PS4_SYSV_ABI sceKernelCheckReachability(const char* path) {
                 out_name = entry.name;
                 return true;
             }
-            if (Common::ToLower(entry.name) == lower_comp) {
+            if (allow_ci && Common::ToLower(entry.name) == lower_comp) {
                 ++ci_count;
                 if (ci_count == 1) {
                     ci_entry = entry;
                 }
             }
         }
-        if (ci_count == 1 && (!require_dir || ci_entry.is_directory)) {
+        if (allow_ci && ci_count == 1 && (!require_dir || ci_entry.is_directory)) {
             out_name = ci_entry.name;
             return true;
         }
@@ -1363,8 +1753,10 @@ s32 PS4_SYSV_ABI sceKernelCheckReachability(const char* path) {
 
         std::string resolved;
         const std::string candidate = cur + "/" + std::string(comp);
+        const std::string dev_candidate =
+            Core::FileSys::MntPoints::SanitizeGuestPath(candidate).value_or(candidate);
         if (has_slash) {
-            if (is_virtual_device_dir(candidate)) {
+            if (IsVirtualDeviceDir(dev_candidate)) {
                 cur = candidate;
             } else if (resolve_component(cur, comp, true, resolved)) {
                 cur.push_back('/');
@@ -1373,7 +1765,9 @@ s32 PS4_SYSV_ABI sceKernelCheckReachability(const char* path) {
                 return ORBIS_KERNEL_ERROR_ENOENT;
             }
         } else {
-            if (available_device.contains(candidate) || is_virtual_device_dir(candidate) ||
+            const auto dev_path = ResolveVirtualDevicePath(dev_candidate);
+            if ((dev_path &&
+                 (available_device.contains(*dev_path) || IsVirtualDeviceDir(dev_candidate))) ||
                 resolve_component(cur, comp, false, resolved)) {
                 return ORBIS_OK;
             }
@@ -1443,6 +1837,10 @@ s32 PS4_SYSV_ABI fstat(s32 fd, OrbisKernelStat* sb) {
         return result;
     }
     case Core::FileSys::FileType::Socket: {
+        if (file->is_pipe) {
+            sb->st_mode = 0010000u;
+            return ORBIS_OK;
+        }
         return Libraries::Net::KernelFstat(fd, sb);
     }
     case Core::FileSys::FileType::Equeue: {
@@ -1590,7 +1988,12 @@ s32 PS4_SYSV_ABI posix_fstatfs(s32 fd, OrbisKernelStatfs* buf) {
         *__Error() = POSIX_EBADF;
         return -1;
     }
-    return FillStatfs(file->m_guest_name, buf);
+    if (const auto* proc = Core::TryCurProc();
+        proc != nullptr && proc->process_type == ORBIS_KERNEL_PROCESS_TYPE_SYSTEM) {
+        return FillStatfs(file->m_guest_name, buf);
+    }
+    *__Error() = POSIX_EPERM;
+    return -1;
 }
 
 s32 PS4_SYSV_ABI posix_statfs(const char* path, OrbisKernelStatfs* buf) {
@@ -2385,13 +2788,7 @@ s32 PS4_SYSV_ABI posix_flock(s32 fd, s32 operation) {
         if (changed) {
             state->cv.notify_all();
         }
-        if (!state->is_exclusive && state->shared_holders.empty() && state->total_waiters == 0) {
-            std::scoped_lock map_lock{g_flock_map_mtx};
-            if (!state->is_exclusive && state->shared_holders.empty() &&
-                state->total_waiters == 0) {
-                g_flock_states.erase(key);
-            }
-        }
+        EraseIfIdleLocked(key, state);
         return ORBIS_OK;
     }
 
@@ -2588,14 +2985,17 @@ s32 PS4_SYSV_ABI posix_unlink(const char* path) {
     auto* h = Common::Singleton<Core::FileSys::HandleTable>::Instance();
     auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
 
-    if (!mnt->Exists(path)) {
+    bool ro = false;
+    const auto host_path = mnt->GetHostPath(path, &ro);
+    if (host_path.empty()) {
         *__Error() = POSIX_ENOENT;
         return -1;
     }
 
-    bool ro = false;
-    const auto host_path = mnt->GetHostPath(path, &ro);
-    if (host_path.empty()) {
+    std::error_code ec;
+    const auto sym_status = fs::symlink_status(host_path, ec);
+    const bool is_symlink = !ec && fs::is_symlink(sym_status);
+    if (!is_symlink && !mnt->Exists(path)) {
         *__Error() = POSIX_ENOENT;
         return -1;
     }
@@ -2605,7 +3005,7 @@ s32 PS4_SYSV_ABI posix_unlink(const char* path) {
         return -1;
     }
 
-    if (fs::is_directory(host_path)) {
+    if (!is_symlink && fs::is_directory(host_path, ec)) {
         *__Error() = POSIX_EPERM;
         return -1;
     }
@@ -2693,7 +3093,7 @@ s32 PS4_SYSV_ABI posix_select(s32 nfds, GuestFdSet* readfds, GuestFdSet* writefd
         if (file->type == Core::FileSys::FileType::Socket) {
             const u32 interest =
                 (want_read ? Core::Net::Host::EvIn : 0u) |
-                (want_write ? Core::Net::Host::EvOut : 0u) |
+                ((want_write && !file->is_pipe_read) ? Core::Net::Host::EvOut : 0u) |
                 (want_except ? (Core::Net::Host::EvErr | Core::Net::Host::EvHup) : 0u);
             if (interest != 0) {
                 sockets.push_back({i, interest, 0});
@@ -2754,6 +3154,351 @@ s32 PS4_SYSV_ABI posix_select(s32 nfds, GuestFdSet* readfds, GuestFdSet* writefd
     return ready;
 }
 
+s32 PS4_SYSV_ABI posix_pselect(s32 nfds, void* readfds, void* writefds, void* exceptfds,
+                               const OrbisKernelTimespec* timeout, const Sigset* sigmask) {
+    LOG_DEBUG(Kernel_Fs,
+              "nfds = {}, readfds = {}, writefds = {}, exceptfds = {}, timeout = {}, sigmask = {}",
+              nfds, readfds, writefds, exceptfds, fmt::ptr(timeout), fmt::ptr(sigmask));
+    OrbisKernelTimeval tv{};
+    OrbisKernelTimeval* tv_ptr = nullptr;
+    if (timeout != nullptr) {
+        // Match FreeBSD TIMESPEC_TO_TIMEVAL: truncate tv_nsec toward zero before
+        // posix_select's itimerfix check (e.g. tv_nsec = -1 becomes 0 us, not EINVAL).
+        tv.tv_sec = timeout->tv_sec;
+        tv.tv_usec = timeout->tv_nsec / 1'000;
+        tv_ptr = &tv;
+    }
+
+    Sigset saved_mask{};
+    const bool restore_mask =
+        sigmask != nullptr && posix_pthread_sigmask(POSIX_SIG_SETMASK, sigmask, &saved_mask) == 0;
+    SCOPE_EXIT {
+        if (restore_mask) {
+            const s32 saved_errno = *__Error();
+            posix_pthread_sigmask(POSIX_SIG_SETMASK, &saved_mask, nullptr);
+            *__Error() = saved_errno;
+        }
+    };
+
+    return posix_select(nfds, static_cast<GuestFdSet*>(readfds), static_cast<GuestFdSet*>(writefds),
+                        static_cast<GuestFdSet*>(exceptfds), tv_ptr);
+}
+
+s32 PS4_SYSV_ABI posix_poll(OrbisPollFd* fds, u32 nfds, s32 timeout_ms) {
+    LOG_DEBUG(Kernel_Fs, "fds = {}, nfds = {}, timeout_ms = {}", fmt::ptr(fds), nfds, timeout_ms);
+    if (nfds > 0 && fds == nullptr) {
+        *__Error() = POSIX_EFAULT;
+        return -1;
+    }
+    if (timeout_ms < -1) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+
+    constexpr s16 ORBIS_POLLIN = 0x0001;
+    constexpr s16 ORBIS_POLLPRI = 0x0002;
+    constexpr s16 ORBIS_POLLOUT = 0x0004;
+    constexpr s16 ORBIS_POLLERR = 0x0008;
+    constexpr s16 ORBIS_POLLHUP = 0x0010;
+    constexpr s16 ORBIS_POLLNVAL = 0x0020;
+    constexpr s16 ORBIS_POLLRDNORM = 0x0040;
+    constexpr s16 ORBIS_POLLRDBAND = 0x0080;
+    constexpr s16 ORBIS_POLLWRBAND = 0x0100;
+
+    auto* h = Common::Singleton<Core::FileSys::HandleTable>::Instance();
+    s32 ready = 0;
+    std::vector<Core::Net::SelectEntry> sockets;
+    std::vector<std::pair<u32, size_t>> socket_slots;
+
+    for (u32 i = 0; i < nfds; ++i) {
+        fds[i].revents = 0;
+        const s32 fd = fds[i].fd;
+        if (fd < 0) {
+            continue;
+        }
+        auto* file = h->GetFile(fd);
+        if (!file || !file->is_opened ||
+            (file->type == Core::FileSys::FileType::Regular && !file->IsBackendOpen())) {
+            fds[i].revents = ORBIS_POLLNVAL;
+            ++ready;
+            continue;
+        }
+        const s16 ev = fds[i].events;
+        if (file->type == Core::FileSys::FileType::Socket) {
+            constexpr s16 in_mask =
+                ORBIS_POLLIN | ORBIS_POLLRDNORM | ORBIS_POLLPRI | ORBIS_POLLRDBAND;
+            constexpr s16 out_mask = ORBIS_POLLOUT | ORBIS_POLLWRBAND;
+            const u32 interest =
+                ((ev & in_mask) != 0 ? Core::Net::Host::EvIn : 0u) |
+                ((ev & out_mask) != 0 && !file->is_pipe_read ? Core::Net::Host::EvOut : 0u) |
+                Core::Net::Host::EvErr | Core::Net::Host::EvHup;
+            size_t slot = 0;
+            while (slot < sockets.size() && sockets[slot].id != fd) {
+                ++slot;
+            }
+            if (slot == sockets.size()) {
+                sockets.push_back({fd, interest, 0});
+            } else {
+                sockets[slot].interest |= interest;
+            }
+            socket_slots.emplace_back(i, slot);
+            continue;
+        }
+        const s16 rev = static_cast<s16>(ev & (ORBIS_POLLIN | ORBIS_POLLRDNORM | ORBIS_POLLOUT));
+        if (rev != 0) {
+            fds[i].revents = rev;
+            ++ready;
+        }
+    }
+
+    s64 timeout_us = timeout_ms < 0 ? -1 : static_cast<s64>(timeout_ms) * 1'000;
+    if (ready > 0) {
+        timeout_us = 0;
+    }
+    if (!sockets.empty()) {
+        if (Libraries::Net::KernelSelect(sockets, timeout_us) < 0) {
+            return -1;
+        }
+        for (const auto& [poll_idx, slot] : socket_slots) {
+            const auto& entry = sockets[slot];
+            const s16 ev = fds[poll_idx].events;
+            s16 rev = 0;
+            if (entry.ready & Core::Net::Host::EvIn) {
+                rev |= static_cast<s16>(
+                    ev & (ORBIS_POLLIN | ORBIS_POLLRDNORM | ORBIS_POLLPRI | ORBIS_POLLRDBAND));
+            }
+            if (entry.ready & Core::Net::Host::EvOut) {
+                rev |= static_cast<s16>(ev & (ORBIS_POLLOUT | ORBIS_POLLWRBAND));
+            }
+            if (entry.ready & Core::Net::Host::EvErr) {
+                rev |= ORBIS_POLLERR;
+            }
+            if (entry.ready & Core::Net::Host::EvHup) {
+                rev |= ORBIS_POLLHUP;
+                rev &= ~ORBIS_POLLOUT;
+            }
+            if (rev != 0) {
+                fds[poll_idx].revents = rev;
+                ++ready;
+            }
+        }
+    } else if (ready == 0 && timeout_ms != 0) {
+        if (timeout_ms > 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{timeout_ms});
+        } else {
+            // Yield briefly when blocked with no sockets so threads remain responsive.
+            std::this_thread::sleep_for(std::chrono::milliseconds{10});
+        }
+    }
+
+    return ready;
+}
+
+s32 PS4_SYSV_ABI posix_nmount(const OrbisKernelIovec* iov, u32 iovcnt, s32 flags) {
+    if (iov == nullptr) {
+        *__Error() = POSIX_EFAULT;
+        return -1;
+    }
+    if (iovcnt == 0 || (iovcnt % 2) != 0 || iovcnt > 256) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+
+    auto read_iov_string = [](const OrbisKernelIovec& entry,
+                              bool required) -> std::optional<std::string_view> {
+        if (entry.iov_base == nullptr) {
+            return required ? std::nullopt : std::optional<std::string_view>{std::string_view{}};
+        }
+        const char* str = static_cast<const char*>(entry.iov_base);
+        const size_t len = strnlen(str, entry.iov_len);
+        return std::string_view{str, len};
+    };
+
+    std::string_view fstype;
+    std::string_view fspath;
+    std::string_view target;
+    std::string_view from;
+    constexpr s32 ORBIS_MNT_RDONLY = 0x1;
+    bool read_only = (flags & ORBIS_MNT_RDONLY) != 0;
+
+    for (u32 i = 0; i < iovcnt; i += 2) {
+        const auto key = read_iov_string(iov[i], true);
+        if (!key || key->empty()) {
+            *__Error() = POSIX_EINVAL;
+            return -1;
+        }
+        const auto val = read_iov_string(iov[i + 1], false);
+        if (!val) {
+            *__Error() = POSIX_EFAULT;
+            return -1;
+        }
+        if (*key == "fstype") {
+            fstype = *val;
+        } else if (*key == "fspath") {
+            fspath = *val;
+        } else if (*key == "target") {
+            target = *val;
+        } else if (*key == "from") {
+            from = *val;
+        } else if (*key == "ro") {
+            read_only = true;
+        }
+    }
+
+    const auto sanitized_fspath = Core::FileSys::MntPoints::SanitizeGuestPath(fspath);
+    if (!sanitized_fspath || sanitized_fspath->empty()) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+
+    auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+    const auto host_fspath = mnt->GetHostPath(*sanitized_fspath);
+    std::error_code ec;
+    if (host_fspath.empty() || !fs::is_directory(host_fspath, ec)) {
+        *__Error() = POSIX_ENOENT;
+        return -1;
+    }
+
+    const std::string_view src = !target.empty() ? target : from;
+    if (fstype == "devfs" || src == "/dev") {
+        std::scoped_lock lock{g_devfs_mounts_mtx};
+        if (std::ranges::find(g_devfs_mounts, *sanitized_fspath) == g_devfs_mounts.end()) {
+            g_devfs_mounts.push_back(*sanitized_fspath);
+        }
+        LOG_INFO(Kernel_Fs, "Mounted devfs at {}", *sanitized_fspath);
+        return ORBIS_OK;
+    }
+
+    if (src.empty()) {
+        if (fstype == "tmpfs" || fstype.empty()) {
+            mnt->Mount(host_fspath, *sanitized_fspath, read_only);
+            return ORBIS_OK;
+        }
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+
+    const auto sanitized_src = Core::FileSys::MntPoints::SanitizeGuestPath(src);
+    if (!sanitized_src || sanitized_src->empty()) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    const auto host_src = mnt->GetHostPath(*sanitized_src);
+    if (host_src.empty() || !fs::is_directory(host_src, ec)) {
+        *__Error() = POSIX_ENOENT;
+        return -1;
+    }
+
+    mnt->Mount(host_src, *sanitized_fspath, read_only);
+    LOG_INFO(Kernel_Fs, "nmount({}) {} -> {} (ro={})", fstype, *sanitized_src, *sanitized_fspath,
+             read_only);
+    return ORBIS_OK;
+}
+
+s32 PS4_SYSV_ABI posix_unmount(const char* dir, s32 flags) {
+    if (dir == nullptr) {
+        *__Error() = POSIX_EFAULT;
+        return -1;
+    }
+    if (dir[0] == '\0') {
+        *__Error() = POSIX_ENOENT;
+        return -1;
+    }
+    if (strlen(dir) >= ORBIS_MAX_PATH) {
+        *__Error() = POSIX_ENAMETOOLONG;
+        return -1;
+    }
+
+    const auto sanitized = Core::FileSys::MntPoints::SanitizeGuestPath(dir);
+    if (!sanitized || sanitized->empty()) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+
+    {
+        std::scoped_lock lock{g_devfs_mounts_mtx};
+        const auto erased = std::erase(g_devfs_mounts, *sanitized);
+        if (erased > 0) {
+            LOG_INFO(Kernel_Fs, "Unmounted devfs at {} (flags={:#x})", *sanitized, flags);
+            return ORBIS_OK;
+        }
+    }
+
+    auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+    const auto* mount = mnt->GetMount(*sanitized);
+    if (mount == nullptr || mount->mount != *sanitized) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+
+    mnt->Unmount(*sanitized);
+    LOG_INFO(Kernel_Fs, "Unmounted {} (flags={:#x})", *sanitized, flags);
+    return ORBIS_OK;
+}
+
+s32 PS4_SYSV_ABI posix_symlink(const char* name1, const char* name2) {
+    if (name1 == nullptr || name2 == nullptr) {
+        *__Error() = POSIX_EFAULT;
+        return -1;
+    }
+    if (name1[0] == '\0' || name2[0] == '\0') {
+        *__Error() = POSIX_ENOENT;
+        return -1;
+    }
+    if (strlen(name1) >= ORBIS_MAX_PATH || strlen(name2) >= ORBIS_MAX_PATH) {
+        *__Error() = POSIX_ENAMETOOLONG;
+        return -1;
+    }
+
+    const auto sanitized_link = Core::FileSys::MntPoints::SanitizeGuestPath(name2);
+    if (!sanitized_link || sanitized_link->empty()) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+
+    auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+    bool ro = false;
+    const auto host_link = mnt->GetHostPath(*sanitized_link, &ro);
+    if (ro) {
+        *__Error() = POSIX_EROFS;
+        return -1;
+    }
+    if (host_link.empty()) {
+        *__Error() = POSIX_ENOENT;
+        return -1;
+    }
+
+    std::error_code ec;
+    const auto status = fs::symlink_status(host_link, ec);
+    if ((!ec && fs::exists(status)) || mnt->Exists(*sanitized_link) ||
+        mnt->IsDirectory(*sanitized_link)) {
+        *__Error() = POSIX_EEXIST;
+        return -1;
+    }
+
+    const auto parent = fs::path(*sanitized_link).parent_path().generic_string();
+    if (!mnt->IsDirectory(parent)) {
+        *__Error() = POSIX_ENOENT;
+        return -1;
+    }
+
+    fs::create_symlink(fs::path{name1}, host_link, ec);
+    if (ec) {
+        if (ec == std::errc::no_such_file_or_directory) {
+            *__Error() = POSIX_ENOENT;
+        } else if (ec == std::errc::file_exists) {
+            *__Error() = POSIX_EEXIST;
+        } else {
+            *__Error() = (ec.value() == EACCES || ec.value() == EPERM) ? POSIX_EACCES : POSIX_EIO;
+        }
+        return -1;
+    }
+
+    mnt->InvalidateCache(*sanitized_link);
+    LOG_INFO(Kernel_Fs, "Symlink {} -> {}", *sanitized_link, name1);
+    return ORBIS_OK;
+}
+
 void RegisterFileSystem(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("6c3rCVE-fTU", "libkernel", 1, "libkernel", open);
     LIB_FUNCTION("wuCroIGjt2g", "libScePosix", 1, "libkernel", posix_open);
@@ -2768,8 +3513,10 @@ void RegisterFileSystem(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("FN4gaPmuFV8", "libkernel", 1, "libkernel", posix_write);
     LIB_FUNCTION("4wSze92BhLI", "libkernel", 1, "libkernel", sceKernelWrite);
     LIB_FUNCTION("+WRlkKjZvag", "libkernel", 1, "libkernel", readv);
+    LIB_FUNCTION("+WRlkKjZvag", "libScePosix", 1, "libkernel", readv);
     LIB_FUNCTION("I7ImcLds-uU", "libkernel", 1, "libkernel", readv);
     LIB_FUNCTION("QqxBetgJH+g", "libkernel", 1, "libkernel", sceKernelReadv);
+    LIB_FUNCTION("QqxBetgJH+g", "libScePosix", 1, "libkernel", sceKernelReadv);
     LIB_FUNCTION("YSHRBRLn2pI", "libkernel", 1, "libkernel", writev);
     LIB_FUNCTION("Z2aKdxzS4KE", "libkernel", 1, "libkernel", writev);
     LIB_FUNCTION("kAt6VDbHmro", "libkernel", 1, "libkernel", sceKernelWritev);
@@ -2786,6 +3533,7 @@ void RegisterFileSystem(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("c7ZnT7V1B98", "libScePosix", 1, "libkernel", posix_rmdir);
     LIB_FUNCTION("c7ZnT7V1B98", "libkernel", 1, "libkernel", posix_rmdir);
     LIB_FUNCTION("naInUjYt3so", "libkernel", 1, "libkernel", sceKernelRmdir);
+    LIB_FUNCTION("8vE6Z6VEYyk", "libkernel", 1, "libkernel", posix_access);
     LIB_FUNCTION("8vE6Z6VEYyk", "libkernel_psmkit", 1, "libkernel", posix_access);
     LIB_FUNCTION("6mMQ1MSPW-Q", "libkernel", 1, "libkernel", posix_chdir);
     LIB_FUNCTION("6mMQ1MSPW-Q", "libkernel_psmkit", 1, "libkernel", posix_chdir);
@@ -2853,6 +3601,11 @@ void RegisterFileSystem(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("AUXVxWeJU-A", "libkernel", 1, "libkernel", sceKernelUnlink);
     LIB_FUNCTION("T8fER+tIGgk", "libScePosix", 1, "libkernel", posix_select);
     LIB_FUNCTION("T8fER+tIGgk", "libkernel", 1, "libkernel", posix_select);
+    LIB_FUNCTION("ZO2nWoTAv60", "libkernel", 1, "libkernel", posix_pselect);
+    LIB_FUNCTION("ZO2nWoTAv60", "libScePosix", 1, "libkernel", posix_pselect);
+    LIB_FUNCTION("ku7D4q1Y9PI", "libkernel", 1, "libkernel", posix_poll);
+    LIB_FUNCTION("ku7D4q1Y9PI", "libkernel_psmkit", 1, "libkernel", posix_poll);
+    LIB_FUNCTION("ku7D4q1Y9PI", "libScePosix", 1, "libkernel", posix_poll);
     LIB_FUNCTION("8nY19bKoiZk", "libkernel", 1, "libkernel", posix_fcntl);
     LIB_FUNCTION("8nY19bKoiZk", "libScePosix", 1, "libkernel", posix_fcntl);
     LIB_FUNCTION("t0fXUzq61Z4", "libkernel", 1, "libkernel", posix_fcntl);
@@ -2889,6 +3642,17 @@ void RegisterFileSystem(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("+rWFNYiNaEM", "libScePosix", 1, "libkernel", posix_fstatfs);
     LIB_FUNCTION("ngZnQWyUvGI", "libkernel", 1, "libkernel", posix_statfs);
     LIB_FUNCTION("ngZnQWyUvGI", "libScePosix", 1, "libkernel", posix_statfs);
+    LIB_FUNCTION("pd02UI9TbOA", "libkernel", 1, "libkernel", posix_readlink);
+    LIB_FUNCTION("pd02UI9TbOA", "libScePosix", 1, "libkernel", posix_readlink);
+    LIB_FUNCTION("pd02UI9TbOA", "libkernel_sys", 1, "libkernel", posix_readlink);
+    LIB_FUNCTION("wPwQ0-epfJw", "libkernel", 1, "libkernel", posix_readlink);
+    LIB_FUNCTION("3YnXspQNyw8", "libkernel", 1, "libkernel", posix_nmount);
+    LIB_FUNCTION("3YnXspQNyw8", "libkernel_sys", 1, "libkernel", posix_nmount);
+    LIB_FUNCTION("tpThrBsInto", "libkernel", 1, "libkernel", posix_unmount);
+    LIB_FUNCTION("tpThrBsInto", "libkernel_sys", 1, "libkernel", posix_unmount);
+    LIB_FUNCTION("waIF+5fE5HQ", "libkernel", 1, "libkernel", posix_symlink);
+    LIB_FUNCTION("waIF+5fE5HQ", "libkernel_sys", 1, "libkernel", posix_symlink);
+    LIB_FUNCTION("waIF+5fE5HQ", "libScePosix", 1, "libkernel", posix_symlink);
 }
 
 } // namespace Libraries::Kernel

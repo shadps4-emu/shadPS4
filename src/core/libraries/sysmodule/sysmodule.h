@@ -18,21 +18,24 @@ using OrbisSysModuleInternal = u32;
 s32 PS4_SYSV_ABI sceSysmoduleGetModuleHandleInternal(OrbisSysModuleInternal id, s32* handle);
 s32 PS4_SYSV_ABI sceSysmoduleGetModuleInfoForUnwind(VAddr addr, s32 flags,
                                                     Kernel::OrbisModuleInfoForUnwind* info);
-s32 PS4_SYSV_ABI sceSysmoduleIsCalledFromSysModule();
+s32 PS4_SYSV_ABI sceSysmoduleIsCalledFromSysModule(VAddr addr);
 s32 PS4_SYSV_ABI sceSysmoduleIsCameraPreloaded();
 s32 PS4_SYSV_ABI sceSysmoduleIsLoaded(OrbisSysModule id);
 s32 PS4_SYSV_ABI sceSysmoduleIsLoadedInternal(OrbisSysModuleInternal id);
 s32 PS4_SYSV_ABI sceSysmoduleLoadModule(OrbisSysModule id);
-s32 PS4_SYSV_ABI sceSysmoduleLoadModuleByNameInternal();
+s32 PS4_SYSV_ABI sceSysmoduleLoadModuleByNameInternal(const char* module_name, u64 args,
+                                                      const void* argp, u32 flags, s32* pRes);
 s32 PS4_SYSV_ABI sceSysmoduleLoadModuleInternal(OrbisSysModuleInternal id);
 s32 PS4_SYSV_ABI sceSysmoduleLoadModuleInternalWithArg(OrbisSysModuleInternal id, s32 argc,
                                                        const void* argv, u64 unk, s32* res_out);
 s32 PS4_SYSV_ABI sceSysmoduleMapLibcForLibkernel();
 s32 PS4_SYSV_ABI sceSysmodulePreloadModuleForLibkernel();
 s32 PS4_SYSV_ABI sceSysmoduleUnloadModule(OrbisSysModule id);
-s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleByNameInternal();
-s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleInternal();
-s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleInternalWithArg();
+s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleByNameInternal(s32 handle, u64 args, const void* argp,
+                                                        u32 flags, s32* pRes);
+s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleInternal(OrbisSysModuleInternal id);
+s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleInternalWithArg(OrbisSysModuleInternal id, s32 argc,
+                                                         const void* argv, u32 flags, s32* res_out);
 
 void RegisterLib(Core::Loader::SymbolsResolver* sym);
 } // namespace Libraries::SysModule

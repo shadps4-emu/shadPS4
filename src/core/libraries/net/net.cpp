@@ -8,6 +8,7 @@
 #include <cctype>
 #include <chrono>
 #include <climits>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -18,6 +19,7 @@
 #include <source_location>
 #include <span>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 #include <fmt/format.h>
@@ -36,6 +38,7 @@
 #include "core/libraries/net/net_p2p_ioctl.h"
 #include "core/libraries/net/net_resolver.h"
 #include "core/libraries/net/net_translate.h"
+#include "core/memory/dynlib.h"
 #include "core/net/guest_net.h"
 #include "core/net/p2p_codec.h"
 #include "core/net/p2p_tcp.h"
@@ -1299,13 +1302,60 @@ s32 PS4_SYSV_ABI sceNetEtherStrton(const char* str, OrbisNetEtherAddr* n) {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceNetEventCallbackCreate() {
-    LOG_ERROR(Lib_Net, "(STUBBED) called");
+namespace {
+struct NetEventCallback {
+    std::thread::id owner;
+    s32 id;
+    void* cb;
+    void* arg;
+};
+
+std::mutex g_net_event_cb_mutex;
+std::condition_variable g_net_event_cb_cv;
+std::vector<NetEventCallback> g_net_event_cbs;
+} // namespace
+
+s32 PS4_SYSV_ABI sceNetEventCallbackCreate(s32 id, void* cb, void* arg, u32 flags) {
+    if (cb == nullptr || flags != 0) {
+        return SetErrno(ORBIS_NET_EINVAL);
+    }
+    const auto self = std::this_thread::get_id();
+    std::scoped_lock lock{g_net_event_cb_mutex};
+    s32 same_id_count = 0;
+    for (const auto& e : g_net_event_cbs) {
+        if (e.id != id) {
+            continue;
+        }
+        if (e.owner == self || same_id_count >= 3) {
+            return SetErrno(ORBIS_NET_EEXIST);
+        }
+        ++same_id_count;
+    }
+    g_net_event_cbs.push_back(NetEventCallback{
+        .owner = self,
+        .id = id,
+        .cb = cb,
+        .arg = arg,
+    });
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceNetEventCallbackDestroy() {
-    LOG_ERROR(Lib_Net, "(STUBBED) called");
+s32 PS4_SYSV_ABI sceNetEventCallbackDestroy(s32 id, u32 flags) {
+    if (flags != 0) {
+        return SetErrno(ORBIS_NET_EINVAL);
+    }
+    const auto self = std::this_thread::get_id();
+    {
+        std::scoped_lock lock{g_net_event_cb_mutex};
+        const auto it = std::find_if(
+            g_net_event_cbs.begin(), g_net_event_cbs.end(),
+            [id, self](const NetEventCallback& e) { return e.id == id && e.owner == self; });
+        if (it == g_net_event_cbs.end()) {
+            return SetErrno(ORBIS_NET_EINVAL);
+        }
+        g_net_event_cbs.erase(it);
+    }
+    g_net_event_cb_cv.notify_all();
     return ORBIS_OK;
 }
 
@@ -1314,8 +1364,40 @@ s32 PS4_SYSV_ABI sceNetEventCallbackGetError() {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceNetEventCallbackWaitCB() {
-    LOG_ERROR(Lib_Net, "(STUBBED) called");
+s32 PS4_SYSV_ABI sceNetEventCallbackWaitCB(s32 timeout_us, void* arg, u32 flags) {
+    if (flags != 0 || timeout_us < 0) {
+        return SetErrno(ORBIS_NET_EINVAL);
+    }
+    const auto self = std::this_thread::get_id();
+    const auto has_cb = [self]() {
+        return std::any_of(g_net_event_cbs.begin(), g_net_event_cbs.end(),
+                           [self](const NetEventCallback& e) { return e.owner == self; });
+    };
+
+    std::unique_lock lock{g_net_event_cb_mutex};
+    if (!has_cb()) {
+        return SetErrno(ORBIS_NET_ENOENT);
+    }
+    if (timeout_us == 0) {
+        return ORBIS_OK;
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(timeout_us);
+    constexpr auto kExitPollSlice = std::chrono::milliseconds(50);
+    while (true) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline || !has_cb()) {
+            break;
+        }
+        if (const auto* proc = Core::TryCurProc(); proc && proc->exited) {
+            break;
+        }
+        const auto remaining = deadline - now;
+        const auto slice = remaining < kExitPollSlice
+                               ? remaining
+                               : std::chrono::steady_clock::duration(kExitPollSlice);
+        g_net_event_cb_cv.wait_for(lock, slice, [&]() { return !has_cb(); });
+    }
     return ORBIS_OK;
 }
 

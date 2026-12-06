@@ -82,9 +82,28 @@ int PS4_SYSV_ABI scePadDeviceClassParseData(s32 handle, const OrbisPadData* pDat
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI scePadDeviceOpen() {
-    LOG_ERROR(Lib_Pad, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI scePadDeviceOpen(u64 deviceId, s32 type, s32 index) {
+    LOG_DEBUG(Lib_Pad, "deviceId={:#x}, type={}, index={}", deviceId, type, index);
+    if (!g_initialized) {
+        return ORBIS_PAD_ERROR_NOT_INITIALIZED;
+    }
+    if (deviceId < ORBIS_PAD_DEVICE_ID_BASE || deviceId >= ORBIS_PAD_DEVICE_ID_BASE + 4) {
+        return ORBIS_PAD_ERROR_INVALID_ARG;
+    }
+    const size_t slot = static_cast<size_t>(deviceId - ORBIS_PAD_DEVICE_ID_BASE);
+    auto& controllers = *Common::Singleton<GameControllers>::Instance();
+    auto* controller = controllers[slot];
+    for (const auto& [existing_handle, existing_ctrl] : handle_to_controller_map) {
+        if (existing_ctrl == controller) {
+            return existing_handle;
+        }
+    }
+    const s32 new_handle = static_cast<s32>(pad_handle_counter++);
+    handle_to_controller_map[new_handle] = controller;
+    if (controller->user_id != Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID) {
+        pad_handle_map[{controller->user_id, type, index}] = new_handle;
+    }
+    return new_handle;
 }
 
 int PS4_SYSV_ABI scePadDisableVibration() {
@@ -127,8 +146,15 @@ int PS4_SYSV_ABI scePadGetBluetoothAddress() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI scePadGetCapability() {
-    LOG_ERROR(Lib_Pad, "(STUBBED) called");
+int PS4_SYSV_ABI scePadGetCapability(u32 handle, u32* pCapability) {
+    LOG_DEBUG(Lib_Pad, "handle={:#x}", handle);
+    if (!g_initialized) {
+        return ORBIS_PAD_ERROR_NOT_INITIALIZED;
+    }
+    if (pCapability == nullptr) {
+        return ORBIS_PAD_ERROR_INVALID_ARG;
+    }
+    *pCapability = 0;
     return ORBIS_OK;
 }
 
@@ -296,7 +322,8 @@ int PS4_SYSV_ABI scePadIsValidHandle() {
 }
 
 int PS4_SYSV_ABI scePadMbusInit() {
-    LOG_ERROR(Lib_Pad, "(STUBBED) called");
+    g_initialized = true;
+    Common::Singleton<GameControllers>::Instance()->TryOpenSDLControllers();
     return ORBIS_OK;
 }
 
@@ -331,19 +358,28 @@ int PS4_SYSV_ABI scePadOpen(Libraries::UserService::OrbisUserServiceUserId userI
         return ORBIS_PAD_ERROR_INVALID_ARG;
     }
     auto u = UserManagement.GetUserByID(userId);
-    if (!u) {
+    s32 controller_slot = -1;
+    if (u) {
+        controller_slot = u->player_index - 1;
+    } else {
+        for (s32 i = 0; i < 4; ++i) {
+            if (controllers[i] != nullptr && controllers[i]->user_id == userId) {
+                controller_slot = i;
+                break;
+            }
+        }
+    }
+    if (controller_slot < 0) {
         return ORBIS_DEVICE_SERVICE_ERROR_USER_NOT_LOGIN;
     }
     s32 new_handle = pad_handle_counter++;
     pad_handle_map[{userId, type, index}] = new_handle;
 
     handle_to_controller_map[new_handle] =
-        controllers[type == (EmulatorSettings.IsUsingSpecialPad() ? 2 : 0)
-                        ? UserManagement.GetUserByID(userId)->player_index - 1
-                        : 4];
+        controllers[type == (EmulatorSettings.IsUsingSpecialPad() ? 2 : 0) ? controller_slot : 4];
     LOG_INFO(Lib_Pad,
              "called user_id = {}, type = {}, index = {}, player index = {}, out handle = {}",
-             userId, type, index, u->player_index, new_handle);
+             userId, type, index, controller_slot + 1, new_handle);
     scePadResetLightBar(new_handle);
     scePadResetOrientation(new_handle);
     return new_handle;

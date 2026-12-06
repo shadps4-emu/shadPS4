@@ -6,9 +6,11 @@
 #include "common/elf_info.h"
 #include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
+#include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/memory.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
+#include "core/memory/dynlib.h"
 #include "core/memory/kernel.h"
 #include "core/tls.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
@@ -29,6 +31,7 @@ MemoryManager::MemoryManager()
     vm_map.Init(impl.GetUsableRegions(), sdk_version);
     flex_pool.Init(ORBIS_KERNEL_TOTAL_MEM, 8_GB - ORBIS_KERNEL_TOTAL_MEM);
     budget.mlock_limit.fill(ORBIS_KERNEL_FLEXIBLE_MEMORY_SIZE);
+    budget.mlock_limit[static_cast<u8>(BudgetPtype::System)] = flex_pool.GetTotalSize();
 }
 
 MemoryManager::~MemoryManager() = default;
@@ -70,6 +73,7 @@ void MemoryManager::SetupMemoryRegions(u64 flexible_size, bool use_extended_mem1
     // Initialize dmem and flexible allocators to match limits
     dmem.Init(total_direct_size);
     budget.mlock_limit.fill(total_flexible_size);
+    budget.mlock_limit[static_cast<u8>(BudgetPtype::System)] = flex_pool.GetTotalSize();
 
     LOG_INFO(Kernel_Vmm, "Configured memory regions: flexible size = {:#x}, direct size = {:#x}",
              total_flexible_size, total_direct_size);
@@ -165,6 +169,92 @@ s32 MemoryManager::PoolUnmap(VAddr virtual_addr, u64 size) {
     return ORBIS_OK;
 }
 
+s32 MemoryManager::PoolMove(VAddr dest_addr, VAddr src_addr, u64 size) {
+    if (!Common::Is64KBAligned(dest_addr | src_addr | size)) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+    if (size == 0) {
+        return ORBIS_OK;
+    }
+    if (dest_addr + size < dest_addr || src_addr + size < src_addr ||
+        (dest_addr < src_addr + size && src_addr < dest_addr + size)) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+
+    std::shared_lock lk{vm_map.lock};
+
+    auto [src_entry, src_found] = vm_map.LookupEntryReadOnly(src_addr);
+    auto [dst_entry, dst_found] = vm_map.LookupEntryReadOnly(dest_addr);
+    if (!src_found || !src_entry->IsBlockpool() || src_addr + size > src_entry->end || !dst_found ||
+        !dst_entry->IsBlockpool() || dest_addr + size > dst_entry->end) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+
+    return blockpool.Move(*dst_entry, dest_addr, *src_entry, src_addr, size);
+}
+
+s32 MemoryManager::Mincore(VAddr addr, u64 len, u8* vec) {
+    const VAddr start = Common::AlignDownPow2(addr, PAGE_SIZE);
+    const VAddr end = Common::AlignUpPow2(addr + len, PAGE_SIZE);
+    if (end <= start) {
+        return ORBIS_KERNEL_ERROR_ENOMEM;
+    }
+
+    std::shared_lock lk{vm_map.lock};
+    for (VAddr cur = start; cur < end;) {
+        auto [entry, found] = vm_map.LookupEntryReadOnly(cur);
+        if (!found || entry->start > cur || entry->end <= cur) {
+            return ORBIS_KERNEL_ERROR_ENOMEM;
+        }
+        cur = std::min(end, entry->end);
+    }
+
+    constexpr u8 InCoreBits = 0x1f;
+    size_t idx = 0;
+    for (VAddr cur = start; cur < end;) {
+        auto [entry, found] = vm_map.LookupEntryReadOnly(cur);
+        const VAddr seg_end = std::min(end, entry->end);
+        const bool is_blockpool = entry->IsBlockpool();
+        const bool has_object = entry->object != nullptr;
+        for (VAddr page = cur; page < seg_end; page += PAGE_SIZE, ++idx) {
+            if (!has_object) {
+                vec[idx] = 0;
+            } else if (is_blockpool) {
+                const u64 blk = Blockpool::ToBlocks(page - entry->start);
+                vec[idx] = entry->object->blockpool.blocks[blk].valid ? InCoreBits : 0;
+            } else {
+                vec[idx] = InCoreBits;
+            }
+        }
+        cur = seg_end;
+    }
+
+    return ORBIS_OK;
+}
+
+s32 MemoryManager::SyncMemory(VAddr addr, u64 len, s32 flags) {
+    const VAddr start = Common::AlignDownPow2(addr, PAGE_SIZE);
+    const VAddr end = Common::AlignUpPow2(addr + len, PAGE_SIZE);
+    if (end <= start) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+
+    constexpr s32 MsInvalidate = 0x2;
+    std::shared_lock lk{vm_map.lock};
+    for (VAddr cur = start; cur < end;) {
+        auto [entry, found] = vm_map.LookupEntryReadOnly(cur);
+        if (!found || entry->start > cur || entry->end <= cur) {
+            return ORBIS_KERNEL_ERROR_ENOMEM;
+        }
+        if ((flags & MsInvalidate) != 0) {
+            return ORBIS_KERNEL_ERROR_EBUSY;
+        }
+        cur = std::min(end, entry->end);
+    }
+
+    return ORBIS_OK;
+}
+
 s32 MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryMapFlags flags,
                              s32 fd, u64 offset, std::string_view name) {
     if (True(flags & MemoryMapFlags::Sanitizer) && !EmulatorSettings.IsDevKit()) {
@@ -219,13 +309,18 @@ s32 MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryM
     std::shared_ptr<VmObject> object = nullptr;
     std::unique_lock<std::mutex> vnode_lock;
 
+    const auto* proc = Core::TryCurProc();
+    const bool is_system_proc =
+        proc != nullptr &&
+        proc->process_type == Libraries::Kernel::ORBIS_KERNEL_PROCESS_TYPE_SYSTEM;
+
     if (True(flags & MemoryMapFlags::Void)) {
         prot = MemoryProt::NoAccess;
         max_prot = MemoryProt::NoAccess;
     } else if (True(flags & MemoryMapFlags::Anon)) {
         max_prot = MemoryProt::All;
         const BudgetPtype budget_ptype =
-            True(flags & (MemoryMapFlags::System | MemoryMapFlags::Sanitizer))
+            (is_system_proc || True(flags & (MemoryMapFlags::System | MemoryMapFlags::Sanitizer)))
                 ? BudgetPtype::System
                 : BudgetPtype::BigApp;
         object = std::make_shared<VmObject>();
@@ -282,7 +377,8 @@ s32 MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryM
             if (!object) {
                 object = std::make_shared<VmObject>();
                 object->type = VmObjectType::Vnode;
-                object->budget_ptype = is_app_file ? BudgetPtype::BigApp : BudgetPtype::Invalid;
+                object->budget_ptype =
+                    (is_app_file && !is_system_proc) ? BudgetPtype::BigApp : BudgetPtype::Invalid;
                 vnode_object = object;
             }
             object->ExtendSize(offset + size);
@@ -329,6 +425,10 @@ s32 MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryM
             flex_pool.Free(object->anon.backing);
         }
         return ret;
+    }
+
+    if (object && object->type == VmObjectType::Vnode) {
+        object->vnode.file = nullptr;
     }
 
     if (True(flags & MemoryMapFlags::Shared)) {

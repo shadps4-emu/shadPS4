@@ -420,6 +420,13 @@ void WindowSDL::OnGamepadEvent(const SDL_Event* event) {
             OrbisPadButtonDataOffset::TouchPad, input_down);
         return;
     }
+    if ((event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
+         event->type == SDL_EVENT_GAMEPAD_BUTTON_UP) &&
+        event->gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) {
+        controllers[controllers.GetGamepadIndexFromJoystickId(event->gbutton.which)]->Button(
+            OrbisPadButtonDataOffset::PS, input_down);
+        return;
+    }
 
     u8 gamepad;
 

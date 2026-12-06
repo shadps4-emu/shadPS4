@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <array>
+#include <mutex>
 #include <fmt/format.h>
 #include "common/assert.h"
 #include "common/elf_info.h"
@@ -53,7 +56,7 @@ s32 PS4_SYSV_ABI sceVideoOutAddFlipEvent(Kernel::OrbisKernelEqueue eq, s32 handl
     }
 
     Kernel::EqueueEvent event{};
-    event.event.ident = static_cast<u64>(OrbisVideoOutInternalEventId::Flip);
+    event.event.ident = MakeVideoOutEventIdent(OrbisVideoOutInternalEventId::Flip, handle);
     event.event.filter = Kernel::OrbisKernelEvent::Filter::VideoOut;
     event.event.flags = Kernel::OrbisKernelEvent::Flags::Add;
     event.event.udata = udata;
@@ -76,9 +79,64 @@ s32 PS4_SYSV_ABI sceVideoOutDeleteFlipEvent(Kernel::OrbisKernelEqueue eq, s32 ha
     if (equeue == nullptr) {
         return ORBIS_VIDEO_OUT_ERROR_INVALID_EVENT_QUEUE;
     }
-    equeue->RemoveEvent(handle, Kernel::OrbisKernelEvent::Filter::VideoOut);
-    port->flip_events.erase(find(port->flip_events.begin(), port->flip_events.end(), eq));
+    equeue->RemoveEvent(MakeVideoOutEventIdent(OrbisVideoOutInternalEventId::Flip, handle),
+                        Kernel::OrbisKernelEvent::Filter::VideoOut);
+    std::erase(port->flip_events, eq);
     return ORBIS_OK;
+}
+
+static s32 AddVideoOutEventToMainPort(Kernel::OrbisKernelEqueue eq,
+                                      OrbisVideoOutInternalEventId internal_id, void* udata,
+                                      std::vector<Kernel::OrbisKernelEqueue>* tracked_list) {
+    auto* port = driver->GetPort(1);
+    if (port == nullptr) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_HANDLE;
+    }
+
+    auto equeue = Kernel::GetEqueue(eq);
+    if (equeue == nullptr) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_EVENT_QUEUE;
+    }
+
+    Kernel::EqueueEvent event{};
+    event.event.ident = MakeVideoOutEventIdent(internal_id, port->handle);
+    event.event.filter = Kernel::OrbisKernelEvent::Filter::VideoOut;
+    event.event.flags = Kernel::OrbisKernelEvent::Flags::Add;
+    event.event.udata = udata;
+    event.event.fflags = 0;
+    event.event.data = 0;
+    event.data = port;
+    equeue->AddEvent(event);
+
+    if (tracked_list != nullptr) {
+        tracked_list->push_back(eq);
+    }
+    return ORBIS_OK;
+}
+
+s32 PS4_SYSV_ABI sceVideoOutSysAddVblankEvent(Kernel::OrbisKernelEqueue eq, s32 busType,
+                                              void* udata) {
+    // From libSceVideoOut.sprx: validates busType in {0, 2}, maps busType 2 -> main port.
+    if (busType != 0 && busType != 2) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_VALUE;
+    }
+    LOG_INFO(Lib_VideoOut, "called, busType = {}", busType);
+    auto* port = driver->GetPort(1);
+    if (port == nullptr) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_HANDLE;
+    }
+    std::scoped_lock lock{port->vo_mutex};
+    return AddVideoOutEventToMainPort(eq, OrbisVideoOutInternalEventId::Vblank, udata,
+                                      &port->vblank_events);
+}
+
+s32 PS4_SYSV_ABI sceVideoOutSysAddSetModeEvent(Kernel::OrbisKernelEqueue eq, s32 busType,
+                                               void* udata) {
+    if (busType != 0 && busType != 2) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_VALUE;
+    }
+    LOG_INFO(Lib_VideoOut, "called, busType = {}", busType);
+    return AddVideoOutEventToMainPort(eq, OrbisVideoOutInternalEventId::SetMode, udata, nullptr);
 }
 
 s32 PS4_SYSV_ABI sceVideoOutAddVblankEvent(Kernel::OrbisKernelEqueue eq, s32 handle, void* udata) {
@@ -95,7 +153,7 @@ s32 PS4_SYSV_ABI sceVideoOutAddVblankEvent(Kernel::OrbisKernelEqueue eq, s32 han
     }
 
     Kernel::EqueueEvent event{};
-    event.event.ident = static_cast<u64>(OrbisVideoOutInternalEventId::Vblank);
+    event.event.ident = MakeVideoOutEventIdent(OrbisVideoOutInternalEventId::Vblank, handle);
     event.event.filter = Kernel::OrbisKernelEvent::Filter::VideoOut;
     event.event.flags = Kernel::OrbisKernelEvent::Flags::Add;
     event.event.udata = udata;
@@ -118,8 +176,9 @@ s32 PS4_SYSV_ABI sceVideoOutDeleteVblankEvent(Kernel::OrbisKernelEqueue eq, s32 
     if (equeue == nullptr) {
         return ORBIS_VIDEO_OUT_ERROR_INVALID_EVENT_QUEUE;
     }
-    equeue->RemoveEvent(handle, Kernel::OrbisKernelEvent::Filter::VideoOut);
-    port->vblank_events.erase(find(port->vblank_events.begin(), port->vblank_events.end(), eq));
+    equeue->RemoveEvent(MakeVideoOutEventIdent(OrbisVideoOutInternalEventId::Vblank, handle),
+                        Kernel::OrbisKernelEvent::Filter::VideoOut);
+    std::erase(port->vblank_events, eq);
     return ORBIS_OK;
 }
 
@@ -193,8 +252,9 @@ s32 PS4_SYSV_ABI sceVideoOutGetEventId(const Kernel::OrbisKernelEvent* ev) {
         return ORBIS_VIDEO_OUT_ERROR_INVALID_EVENT;
     }
 
-    OrbisVideoOutInternalEventId internal_event_id =
-        static_cast<OrbisVideoOutInternalEventId>(ev->ident);
+    const u16 raw_id = static_cast<u16>(ev->ident >> 48);
+    const auto internal_event_id =
+        static_cast<OrbisVideoOutInternalEventId>(raw_id != 0 ? raw_id : ev->ident);
     switch (internal_event_id) {
     case OrbisVideoOutInternalEventId::Flip:
         return static_cast<s32>(OrbisVideoOutEventId::Flip);
@@ -221,11 +281,14 @@ s32 PS4_SYSV_ABI sceVideoOutGetEventData(const Kernel::OrbisKernelEvent* ev, s64
         return ORBIS_VIDEO_OUT_ERROR_INVALID_EVENT;
     }
 
-    auto event_data = ev->data >> 0x10;
-    if (ev->ident != static_cast<s32>(OrbisVideoOutInternalEventId::Flip) || ev->data >= 0) {
+    const u16 raw_id = static_cast<u16>(ev->ident >> 48);
+    const auto internal_id =
+        static_cast<OrbisVideoOutInternalEventId>(raw_id != 0 ? raw_id : ev->ident);
+    const auto event_data = ev->data >> 0x10;
+    if (internal_id != OrbisVideoOutInternalEventId::Flip || static_cast<s64>(ev->data) >= 0) {
         *data = event_data;
     } else {
-        *data = event_data | 0xffff000000000000;
+        *data = event_data | 0xffff000000000000ULL;
     }
     return ORBIS_OK;
 }
@@ -238,8 +301,7 @@ s32 PS4_SYSV_ABI sceVideoOutGetEventCount(const Kernel::OrbisKernelEvent* ev) {
         return ORBIS_VIDEO_OUT_ERROR_INVALID_EVENT;
     }
 
-    auto event_data = static_cast<OrbisVideoOutEventData>(ev->data);
-    return event_data.count;
+    return static_cast<s32>((ev->data >> 12) & 0xf);
 }
 
 s32 PS4_SYSV_ABI sceVideoOutGetFlipStatus(s32 handle, FlipStatus* status) {
@@ -285,11 +347,46 @@ s32 PS4_SYSV_ABI sceVideoOutGetVblankStatus(int handle, SceVideoOutVblankStatus*
     return ORBIS_OK;
 }
 
+s32 PS4_SYSV_ABI sceVideoOutSysGetVblankStatus(s32 busType, SceVideoOutVblankStatus* status) {
+    if (status == nullptr) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_ADDRESS;
+    }
+    if (busType != 0 && busType != 2) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_VALUE;
+    }
+    auto* port = driver->GetPort(1);
+    if (port == nullptr) {
+        return ORBIS_VIDEO_OUT_ERROR_FATAL;
+    }
+
+    std::unique_lock lock{port->vo_mutex};
+    *status = port->vblank_status;
+    return ORBIS_OK;
+}
+
 s32 PS4_SYSV_ABI sceVideoOutGetResolutionStatus(s32 handle, SceVideoOutResolutionStatus* status) {
     LOG_INFO(Lib_VideoOut, "called");
     auto* port = driver->GetPort(handle);
     if (!port || !port->is_open) {
         return ORBIS_VIDEO_OUT_ERROR_INVALID_HANDLE;
+    }
+
+    *status = port->resolution;
+    return ORBIS_OK;
+}
+
+s32 PS4_SYSV_ABI sceVideoOutSysGetResolutionStatus(s32 busType,
+                                                   SceVideoOutResolutionStatus* status) {
+    if (status == nullptr) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_ADDRESS;
+    }
+    if (busType != 0 && busType != 2) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_VALUE;
+    }
+    LOG_INFO(Lib_VideoOut, "called, busType = {}", busType);
+    auto* port = driver->GetPort(1);
+    if (port == nullptr) {
+        return ORBIS_VIDEO_OUT_ERROR_FATAL;
     }
 
     *status = port->resolution;
@@ -465,6 +562,107 @@ s32 PS4_SYSV_ABI sceVideoOutSetWindowModeMargins(s32 handle, s32 top, s32 bottom
     return ORBIS_OK;
 }
 
+s32 PS4_SYSV_ABI sceVideoOutGetVideoOutModeByBusSpecifier_(s32 busType, s32 unk1, s32 unk2,
+                                                           void* modeOut, u64 unk3, u64 unk4,
+                                                           u64 modeSize) {
+    if (modeOut == nullptr) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_ADDRESS;
+    }
+    if (busType != 0xff || unk1 != 0 || unk2 != 0 || unk3 != 0 || unk4 != 0 ||
+        (modeSize | 8) != 0x28) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_VALUE;
+    }
+
+    std::memset(modeOut, 0, modeSize);
+    auto* mode = static_cast<Mode*>(modeOut);
+    mode->size = sizeof(Mode);
+    mode->refresh_rate = SCE_VIDEO_OUT_REFRESH_RATE_59_94HZ;
+    if (auto* port = driver->GetPort(1)) {
+        mode->resolution = (static_cast<u64>(port->resolution.full_width) << 32) |
+                           static_cast<u32>(port->resolution.full_height);
+    }
+    return ORBIS_OK;
+}
+
+namespace {
+
+struct CompositorSlotEntry {
+    VAddr address{};
+    BufferAttribute attrib{};
+    s32 group_index{-1};
+};
+
+std::mutex g_compositor_vo_mutex;
+std::array<CompositorSlotEntry, MaxDisplayBufferGroups> g_compositor_slots{};
+u32 g_compositor_next_slot = 0;
+
+bool SameAttribute(const BufferAttribute& a, const BufferAttribute& b) {
+    return a.pixel_format == b.pixel_format && a.tiling_mode == b.tiling_mode &&
+           a.width == b.width && a.height == b.height && a.pitch_in_pixel == b.pitch_in_pixel &&
+           a.aspect_ratio == b.aspect_ratio && a.option == b.option;
+}
+
+} // namespace
+
+void EnsureCompositorPortOpen() {
+    auto* port = driver->GetPort(1);
+    if (port != nullptr && !port->is_open) {
+        driver->Open(nullptr);
+    }
+}
+
+void SubmitCompositorFlip(VAddr address, const BufferAttribute& attribute, s64 flip_arg) {
+    if (address == 0) {
+        return;
+    }
+    EnsureCompositorPortOpen();
+    auto* port = driver->GetPort(1);
+    if (port == nullptr || !port->is_open) {
+        return;
+    }
+
+    s32 slot_to_flip = -1;
+    {
+        std::scoped_lock lk{g_compositor_vo_mutex};
+        for (u32 i = 0; i < g_compositor_slots.size(); ++i) {
+            const auto& entry = g_compositor_slots[i];
+            if (entry.group_index >= 0 && entry.address == address &&
+                SameAttribute(entry.attrib, attribute)) {
+                slot_to_flip = static_cast<s32>(i);
+                break;
+            }
+        }
+
+        if (slot_to_flip < 0) {
+            const u32 slot = g_compositor_next_slot % g_compositor_slots.size();
+            ++g_compositor_next_slot;
+            auto& entry = g_compositor_slots[slot];
+            if (entry.group_index >= 0) {
+                driver->UnregisterBuffers(port, entry.group_index);
+                entry.group_index = -1;
+            }
+            void* addr_ptr = reinterpret_cast<void*>(address);
+            const s32 group_idx =
+                driver->RegisterBuffers(port, static_cast<s32>(slot), &addr_ptr, 1, &attribute);
+            if (group_idx < 0) {
+                return;
+            }
+            entry.address = address;
+            entry.attrib = attribute;
+            entry.group_index = group_idx;
+            slot_to_flip = static_cast<s32>(slot);
+        }
+    }
+
+    {
+        std::unique_lock lock{port->port_mutex};
+        if (port->flip_status.flip_pending_num >= 8) {
+            return;
+        }
+    }
+    driver->SubmitFlip(port, slot_to_flip, flip_arg);
+}
+
 void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     driver = std::make_unique<VideoOutDriver>(EmulatorSettings.GetInternalScreenWidth(),
                                               EmulatorSettings.GetInternalScreenHeight());
@@ -480,9 +678,11 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("6kPnj51T62Y", "libSceVideoOut", 1, "libSceVideoOut",
                  sceVideoOutGetResolutionStatus);
     LIB_FUNCTION("8XGijEoThE0", "libSceVideoOut", 1, "libSceVideoOut",
-                 sceVideoOutGetResolutionStatus); // sceVideoOutSysGetResolutionStatus
+                 sceVideoOutSysGetResolutionStatus);
     LIB_FUNCTION("Ek+VR4lcJQI", "libSceVideoOut", 1, "libSceVideoOut",
-                 sceVideoOutAddVblankEvent); // sceVideoOutSysAddVblankEvent
+                 sceVideoOutSysAddVblankEvent);
+    LIB_FUNCTION("X8FN-5Nk-yE", "libSceVideoOut", 1, "libSceVideoOut",
+                 sceVideoOutSysAddSetModeEvent);
     LIB_FUNCTION("Up36PTk687E", "libSceVideoOut", 1, "libSceVideoOut", sceVideoOutOpen);
     LIB_FUNCTION("zgXifHT9ErY", "libSceVideoOut", 1, "libSceVideoOut", sceVideoOutIsFlipPending);
     LIB_FUNCTION("N5KDtkIjjJ4", "libSceVideoOut", 1, "libSceVideoOut",
@@ -491,7 +691,8 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
                  sceVideoOutGetBufferLabelAddress);
     LIB_FUNCTION("uquVH4-Du78", "libSceVideoOut", 1, "libSceVideoOut", sceVideoOutClose);
     LIB_FUNCTION("1FZBKy8HeNU", "libSceVideoOut", 1, "libSceVideoOut", sceVideoOutGetVblankStatus);
-    LIB_FUNCTION("d1AjT2uZJn0", "libSceVideoOut", 1, "libSceVideoOut", sceVideoOutGetVblankStatus);
+    LIB_FUNCTION("d1AjT2uZJn0", "libSceVideoOut", 1, "libSceVideoOut",
+                 sceVideoOutSysGetVblankStatus);
     LIB_FUNCTION("kGVLc3htQE8", "libSceVideoOut", 1, "libSceVideoOut",
                  sceVideoOutGetDeviceCapabilityInfo);
     LIB_FUNCTION("j6RaAUlaLv0", "libSceVideoOut", 1, "libSceVideoOut", sceVideoOutWaitVblank);
@@ -511,6 +712,8 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
                  sceVideoOutSetWindowModeMargins);
     LIB_FUNCTION("IOdgHlCGU-k", "libSceVideoOut", 1, "libSceVideoOut",
                  sceVideoOutSubmitChangeBufferAttribute);
+    LIB_FUNCTION("UazrNFzZPRU", "libSceVideoOut", 1, "libSceVideoOut",
+                 sceVideoOutGetVideoOutModeByBusSpecifier_);
 }
 
 } // namespace Libraries::VideoOut

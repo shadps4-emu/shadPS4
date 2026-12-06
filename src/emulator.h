@@ -8,7 +8,7 @@
 #include <thread>
 
 #include "common/singleton.h"
-#include "core/linker.h"
+#include "core/memory/dynlib.h"
 #include "input/controller.h"
 #include "sdl_window.h"
 
@@ -53,7 +53,6 @@ private:
 
     Core::MemoryManager* memory;
     Input::GameControllers* controllers;
-    Core::Linker* linker;
     std::unique_ptr<Frontend::WindowSDL> window;
     std::chrono::steady_clock::time_point start_time;
     std::jthread play_time_thread;

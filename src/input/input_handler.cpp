@@ -75,6 +75,7 @@ l3 = x
 r3 = m
 
 options = enter
+ps = home
 touchpad_center = space
 
 pad_up = up
@@ -269,6 +270,8 @@ static OrbisPadButtonDataOffset SDLGamepadToOrbisButton(u8 button) {
         return OPBDO::Circle;
     case SDL_GAMEPAD_BUTTON_START:
         return OPBDO::Options;
+    case SDL_GAMEPAD_BUTTON_GUIDE:
+        return OPBDO::PS;
     case SDL_GAMEPAD_BUTTON_TOUCHPAD:
         return OPBDO::TouchPad;
     case SDL_GAMEPAD_BUTTON_TOUCHPAD_LEFT:

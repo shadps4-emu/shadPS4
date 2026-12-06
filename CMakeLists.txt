@@ -381,6 +381,10 @@ set(KERNEL_LIB src/core/libraries/kernel/coredump/coredump.cpp
                src/core/libraries/kernel/equeue.h
                src/core/libraries/kernel/file_system.cpp
                src/core/libraries/kernel/file_system.h
+               src/core/libraries/kernel/ipc.cpp
+               src/core/libraries/kernel/ipc.h
+               src/core/libraries/kernel/ipmi.cpp
+               src/core/libraries/kernel/ipmi.h
                src/core/libraries/kernel/kernel.cpp
                src/core/libraries/kernel/kernel.h
                src/core/libraries/kernel/memory.cpp
@@ -558,6 +562,11 @@ set(VIDEOOUT_LIB src/core/libraries/videoout/buffer.h
                  src/core/libraries/videoout/video_out.cpp
                  src/core/libraries/videoout/video_out.h
                  src/core/libraries/videoout/videoout_error.h
+)
+
+set(COMPOSITE_LIB src/core/libraries/composite/composite.cpp
+                  src/core/libraries/composite/composite.h
+                  src/core/libraries/composite/composite_error.h
 )
 
 set(HLE_LIBC_INTERNAL_LIB src/core/libraries/libc_internal/libc_internal.cpp
@@ -974,8 +983,16 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/file_sys/devices/console_device.h
          src/core/file_sys/devices/deci_tty_device.cpp
          src/core/file_sys/devices/deci_tty_device.h
+         src/core/file_sys/devices/devact_device.cpp
+         src/core/file_sys/devices/devact_device.h
+         src/core/file_sys/devices/devctl_device.cpp
+         src/core/file_sys/devices/devctl_device.h
+         src/core/file_sys/devices/dipsw_device.cpp
+         src/core/file_sys/devices/dipsw_device.h
          src/core/file_sys/devices/dmem_device.cpp
          src/core/file_sys/devices/dmem_device.h
+         src/core/file_sys/devices/npdrm_device.cpp
+         src/core/file_sys/devices/npdrm_device.h
          src/core/file_sys/devices/random_device.cpp
          src/core/file_sys/devices/random_device.h
          src/core/file_sys/devices/rng_device.cpp
@@ -1032,6 +1049,7 @@ set(CORE src/core/aerolib/stubs.cpp
          ${PAD_LIB}
          ${SYSTEM_GESTURE_LIB}
          ${VIDEOOUT_LIB}
+         ${COMPOSITE_LIB}
          ${NP_LIBS}
          ${PNG_LIB}
          ${JPEG_LIB}
@@ -1054,6 +1072,13 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/memory/budget.h
          src/core/memory/dmem_map.cpp
          src/core/memory/dmem_map.h
+         src/core/memory/dynlib.cpp
+         src/core/memory/dynlib.h
+         src/core/memory/forward_list.h
+         src/core/memory/kern_dynlib.cpp
+         src/core/memory/kern_dynlib.h
+         src/core/memory/self.cpp
+         src/core/memory/self.h
          src/core/memory/kernel.cpp
          src/core/memory/kernel.h
          src/core/memory/flexible_pool.h
@@ -1066,10 +1091,6 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/debug_state.h
          src/core/debugger.cpp
          src/core/debugger.h
-         src/core/linker.cpp
-         src/core/linker.h
-         src/core/module.cpp
-         src/core/module.h
          src/core/platform.h
          src/core/signals.cpp
          src/core/signals.h

@@ -22,6 +22,7 @@
 #include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/kernel/threads/thread_state.h"
 #include "core/libraries/libs.h"
+#include "core/memory/dynlib.h"
 #include "core/memory/kernel.h"
 #include "core/signals.h"
 
@@ -42,10 +43,9 @@ extern std::array<Sigaction, 128> PosixActions;
 void _thread_cleanupspecific();
 
 using ThreadDtor = void PS4_SYSV_ABI (*)();
-static ThreadDtor ThreadDtors{};
 
 void PS4_SYSV_ABI _sceKernelSetThreadDtors(ThreadDtor dtor) {
-    ThreadDtors = dtor;
+    Core::CurProc().thread_dtor = dtor;
 }
 
 static void ExitThread() {
@@ -113,8 +113,8 @@ void PS4_SYSV_ABI posix_pthread_exit(void* status) {
             delete old;
         }
     }
-    if (ThreadDtors) {
-        (ThreadDtors)();
+    if (auto* dtor = Core::CurProc().thread_dtor) {
+        (dtor)();
     }
     ExitThread();
 }
@@ -270,6 +270,9 @@ static void* RunThread(void* arg) {
     auto* curthread = static_cast<Pthread*>(arg);
     g_curthread = curthread;
     g_curhostthread = curthread->GetHostContext();
+    if (g_curhostthread->owner_proc != nullptr) {
+        Core::SetCurProc(g_curhostthread->owner_proc);
+    }
     Common::SetCurrentThreadName(curthread->GetName().c_str());
     DebugState.AddCurrentThreadToGuestList();
     Core::InitializeTLS();
@@ -361,9 +364,12 @@ int PS4_SYSV_ABI posix_pthread_create_name_np(PthreadT* thread, const PthreadAtt
     (*thread) = new_thread;
 
     /* Create thread */
-    new_thread->GetHostContext()->native_thr =
-        std::make_unique<Core::NativeThread>(Core::NativeThread());
-    int ret = new_thread->GetHostContext()->native_thr->Create(RunThread, new_thread);
+    auto* host_ctx = new_thread->GetHostContext();
+    if (host_ctx->owner_proc == nullptr) {
+        host_ctx->owner_proc = &Core::CurProc();
+    }
+    host_ctx->native_thr = std::make_unique<Core::NativeThread>(Core::NativeThread());
+    int ret = host_ctx->native_thr->Create(RunThread, new_thread);
 
     ASSERT_MSG(ret == 0, "Failed to create thread with error {}", ret);
 
@@ -429,7 +435,7 @@ void PS4_SYSV_ABI sched_yield() {
 }
 
 int PS4_SYSV_ABI posix_getpid() {
-    return GLOBAL_PID;
+    return Core::CurProc().pid;
 }
 
 int PS4_SYSV_ABI posix_pthread_once(PthreadOnce* once_control,
@@ -581,7 +587,10 @@ int PS4_SYSV_ABI posix_pthread_getschedparam(PthreadT pthread, SchedPolicy* poli
 
 int PS4_SYSV_ABI posix_pthread_setschedparam(PthreadT pthread, SchedPolicy policy,
                                              const SchedParam* param) {
-    if (pthread == nullptr || param == nullptr) {
+    if (pthread == nullptr || param == nullptr ||
+        (policy != SchedPolicy::Fifo && policy != SchedPolicy::RoundRobin) ||
+        param->sched_priority < ORBIS_KERNEL_PRIO_FIFO_LOWEST ||
+        param->sched_priority > ORBIS_KERNEL_PRIO_FIFO_HIGHEST) {
         return POSIX_EINVAL;
     }
 
@@ -619,6 +628,9 @@ int PS4_SYSV_ABI scePthreadGetprio(PthreadT thread, int* priority) {
 }
 
 int PS4_SYSV_ABI posix_pthread_setprio(PthreadT thread, int prio) {
+    if (thread == nullptr) {
+        return POSIX_ESRCH;
+    }
     SchedParam param;
     param.sched_priority = prio;
 

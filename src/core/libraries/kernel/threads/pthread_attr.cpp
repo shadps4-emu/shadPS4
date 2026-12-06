@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <mutex>
+#include <unordered_set>
+
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/posix_error.h"
 #include "core/libraries/kernel/threads/pthread.h"
@@ -36,11 +39,25 @@ PthreadAttr PthreadAttrDefault = {
     .cpusetsize = 0,
 };
 
+std::mutex g_attr_mutex;
+std::unordered_set<PthreadAttr*> g_valid_attrs;
+
 int PS4_SYSV_ABI posix_pthread_attr_destroy(PthreadAttrT* attr) {
     if (attr == nullptr || *attr == nullptr) {
         return POSIX_EINVAL;
     }
-    delete *attr;
+    PthreadAttr* pattr = *attr;
+    {
+        std::scoped_lock lk{g_attr_mutex};
+        if (g_valid_attrs.erase(pattr) == 0) {
+            // Guests occasionally invoke pthread_attr_destroy on error paths where
+            // pthread_attr_init was skipped, leaving uninitialized stack data.
+            *attr = nullptr;
+            return POSIX_EINVAL;
+        }
+    }
+    free(pattr->cpuset);
+    delete pattr;
     *attr = nullptr;
     return 0;
 }
@@ -128,6 +145,10 @@ int PS4_SYSV_ABI posix_pthread_attr_init(PthreadAttrT* attr) {
         return POSIX_ENOMEM;
     }
     memcpy(pattr, &PthreadAttrDefault, sizeof(PthreadAttr));
+    {
+        std::scoped_lock lk{g_attr_mutex};
+        g_valid_attrs.insert(pattr);
+    }
     *attr = pattr;
     return 0;
 }

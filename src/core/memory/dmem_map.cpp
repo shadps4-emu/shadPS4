@@ -6,8 +6,10 @@
 #include "common/assert.h"
 #include "common/elf_info.h"
 #include "core/libraries/kernel/orbis_error.h"
+#include "core/libraries/kernel/threads/pthread.h"
 #include "core/memory/address_space.h"
 #include "core/memory/dmem_map.h"
+#include "core/memory/dynlib.h"
 #include "core/memory/kernel.h"
 #include "core/memory/vm_map.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
@@ -554,6 +556,60 @@ s32 DmemManager::SetDirectMemoryType(PAddr addr, u64 size, s32 mtype) {
     return ORBIS_OK;
 }
 
+s32 DmemManager::Protect(PAddr start, u64 size, s32 pid, u32 prot) {
+    if ((start & 0x8000000000003fffULL) != 0 || static_cast<s64>(size) < 0 ||
+        static_cast<s64>(DMEM_MAX_ADDRESS - start) <= static_cast<s64>(size) ||
+        static_cast<s64>(start) >= static_cast<s64>(DMEM_MAX_ADDRESS) || (size & 0x3fffULL) != 0) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+    if (size == 0) {
+        return ORBIS_OK;
+    }
+    if (pid != 0 && !Core::FindProc(pid)) {
+        return ORBIS_KERNEL_ERROR_ESRCH;
+    }
+
+    const PAddr end = start + size;
+    std::scoped_lock lock{m_mutex};
+    auto [verify_it, found] = m_tree.LookupEntry(start);
+    if (!found || verify_it == m_tree.end() || verify_it->start > start ||
+        verify_it->end <= start || verify_it->is_free || !verify_it->IsAllocated()) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+
+    PAddr cursor = start;
+    while (verify_it != m_tree.end() && cursor < end) {
+        if (verify_it->start > cursor || verify_it->end <= cursor || verify_it->is_free ||
+            !verify_it->IsAllocated()) {
+            return ORBIS_KERNEL_ERROR_EINVAL;
+        }
+        cursor = verify_it->end;
+        ++verify_it;
+    }
+    if (cursor < end) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+
+    auto [entry, _] = m_tree.LookupEntry(start);
+    if (entry->start < start) {
+        Split(entry, start);
+        ++entry;
+    }
+    auto first = entry;
+    while (entry != m_tree.end() && entry->start < end) {
+        if (entry->end > end) {
+            Split(entry, end);
+        }
+        entry->allowed_prot = prot;
+        ++entry;
+    }
+    SimplifyDmemEntry(first);
+    if (entry != m_tree.end()) {
+        SimplifyDmemEntry(entry);
+    }
+    return ORBIS_OK;
+}
+
 bool DmemManager::IsDmemBackingValid(PAddr addr, u64 size, DmemMemoryType mtype_override,
                                      MemoryProt prot, MemoryMapFlags flags, MemoryProt* max_prot) {
     std::scoped_lock lock{m_mutex};
@@ -575,8 +631,9 @@ bool DmemManager::IsDmemBackingValid(PAddr addr, u64 size, DmemMemoryType mtype_
             return false;
         }
 
-        // TODO: accumulate max_prot from ACL permissions.
-        *max_prot &= ~MemoryProt::CpuExec;
+        *max_prot &=
+            static_cast<MemoryProt>(dentry->allowed_prot & static_cast<u32>(MemoryProt::All)) &
+            ~MemoryProt::CpuExec;
 
         cursor = dentry->end;
         ++dentry;
@@ -679,6 +736,7 @@ void DmemManager::Split(Tree::iterator entry, PAddr addr) {
     new_entry->mtype = entry->mtype;
     new_entry->budget_id = entry->budget_id;
     new_entry->control_count = entry->control_count;
+    new_entry->allowed_prot = entry->allowed_prot;
     new_entry->is_free = entry->is_free;
     entry->end = addr;
     m_tree.Link(entry, new_entry);
@@ -694,7 +752,7 @@ void DmemManager::SimplifyDmemEntry(Tree::iterator entry) {
         return;
     }
 
-    if (prev->mtype != entry->mtype) {
+    if (prev->mtype != entry->mtype || prev->allowed_prot != entry->allowed_prot) {
         return;
     }
     if (prev->end != entry->start) {

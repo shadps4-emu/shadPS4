@@ -72,15 +72,16 @@ int PS4_SYSV_ABI sceRtcConvertLocalTimeToUtc(OrbisRtcTick* pTickLocal, OrbisRtcT
     if (pTickLocal == nullptr)
         return ORBIS_RTC_ERROR_INVALID_POINTER;
 
-    time_t seconds;
-    Kernel::OrbisKernelTimezone timezone;
+    time_t seconds{};
+    Kernel::OrbisTimesec st{};
 
     int convertValue = Kernel::sceKernelConvertLocaltimeToUtc(
-        (pTickLocal->tick - UNIX_EPOCH_TICKS) / 1000000, 0xffffffff, &seconds, &timezone, 0);
+        (pTickLocal->tick - UNIX_EPOCH_TICKS) / 1000000, -1, &seconds, &st, nullptr);
 
     if (convertValue >= 0) {
-        convertValue = sceRtcTickAddMinutes(pTickUtc, pTickLocal,
-                                            -(timezone.tz_minuteswest + timezone.tz_dsttime));
+        const s64 offset_minutes =
+            (static_cast<s32>(st.west_sec) + static_cast<s32>(st.dst_sec)) / 60;
+        convertValue = sceRtcTickAddMinutes(pTickUtc, pTickLocal, -offset_minutes);
     }
 
     return convertValue;
