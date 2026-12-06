@@ -11,6 +11,7 @@ namespace Common::FS {
 
 enum class PathType {
     UserDir,          // Where shadPS4 stores its data.
+    UserPartitionDir, // Guest /user partition root inside UserDir.
     LogDir,           // Where log files are stored.
     ScreenshotsDir,   // Where screenshots are stored.
     ShaderDir,        // Where shaders are stored.
@@ -33,6 +34,7 @@ enum class PathType {
 };
 
 constexpr auto PORTABLE_DIR = "user";
+constexpr auto USER_PARTITION_DIR = "user";
 
 // Sub-directories contained within a user data directory
 constexpr auto LOG_DIR = "log";
@@ -53,7 +55,7 @@ constexpr auto FONTS_DIR = "fonts";
 constexpr auto TROPHY_DIR = "trophy";
 constexpr auto HOME_DIR = "home";
 constexpr auto CUSTOM_MODULES_DIR = "custom_modules";
-constexpr auto LICENSES_DIR = "licenses";
+constexpr auto LICENSES_DIR = "license";
 
 // Filenames
 constexpr auto LOG_FILE = "shad_log.txt";
