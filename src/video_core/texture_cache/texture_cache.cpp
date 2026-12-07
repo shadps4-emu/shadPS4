@@ -1309,8 +1309,8 @@ void TextureCache::DeleteImage(ImageId image_id) {
 
     {
         std::unique_lock lk{download_images_mutex};
-        if (download_images.contains(image_id)) {
-            download_images.erase(image_id);
+        if (download_images.erase(image_id) && lazy_image_readbacks) {
+            buffer_cache.UnmarkRegionAsGpuModified(image.info.guest_address, image.info.guest_size);
         }
     }
 

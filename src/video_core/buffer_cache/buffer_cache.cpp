@@ -186,13 +186,6 @@ void BufferCache::DownloadMemory(const Buffer* arena, VAddr device_addr, u64 siz
         gpu_modified_ranges.Subtract(address, size);
     });
     if (total_size_bytes == 0) {
-        if (async) {
-            scheduler.DeferOperation([this, device_addr, size] {
-                memory_tracker->UnmarkRegionAsGpuModified(device_addr, size, false);
-            });
-        } else {
-            memory_tracker->UnmarkRegionAsGpuModified(device_addr, size, false);
-        }
         return;
     }
     const auto download =
