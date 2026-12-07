@@ -275,7 +275,11 @@ void BufferCache::MarkRegionAsGpuModified(VAddr addr, size_t size) {
 }
 
 void BufferCache::MarkImageRegionAsGpuModified(VAddr addr, size_t size) {
-    memory_tracker->MarkRegionAsGpuModified(addr, size);
+    const u64 first_block = addr >> block_shift;
+    const u64 last_block = (addr + size - 1) >> block_shift;
+    const auto* arena = GetArena(first_block, last_block);
+    EnsureResident(arena, first_block, last_block);
+    SynchronizeMemory(arena, addr, static_cast<u32>(size), true, false);
 }
 
 void BufferCache::ReadEdgeImagePages(const Image& image) {
