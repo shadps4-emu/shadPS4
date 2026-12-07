@@ -51,7 +51,7 @@ public:
 
     void SetEndTime() {
         if (timeout != 0) {
-            end_time = Libraries::Kernel::sceKernelGetProcessTime() + timeout;
+            end_time = Core::GetGuestProcessTime() + timeout;
         }
     }
 

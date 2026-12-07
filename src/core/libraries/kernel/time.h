@@ -11,8 +11,8 @@ namespace Common {
 class NativeClock;
 }
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Kernel {
@@ -78,17 +78,26 @@ u64 PS4_SYSV_ABI sceKernelGetProcessTimeCounterFrequency();
 u64 PS4_SYSV_ABI sceKernelReadTsc();
 s32 PS4_SYSV_ABI sceKernelClockGettime(u32 clock_id, OrbisKernelTimespec* tp);
 s32 PS4_SYSV_ABI sceKernelGettimezone(OrbisKernelTimezone* tz);
-s32 PS4_SYSV_ABI sceKernelConvertLocaltimeToUtc(time_t param_1, int64_t param_2, time_t* seconds,
-                                                OrbisKernelTimezone* timezone, s32* dst_seconds);
+s32 PS4_SYSV_ABI sceKernelConvertLocaltimeToUtc(time_t local_time, s32 isdst_hint, time_t* utc_time,
+                                                OrbisTimesec* st, s32* dst_seconds);
 
 s32 PS4_SYSV_ABI sceKernelConvertUtcToLocaltime(time_t time, time_t* local_time, OrbisTimesec* st,
-                                                u64* dst_sec);
+                                                s32* dst_sec);
 s32 PS4_SYSV_ABI sceKernelUsleep(u32 microseconds);
 s32 PS4_SYSV_ABI posix_clock_gettime(u32 clock_id, OrbisKernelTimespec* ts);
 s32 PS4_SYSV_ABI posix_clock_settime(s32 clock_id, OrbisKernelTimespec* tp);
 s32 PS4_SYSV_ABI posix_settimeofday(OrbisKernelTimeval* _tv, OrbisKernelTimezone* _tz);
 s32 PS4_SYSV_ABI sceKernelSettimeofday(OrbisKernelTimeval* _tv, OrbisKernelTimezone* _tz);
 
-void RegisterTime(Core::Loader::SymbolsResolver* sym);
+void RegisterTime(HleModuleDefinition& module);
 
 } // namespace Libraries::Kernel
+
+namespace Core {
+
+void InitializeGuestClock();
+u64 GetGuestProcessTime();
+u64 ReadGuestTsc();
+void SleepGuestHost(u32 microseconds);
+
+} // namespace Core

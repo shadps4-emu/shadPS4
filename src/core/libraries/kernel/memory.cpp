@@ -18,14 +18,14 @@
 #include "core/file_sys/devices/blockpool_device.h"
 #include "core/file_sys/devices/dmem_device.h"
 #include "core/file_sys/fs.h"
+#include "core/kernel/dynlib.h"
+#include "core/kernel/kernel.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/memory.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/posix_error.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
-#include "core/linker.h"
-#include "core/memory/kernel.h"
 
 namespace Libraries::Kernel {
 
@@ -63,8 +63,8 @@ static bool HasOnlyProt(s32 prot, MemoryProt allowed) {
 
 u64 PS4_SYSV_ABI sceKernelGetDirectMemorySize() {
     u64 memory_size;
-    const s32 ret = g_dmem_device->ioctl(Core::Devices::DmemDevice::GetMemorySize, &memory_size);
-    return ret == ORBIS_OK ? memory_size : 0;
+    const auto ret = g_dmem_device->ioctl(Core::Devices::DmemDevice::GetMemorySize, &memory_size);
+    return ret == Core::KernelError::Ok ? memory_size : 0;
 }
 
 s32 PS4_SYSV_ABI sceKernelEnableDmemAliasing() {
@@ -82,8 +82,9 @@ s32 PS4_SYSV_ABI sceKernelAllocateDirectMemory(PAddr search_start, PAddr search_
         .alignment = alignment,
         .memory_type = memory_type,
     };
-    const s32 ret = g_dmem_device->ioctl(Core::Devices::DmemDevice::AllocateMemory, &allocate_args);
-    if (ret == ORBIS_OK) {
+    const auto ret =
+        g_dmem_device->ioctl(Core::Devices::DmemDevice::AllocateMemory, &allocate_args);
+    if (ret == Core::KernelError::Ok) {
         *out_addr = allocate_args.search_start;
         LOG_INFO(Kernel_Vmm,
                  "search_start = {:#x}, search_end = {:#x}, size = {:#x}, "
@@ -91,7 +92,7 @@ s32 PS4_SYSV_ABI sceKernelAllocateDirectMemory(PAddr search_start, PAddr search_
                  search_start, search_end, size, alignment, memory_type,
                  allocate_args.search_start);
     }
-    return ret;
+    return ToOrbisError(ret);
 }
 
 s32 PS4_SYSV_ABI sceKernelAllocateMainDirectMemory(u64 size, u64 alignment, s32 memory_type,
@@ -106,7 +107,8 @@ s32 PS4_SYSV_ABI sceKernelCheckedReleaseDirectMemory(u64 start, u64 len) {
         .addr = start,
         .size = len,
     };
-    return g_dmem_device->ioctl(Core::Devices::DmemDevice::CheckedReleaseMemory, &release_args);
+    return ToOrbisError(
+        g_dmem_device->ioctl(Core::Devices::DmemDevice::CheckedReleaseMemory, &release_args));
 }
 
 s32 PS4_SYSV_ABI sceKernelReleaseDirectMemory(u64 start, u64 len) {
@@ -115,7 +117,8 @@ s32 PS4_SYSV_ABI sceKernelReleaseDirectMemory(u64 start, u64 len) {
         .addr = start,
         .size = len,
     };
-    return g_dmem_device->ioctl(Core::Devices::DmemDevice::ReleaseMemory, &release_args);
+    return ToOrbisError(
+        g_dmem_device->ioctl(Core::Devices::DmemDevice::ReleaseMemory, &release_args));
 }
 
 s32 PS4_SYSV_ABI sceKernelAvailableDirectMemorySize(u64 search_start, u64 search_end, u64 alignment,
@@ -128,9 +131,9 @@ s32 PS4_SYSV_ABI sceKernelAvailableDirectMemorySize(u64 search_start, u64 search
         .search_end = search_end,
         .alignment = alignment,
     };
-    const s32 ret =
+    const auto ret =
         g_dmem_device->ioctl(Core::Devices::DmemDevice::AvailableMemorySize, &available_args);
-    if (ret == ORBIS_OK) {
+    if (ret == Core::KernelError::Ok) {
         if (out_addr) {
             *out_addr = available_args.search_start;
         }
@@ -138,12 +141,12 @@ s32 PS4_SYSV_ABI sceKernelAvailableDirectMemorySize(u64 search_start, u64 search
             *out_size = available_args.out_size;
         }
     }
-    return ret;
+    return ToOrbisError(ret);
 }
 
 s32 PS4_SYSV_ABI sceKernelVirtualQuery(const void* addr, s32 flags, OrbisVirtualQueryInfo* info,
                                        u64 infoSize) {
-    const s32 ret = g_memory->VirtualQuery(std::bit_cast<VAddr>(addr), flags, info);
+    const s32 ret = ToOrbisError(g_memory->VirtualQuery(std::bit_cast<VAddr>(addr), flags, info));
     LOG_INFO(Kernel_Vmm, "called addr = {}, flags = {:#x}, ret = {:#x}", fmt::ptr(addr), flags,
              ret);
     return ret;
@@ -183,8 +186,8 @@ s32 PS4_SYSV_ABI sceKernelReserveVirtualRange(VAddr* addr, u64 len, s32 flags, u
 
     const auto map_flags = reserve_flags | Core::MapAlignment(std::countr_zero(alignment)) |
                            MemoryMapFlags::Void | MemoryMapFlags::Shared;
-    const s32 result =
-        g_memory->MapMemory(addr, len, MemoryProt::NoAccess, map_flags, -1, 0, "anon");
+    const s32 result = ToOrbisError(
+        g_memory->MapMemory(addr, len, MemoryProt::NoAccess, map_flags, -1, 0, "anon"));
     LOG_INFO(Kernel_Vmm, "out_addr = {:#x}, ret = {:#x}", *addr, result);
     return result;
 }
@@ -232,8 +235,8 @@ static s32 MapDirectMemoryImpl(s32 pool_id, VAddr* addr, u64 len, s32 prot, s32 
     map_flags |= Core::MapAlignment(alignment_bits - 1) | MemoryMapFlags::Shared;
 
     const auto mem_prot = static_cast<MemoryProt>(prot);
-    const s32 ret =
-        g_memory->MapMemory(addr, len, mem_prot, map_flags, g_dmem_fd, phys_addr, "anon");
+    const s32 ret = ToOrbisError(
+        g_memory->MapMemory(addr, len, mem_prot, map_flags, g_dmem_fd, phys_addr, "anon"));
     LOG_INFO(Kernel_Vmm, "out_addr = {:#x}, ret = {:#x}", *addr, ret);
     return ret;
 }
@@ -328,8 +331,8 @@ s32 PS4_SYSV_ABI sceKernelMapDirectMemory2(VAddr* addr, u64 len, s32 type, s32 p
     }
     const auto mem_type = static_cast<Core::DmemMemoryType>(type);
     const u32 alignment_shift = alignment != 0 ? std::countr_zero(alignment) : 0;
-    const s32 ret = g_memory->MapDirectMemory(addr, len, mem_type, mem_prot, map_flags, phys_addr,
-                                              alignment_shift);
+    const s32 ret = ToOrbisError(g_memory->MapDirectMemory(addr, len, mem_type, mem_prot, map_flags,
+                                                           phys_addr, alignment_shift));
     if (ret == ORBIS_OK) {
         LOG_INFO(Kernel_Vmm, "out_addr = {:#x}", *addr);
     }
@@ -372,7 +375,7 @@ s32 PS4_SYSV_ABI sceKernelMapNamedSystemFlexibleMemory(VAddr* addr, u64 len, s32
 
     const auto mem_prot = static_cast<MemoryProt>(prot);
     map_flags |= MemoryMapFlags::Anon | MemoryMapFlags::System;
-    const u32 ret = g_memory->MapMemory(addr, len, mem_prot, map_flags, -1, 0, name);
+    const s32 ret = ToOrbisError(g_memory->MapMemory(addr, len, mem_prot, map_flags, -1, 0, name));
     LOG_INFO(Kernel_Vmm, "out_addr = {:#x}, ret = {:#x}", *addr, ret);
     return ret;
 }
@@ -409,7 +412,7 @@ s32 PS4_SYSV_ABI sceKernelMapNamedFlexibleMemory(VAddr* addr, u64 len, s32 prot,
 
     const auto mem_prot = static_cast<MemoryProt>(prot);
     const auto map_flags = flexible_flags | MemoryMapFlags::Anon;
-    const u32 ret = g_memory->MapMemory(addr, len, mem_prot, map_flags, -1, 0, name);
+    const s32 ret = ToOrbisError(g_memory->MapMemory(addr, len, mem_prot, map_flags, -1, 0, name));
     LOG_INFO(Kernel_Vmm, "out_addr = {:#x}, ret = {:#x}", *addr, ret);
     return ret;
 }
@@ -420,13 +423,13 @@ s32 PS4_SYSV_ABI sceKernelMapFlexibleMemory(VAddr* addr, u64 len, s32 prot, s32 
 
 s32 PS4_SYSV_ABI sceKernelQueryMemoryProtection(void* addr, VAddr* start, VAddr* end, u32* prot) {
     LOG_INFO(Kernel_Vmm, "called, addr = {:#x}", VAddr(addr));
-    return g_memory->QueryProtection(std::bit_cast<VAddr>(addr), start, end, prot);
+    return ToOrbisError(g_memory->QueryProtection(std::bit_cast<VAddr>(addr), start, end, prot));
 }
 
 s32 PS4_SYSV_ABI sceKernelMprotect(VAddr addr, u64 size, s32 prot) {
     LOG_INFO(Kernel_Vmm, "called addr = {:#x}, size = {:#x}, prot = {:#x}", addr, size, prot);
     const auto mem_prot = static_cast<MemoryProt>(prot);
-    return g_memory->Protect(addr, size, mem_prot);
+    return ToOrbisError(g_memory->Protect(addr, size, mem_prot));
 }
 
 s32 PS4_SYSV_ABI posix_mprotect(VAddr addr, u64 size, s32 prot) {
@@ -442,7 +445,7 @@ s32 PS4_SYSV_ABI sceKernelMtypeprotect(VAddr addr, u64 size, s32 mtype, s32 prot
     LOG_INFO(Kernel_Vmm, "called addr = {:#x}, size = {:#x}, prot = {:#x}", addr, size, prot);
     const auto mem_prot = static_cast<MemoryProt>(prot);
     const auto mem_type = static_cast<Core::DmemMemoryType>(mtype);
-    return g_memory->ProtectType(addr, size, mem_type, mem_prot);
+    return ToOrbisError(g_memory->ProtectType(addr, size, mem_type, mem_prot));
 }
 
 s32 PS4_SYSV_ABI sceKernelDirectMemoryQuery(PAddr addr, s32 flags, OrbisQueryInfo* query_info,
@@ -455,7 +458,7 @@ s32 PS4_SYSV_ABI sceKernelDirectMemoryQuery(PAddr addr, s32 flags, OrbisQueryInf
         .query_info = query_info,
         .info_size = info_size,
     };
-    return g_dmem_device->ioctl(Core::Devices::DmemDevice::MemoryQuery, &query_args);
+    return ToOrbisError(g_dmem_device->ioctl(Core::Devices::DmemDevice::MemoryQuery, &query_args));
 }
 
 s32 PS4_SYSV_ABI sceKernelAvailableFlexibleMemorySize(u64* out_size) {
@@ -465,8 +468,8 @@ s32 PS4_SYSV_ABI sceKernelAvailableFlexibleMemorySize(u64* out_size) {
 }
 
 void PS4_SYSV_ABI _sceKernelRtldSetApplicationHeapAPI(void* func[]) {
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
-    linker->SetHeapAPI(func);
+    auto& dl = Core::CurProc().p_dynlib;
+    dl.SetHeapApi(func);
 }
 
 s32 PS4_SYSV_ABI sceKernelGetDirectMemoryType(u64 addr, s32* out_memory_type, VAddr* out_start,
@@ -475,13 +478,13 @@ s32 PS4_SYSV_ABI sceKernelGetDirectMemoryType(u64 addr, s32* out_memory_type, VA
     auto type_args = Core::Devices::DmemDevice::GetMemoryTypeArgs{
         .addr = addr,
     };
-    const s32 ret = g_dmem_device->ioctl(Core::Devices::DmemDevice::GetMemoryType, &type_args);
-    if (ret == ORBIS_OK) {
+    const auto ret = g_dmem_device->ioctl(Core::Devices::DmemDevice::GetMemoryType, &type_args);
+    if (ret == Core::KernelError::Ok) {
         *out_memory_type = type_args.mtype;
         *out_start = type_args.out_start;
         *out_end = type_args.out_end;
     }
-    return ret;
+    return ToOrbisError(ret);
 }
 
 s32 PS4_SYSV_ABI sceKernelIsStack(VAddr addr, VAddr* out_start, VAddr* out_end) {
@@ -489,9 +492,9 @@ s32 PS4_SYSV_ABI sceKernelIsStack(VAddr addr, VAddr* out_start, VAddr* out_end) 
 
     VAddr start, end;
     Core::VmEntryFlags eflags;
-    if (s32 ret = g_memory->QueryProtection(addr, &start, &end, nullptr, &eflags);
-        ret != ORBIS_OK) {
-        return ret;
+    if (const auto ret = g_memory->QueryProtection(addr, &start, &end, nullptr, &eflags);
+        ret != Core::KernelError::Ok) {
+        return ToOrbisError(ret);
     }
 
     if (False(eflags & (Core::VmEntryFlags::GrowsDown | Core::VmEntryFlags::GrowsUp))) {
@@ -608,16 +611,16 @@ s32 PS4_SYSV_ABI sceKernelMemoryPoolExpand(u64 search_start, u64 search_end, u64
         .flags =
             alignment ? static_cast<u32>(Core::MapAlignment(std::bit_width(alignment) - 1)) : 0,
     };
-    const s32 ret =
+    const auto ret =
         g_blockpool_device->ioctl(Core::Devices::BlockpoolDevice::PoolExpand, &expand_args);
-    if (ret == ORBIS_OK) {
+    if (ret == Core::KernelError::Ok) {
         *phys_addr_out = expand_args.start;
         LOG_INFO(Kernel_Vmm,
                  "search_start = {:#x}, search_end = {:#x}, len = {:#x}, alignment = {:#x}, "
                  "out_addr = {:#x}",
                  search_start, search_end, size, alignment, expand_args.start);
     }
-    return ret;
+    return ToOrbisError(ret);
 }
 
 s32 PS4_SYSV_ABI sceKernelMemoryPoolReserve(VAddr addr_in, u64 size, u64 alignment, s32 flags,
@@ -637,9 +640,9 @@ s32 PS4_SYSV_ABI sceKernelMemoryPoolReserve(VAddr addr_in, u64 size, u64 alignme
         map_flags |= Core::MapAlignment(std::bit_width(alignment) - 1);
     }
 
-    const auto ret =
+    const s32 ret = ToOrbisError(
         g_memory->MapMemory(&addr_in, size, MemoryProt::CpuReadWrite | MemoryProt::GpuReadWrite,
-                            map_flags, g_blockpool_fd, 0, "anon");
+                            map_flags, g_blockpool_fd, 0, "anon"));
     if (ret == ORBIS_OK) {
         *addr_out = addr_in;
     }
@@ -651,12 +654,12 @@ s32 PS4_SYSV_ABI sceKernelMemoryPoolCommit(VAddr addr, u64 len, s32 type, s32 pr
     LOG_INFO(Kernel_Vmm, "addr = {:#x}, len = {:#x}, type = {:#x}, prot = {:#x}, flags = {:#x}",
              addr, len, type, prot, flags);
     const auto mem_prot = static_cast<MemoryProt>(prot);
-    return g_memory->PoolMap(addr, len, mem_prot, type);
+    return ToOrbisError(g_memory->PoolMap(addr, len, mem_prot, type));
 }
 
 s32 PS4_SYSV_ABI sceKernelMemoryPoolDecommit(VAddr addr, u64 len, s32 flags) {
     LOG_INFO(Kernel_Vmm, "addr = {:#x}, len = {:#x}, flags = {:#x}", addr, len, flags);
-    return g_memory->PoolUnmap(addr, len);
+    return ToOrbisError(g_memory->PoolUnmap(addr, len));
 }
 
 s32 PS4_SYSV_ABI sceKernelMemoryPoolBatch(const OrbisKernelMemoryPoolBatchEntry* entries, s32 count,
@@ -715,13 +718,13 @@ s32 PS4_SYSV_ABI sceKernelMemoryPoolBatch(const OrbisKernelMemoryPoolBatchEntry*
 s32 PS4_SYSV_ABI sceKernelMemoryPoolGetBlockStats(OrbisKernelMemoryPoolBlockStats* out_stats,
                                                   u64 size) {
     OrbisKernelMemoryPoolBlockStats stats;
-    const s32 ret =
+    const auto ret =
         g_blockpool_device->ioctl(Core::Devices::BlockpoolDevice::GetBlockStats, &stats);
-    if (ret == ORBIS_OK) {
+    if (ret == Core::KernelError::Ok) {
         std::memcpy(out_stats, &stats,
                     std::min<u64>(size, sizeof(OrbisKernelMemoryPoolBlockStats)));
     }
-    return ret;
+    return ToOrbisError(ret);
 }
 
 VAddr PS4_SYSV_ABI posix_mmap(VAddr addr, u64 len, s32 prot, s32 flags, s32 fd, s64 phys_addr) {
@@ -738,13 +741,13 @@ VAddr PS4_SYSV_ABI posix_mmap(VAddr addr, u64 len, s32 prot, s32 flags, s32 fd, 
 
     const auto mem_prot = static_cast<MemoryProt>(prot);
     const auto mem_flags = static_cast<MemoryMapFlags>(flags);
-    const s32 result = g_memory->MapMemory(&addr, len, mem_prot, mem_flags, fd, phys_addr, "anon");
-    LOG_INFO(Kernel_Vmm, "out_addr = {:#x}, ret = {:#x}", addr, result);
+    const auto result = g_memory->MapMemory(&addr, len, mem_prot, mem_flags, fd, phys_addr, "anon");
+    LOG_INFO(Kernel_Vmm, "out_addr = {:#x}, ret = {}", addr, result);
 
-    if (result != ORBIS_OK) {
+    if (result != Core::KernelError::Ok) {
         // If the memory mappings fail, mmap sets errno to the appropriate error code,
         // then returns (void*)-1;
-        ErrSceToPosix(result);
+        *__Error() = Core::ToErrno(result);
         return -1;
     }
 
@@ -780,7 +783,7 @@ s32 PS4_SYSV_ABI sceKernelMunmap(VAddr addr, u64 len) {
     if (len == 0) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
-    return g_memory->UnmapMemory(addr, len);
+    return ToOrbisError(g_memory->UnmapMemory(addr, len));
 }
 
 s32 PS4_SYSV_ABI posix_munmap(VAddr addr, u64 len) {
@@ -906,7 +909,11 @@ s32 PS4_SYSV_ABI sceKernelGetPrtAperture(s32 id, VAddr* address, u64* size) {
     return ORBIS_OK;
 }
 
-void RegisterMemory(Core::Loader::SymbolsResolver* sym) {
+void RegisterMemory(HleModuleDefinition& module) {
+    module.AddLibrary("libkernel_dmem_aliasing2", 1, "libkernel");
+    module.AddLibrary("libkernel", 1, "libkernel");
+    module.AddLibrary("libkernel_avlfmem", 1, "libkernel");
+    module.AddLibrary("libScePosix", 1, "libkernel");
     ASSERT_MSG(sceKernelGetCompiledSdkVersion(&g_sdk_version) == ORBIS_OK,
                "Failed to get compiled SDK verision.");
 
@@ -928,72 +935,76 @@ void RegisterMemory(Core::Loader::SymbolsResolver* sym) {
     file->type = Core::FileSys::FileType::Blockpool;
     file->device = g_blockpool_device;
 
-    LIB_FUNCTION("usHTMoFoBTM", "libkernel_dmem_aliasing2", 1, "libkernel",
-                 sceKernelEnableDmemAliasing);
-    LIB_FUNCTION("usHTMoFoBTM", "libkernel", 1, "libkernel", sceKernelEnableDmemAliasing);
-    LIB_FUNCTION("rTXw65xmLIA", "libkernel", 1, "libkernel", sceKernelAllocateDirectMemory);
-    LIB_FUNCTION("B+vc2AO2Zrc", "libkernel", 1, "libkernel", sceKernelAllocateMainDirectMemory);
-    LIB_FUNCTION("C0f7TJcbfac", "libkernel", 1, "libkernel", sceKernelAvailableDirectMemorySize);
-    LIB_FUNCTION("hwVSPCmp5tM", "libkernel", 1, "libkernel", sceKernelCheckedReleaseDirectMemory);
-    LIB_FUNCTION("rVjRvHJ0X6c", "libkernel", 1, "libkernel", sceKernelVirtualQuery);
-    LIB_FUNCTION("7oxv3PPCumo", "libkernel", 1, "libkernel", sceKernelReserveVirtualRange);
-    LIB_FUNCTION("BC+OG5m9+bw", "libkernel", 1, "libkernel", sceKernelGetDirectMemoryType);
-    LIB_FUNCTION("pO96TwzOm5E", "libkernel", 1, "libkernel", sceKernelGetDirectMemorySize);
-    LIB_FUNCTION("yDBwVAolDgg", "libkernel", 1, "libkernel", sceKernelIsStack);
-    LIB_FUNCTION("jh+8XiK4LeE", "libkernel", 1, "libkernel", sceKernelIsAddressSanitizerEnabled);
-    LIB_FUNCTION("NcaWUxfMNIQ", "libkernel", 1, "libkernel", sceKernelMapNamedDirectMemory);
-    LIB_FUNCTION("L-Q3LEjIbgA", "libkernel", 1, "libkernel", sceKernelMapDirectMemory);
-    LIB_FUNCTION("BQQniolj9tQ", "libkernel", 1, "libkernel", sceKernelMapDirectMemory2);
-    LIB_FUNCTION("xAKAe6kFk90", "libkernel", 1, "libkernel", sceKernelInternalMapDirectMemory);
-    LIB_FUNCTION("0ttVHjPWLsE", "libkernel", 1, "libkernel", sceKernelInternalMapNamedDirectMemory);
-    LIB_FUNCTION("WFcfL2lzido", "libkernel", 1, "libkernel", sceKernelQueryMemoryProtection);
-    LIB_FUNCTION("BHouLQzh0X0", "libkernel", 1, "libkernel", sceKernelDirectMemoryQuery);
-    LIB_FUNCTION("MBuItvba6z8", "libkernel", 1, "libkernel", sceKernelReleaseDirectMemory);
-    LIB_FUNCTION("PGhQHd-dzv8", "libkernel", 1, "libkernel", sceKernelMmap);
-    LIB_FUNCTION("cQke9UuBQOk", "libkernel", 1, "libkernel", sceKernelMunmap);
-    LIB_FUNCTION("mL8NDH86iQI", "libkernel", 1, "libkernel", sceKernelMapNamedFlexibleMemory);
-    LIB_FUNCTION("kc+LEEIYakc", "libkernel", 1, "libkernel", sceKernelMapNamedSystemFlexibleMemory);
-    LIB_FUNCTION("aNz11fnnzi4", "libkernel", 1, "libkernel", sceKernelAvailableFlexibleMemorySize);
-    LIB_FUNCTION("aNz11fnnzi4", "libkernel_avlfmem", 1, "libkernel",
-                 sceKernelAvailableFlexibleMemorySize);
-    LIB_FUNCTION("IWIBBdTHit4", "libkernel", 1, "libkernel", sceKernelMapFlexibleMemory);
-    LIB_FUNCTION("p5EcQeEeJAE", "libkernel", 1, "libkernel", _sceKernelRtldSetApplicationHeapAPI);
-    LIB_FUNCTION("2SKEx6bSq-4", "libkernel", 1, "libkernel", sceKernelBatchMap);
-    LIB_FUNCTION("kBJzF8x4SyE", "libkernel", 1, "libkernel", sceKernelBatchMap2);
-    LIB_FUNCTION("DGMG3JshrZU", "libkernel", 1, "libkernel", sceKernelSetVirtualRangeName);
-    LIB_FUNCTION("mkgXxsoxWHg", "libkernel", 1, "libkernel", sceKernelClearVirtualRangeName);
-    LIB_FUNCTION("n1-v6FgU7MQ", "libkernel", 1, "libkernel", sceKernelConfiguredFlexibleMemorySize);
+    auto& lib_dmem_aliasing2 = module.AddLibrary("libkernel_dmem_aliasing2", 1, "libkernel");
+    lib_dmem_aliasing2.Export<&sceKernelEnableDmemAliasing>("usHTMoFoBTM");
 
-    LIB_FUNCTION("vSMAm3cxYTY", "libkernel", 1, "libkernel", sceKernelMprotect);
-    LIB_FUNCTION("YQOfxL4QfeU", "libkernel", 1, "libkernel", posix_mprotect);
-    LIB_FUNCTION("YQOfxL4QfeU", "libScePosix", 1, "libkernel", posix_mprotect);
-    LIB_FUNCTION("9bfdLIyuwCY", "libkernel", 1, "libkernel", sceKernelMtypeprotect);
+    auto& lib = module.AddLibrary("libkernel", 1, "libkernel");
+    lib.Export<&sceKernelEnableDmemAliasing>("usHTMoFoBTM");
+    lib.Export<&sceKernelAllocateDirectMemory>("rTXw65xmLIA");
+    lib.Export<&sceKernelAllocateMainDirectMemory>("B+vc2AO2Zrc");
+    lib.Export<&sceKernelAvailableDirectMemorySize>("C0f7TJcbfac");
+    lib.Export<&sceKernelCheckedReleaseDirectMemory>("hwVSPCmp5tM");
+    lib.Export<&sceKernelVirtualQuery>("rVjRvHJ0X6c");
+    lib.Export<&sceKernelReserveVirtualRange>("7oxv3PPCumo");
+    lib.Export<&sceKernelGetDirectMemoryType>("BC+OG5m9+bw");
+    lib.Export<&sceKernelGetDirectMemorySize>("pO96TwzOm5E");
+    lib.Export<&sceKernelIsStack>("yDBwVAolDgg");
+    lib.Export<&sceKernelIsAddressSanitizerEnabled>("jh+8XiK4LeE");
+    lib.Export<&sceKernelMapNamedDirectMemory>("NcaWUxfMNIQ");
+    lib.Export<&sceKernelMapDirectMemory>("L-Q3LEjIbgA");
+    lib.Export<&sceKernelMapDirectMemory2>("BQQniolj9tQ");
+    lib.Export<&sceKernelInternalMapDirectMemory>("xAKAe6kFk90");
+    lib.Export<&sceKernelInternalMapNamedDirectMemory>("0ttVHjPWLsE");
+    lib.Export<&sceKernelQueryMemoryProtection>("WFcfL2lzido");
+    lib.Export<&sceKernelDirectMemoryQuery>("BHouLQzh0X0");
+    lib.Export<&sceKernelReleaseDirectMemory>("MBuItvba6z8");
+    lib.Export<&sceKernelMmap>("PGhQHd-dzv8");
+    lib.Export<&sceKernelMunmap>("cQke9UuBQOk");
+    lib.Export<&sceKernelMapNamedFlexibleMemory>("mL8NDH86iQI");
+    lib.Export<&sceKernelMapNamedSystemFlexibleMemory>("kc+LEEIYakc");
+    lib.Export<&sceKernelAvailableFlexibleMemorySize>("aNz11fnnzi4");
+    lib.Export<&sceKernelMapFlexibleMemory>("IWIBBdTHit4");
+    lib.Export<&_sceKernelRtldSetApplicationHeapAPI>("p5EcQeEeJAE");
+    lib.Export<&sceKernelBatchMap>("2SKEx6bSq-4");
+    lib.Export<&sceKernelBatchMap2>("kBJzF8x4SyE");
+    lib.Export<&sceKernelSetVirtualRangeName>("DGMG3JshrZU");
+    lib.Export<&sceKernelClearVirtualRangeName>("mkgXxsoxWHg");
+    lib.Export<&sceKernelConfiguredFlexibleMemorySize>("n1-v6FgU7MQ");
+    lib.Export<&sceKernelMprotect>("vSMAm3cxYTY");
+    lib.Export<&posix_mprotect>("YQOfxL4QfeU");
+    lib.Export<&sceKernelMtypeprotect>("9bfdLIyuwCY");
+
+    auto& lib_avlfmem = module.AddLibrary("libkernel_avlfmem", 1, "libkernel");
+    lib_avlfmem.Export<&sceKernelAvailableFlexibleMemorySize>("aNz11fnnzi4");
+
+    auto& lib_posix = module.AddLibrary("libScePosix", 1, "libkernel");
+    lib_posix.Export<&posix_mprotect>("YQOfxL4QfeU");
 
     // Memory pool
-    LIB_FUNCTION("qCSfqDILlns", "libkernel", 1, "libkernel", sceKernelMemoryPoolExpand);
-    LIB_FUNCTION("pU-QydtGcGY", "libkernel", 1, "libkernel", sceKernelMemoryPoolReserve);
-    LIB_FUNCTION("Vzl66WmfLvk", "libkernel", 1, "libkernel", sceKernelMemoryPoolCommit);
-    LIB_FUNCTION("LXo1tpFqJGs", "libkernel", 1, "libkernel", sceKernelMemoryPoolDecommit);
-    LIB_FUNCTION("YN878uKRBbE", "libkernel", 1, "libkernel", sceKernelMemoryPoolBatch);
-    LIB_FUNCTION("bvD+95Q6asU", "libkernel", 1, "libkernel", sceKernelMemoryPoolGetBlockStats);
+    lib.Export<&sceKernelMemoryPoolExpand>("qCSfqDILlns");
+    lib.Export<&sceKernelMemoryPoolReserve>("pU-QydtGcGY");
+    lib.Export<&sceKernelMemoryPoolCommit>("Vzl66WmfLvk");
+    lib.Export<&sceKernelMemoryPoolDecommit>("LXo1tpFqJGs");
+    lib.Export<&sceKernelMemoryPoolBatch>("YN878uKRBbE");
+    lib.Export<&sceKernelMemoryPoolGetBlockStats>("bvD+95Q6asU");
+    lib.Export<&posix_mmap>("BPE9s9vQQXo");
+    lib.Export<&posix_munmap>("UqDGjXA5yUM");
+    lib.Export<&sceKernelMlock>("3k6kx-zOOSQ");
+    lib.Export<&posix_mlock>("mTBZfEal2Bw");
+    lib.Export<&sceKernelMunlock>("xQIIfJ860sk");
+    lib.Export<&posix_munlock>("OG4RsDwLguo");
+    lib.Export<&sceKernelReleaseFlexibleMemory>("teiItL2boFw");
+    lib.Export<&posix_msync>("tZY4+SZNFhA");
 
-    LIB_FUNCTION("BPE9s9vQQXo", "libkernel", 1, "libkernel", posix_mmap);
-    LIB_FUNCTION("BPE9s9vQQXo", "libScePosix", 1, "libkernel", posix_mmap);
-    LIB_FUNCTION("UqDGjXA5yUM", "libkernel", 1, "libkernel", posix_munmap);
-    LIB_FUNCTION("UqDGjXA5yUM", "libScePosix", 1, "libkernel", posix_munmap);
-    LIB_FUNCTION("3k6kx-zOOSQ", "libkernel", 1, "libkernel", sceKernelMlock);
-    LIB_FUNCTION("mTBZfEal2Bw", "libkernel", 1, "libkernel", posix_mlock);
-    LIB_FUNCTION("mTBZfEal2Bw", "libScePosix", 1, "libkernel", posix_mlock);
-    LIB_FUNCTION("xQIIfJ860sk", "libkernel", 1, "libkernel", sceKernelMunlock);
-    LIB_FUNCTION("OG4RsDwLguo", "libkernel", 1, "libkernel", posix_munlock);
-    LIB_FUNCTION("OG4RsDwLguo", "libScePosix", 1, "libkernel", posix_munlock);
-    LIB_FUNCTION("teiItL2boFw", "libkernel", 1, "libkernel", sceKernelReleaseFlexibleMemory);
-    LIB_FUNCTION("tZY4+SZNFhA", "libkernel", 1, "libkernel", posix_msync);
-    LIB_FUNCTION("tZY4+SZNFhA", "libScePosix", 1, "libkernel", posix_msync);
+    lib_posix.Export<&posix_mmap>("BPE9s9vQQXo");
+    lib_posix.Export<&posix_munmap>("UqDGjXA5yUM");
+    lib_posix.Export<&posix_mlock>("mTBZfEal2Bw");
+    lib_posix.Export<&posix_munlock>("OG4RsDwLguo");
+    lib_posix.Export<&posix_msync>("tZY4+SZNFhA");
 
     // PRT memory management
-    LIB_FUNCTION("BohYr-F7-is", "libkernel", 1, "libkernel", sceKernelSetPrtAperture);
-    LIB_FUNCTION("L0v2Go5jOuM", "libkernel", 1, "libkernel", sceKernelGetPrtAperture);
+    lib.Export<&sceKernelSetPrtAperture>("BohYr-F7-is");
+    lib.Export<&sceKernelGetPrtAperture>("L0v2Go5jOuM");
 }
 
 } // namespace Libraries::Kernel

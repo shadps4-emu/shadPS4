@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <bit>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
+#include "core/libraries/libc_internal/libkernel_imports.h"
 
 #include "common/alignment.h"
 #include "common/assert.h"
@@ -181,7 +183,7 @@ void* PS4_SYSV_ABI sceLibcMspaceCreate(const char* name, void* base, size_t size
     } else {
         const u64 map_size = Common::AlignUp(size, MspaceMapGranularity);
         VAddr addr = 0;
-        if (map_size == 0 || Libraries::Kernel::sceKernelMapNamedFlexibleMemory(
+        if (map_size == 0 || g_libkernel->sceKernelMapNamedFlexibleMemory(
                                  &addr, map_size, MspaceProt, 0, name) != ORBIS_OK) {
             LOG_ERROR(Lib_LibcInternal, "failed to map {:#x} bytes", map_size);
             return nullptr;
@@ -216,7 +218,7 @@ s32 PS4_SYSV_ABI sceLibcMspaceDestroy(void* handle) {
         g_mspaces.erase(it);
     }
     if (mspace->owns_memory) {
-        Libraries::Kernel::sceKernelMunmap(reinterpret_cast<VAddr>(mspace->base), mspace->size);
+        g_libkernel->sceKernelMunmap(reinterpret_cast<VAddr>(mspace->base), mspace->size);
     }
     return 0;
 }
@@ -361,37 +363,29 @@ void PS4_SYSV_ABI sceLibcHeapGetTraceInfo(HeapInfoInfo* info) {
     info->getSegmentInfo = 0;
 }
 
-void RegisterlibSceLibcInternalMemory(Core::Loader::SymbolsResolver* sym) {
+void RegisterlibSceLibcInternalMemory(HleModuleDefinition& module) {
 
-    LIB_FUNCTION("NFLs+dRJGNg", "libSceLibcInternal", 1, "libSceLibcInternal", internal_memcpy_s);
-    LIB_FUNCTION("Q3VBxCXhUHs", "libSceLibcInternal", 1, "libSceLibcInternal", internal_memcpy);
-    LIB_FUNCTION("+P6FRGH4LfA", "libSceLibcInternal", 1, "libSceLibcInternal", internal_memmove);
-    LIB_FUNCTION("8zTFvBIAIN8", "libSceLibcInternal", 1, "libSceLibcInternal", internal_memset);
-    LIB_FUNCTION("DfivPArhucg", "libSceLibcInternal", 1, "libSceLibcInternal", internal_memcmp);
+    auto& lib = module.AddLibrary("libSceLibcInternal", 1, "libSceLibcInternal");
+    lib.Export<&internal_memcpy_s>("NFLs+dRJGNg");
+    lib.Export<&internal_memcpy>("Q3VBxCXhUHs");
+    lib.Export<&internal_memmove>("+P6FRGH4LfA");
+    lib.Export<&internal_memset>("8zTFvBIAIN8");
+    lib.Export<&internal_memcmp>("DfivPArhucg");
+    lib.Export<&sceLibcMspaceCreate>("-hn1tcVHq5Q");
+    lib.Export<&sceLibcMspaceDestroy>("W6SiVSiCDtI");
+    lib.Export<&sceLibcMspaceMalloc>("OJjm-QOIHlI");
+    lib.Export<&sceLibcMspaceFree>("Vla-Z+eXlxo");
+    lib.Export<&sceLibcMspaceCalloc>("LYo3GhIlB38");
+    lib.Export<&sceLibcMspaceRealloc>("gigoVHZvVPE");
+    lib.Export<&sceLibcMspaceMemalign>("iF1iQHzxBJU");
+    lib.Export<&sceLibcMspacePosixMemalign>("qWESlyXMI3E");
+    lib.Export<&sceLibcMspaceMallocUsableSize>("fEoW6BJsPt4");
+    lib.Export<&sceLibcMspaceMallocStats>("mfHdJTIvhuo");
+    lib.Export<&sceLibcMspaceMallocStats>("k04jLXu3+Ic");
+    lib.Export<&sceLibcMspaceIsHeapEmpty>("pzUa7KEoydw");
 
-    LIB_FUNCTION("NWtTN10cJzE", "libSceLibcInternalExt", 1, "libSceLibcInternal",
-                 sceLibcHeapGetTraceInfo);
-
-    LIB_FUNCTION("-hn1tcVHq5Q", "libSceLibcInternal", 1, "libSceLibcInternal", sceLibcMspaceCreate);
-    LIB_FUNCTION("W6SiVSiCDtI", "libSceLibcInternal", 1, "libSceLibcInternal",
-                 sceLibcMspaceDestroy);
-    LIB_FUNCTION("OJjm-QOIHlI", "libSceLibcInternal", 1, "libSceLibcInternal", sceLibcMspaceMalloc);
-    LIB_FUNCTION("Vla-Z+eXlxo", "libSceLibcInternal", 1, "libSceLibcInternal", sceLibcMspaceFree);
-    LIB_FUNCTION("LYo3GhIlB38", "libSceLibcInternal", 1, "libSceLibcInternal", sceLibcMspaceCalloc);
-    LIB_FUNCTION("gigoVHZvVPE", "libSceLibcInternal", 1, "libSceLibcInternal",
-                 sceLibcMspaceRealloc);
-    LIB_FUNCTION("iF1iQHzxBJU", "libSceLibcInternal", 1, "libSceLibcInternal",
-                 sceLibcMspaceMemalign);
-    LIB_FUNCTION("qWESlyXMI3E", "libSceLibcInternal", 1, "libSceLibcInternal",
-                 sceLibcMspacePosixMemalign);
-    LIB_FUNCTION("fEoW6BJsPt4", "libSceLibcInternal", 1, "libSceLibcInternal",
-                 sceLibcMspaceMallocUsableSize);
-    LIB_FUNCTION("mfHdJTIvhuo", "libSceLibcInternal", 1, "libSceLibcInternal",
-                 sceLibcMspaceMallocStats);
-    LIB_FUNCTION("k04jLXu3+Ic", "libSceLibcInternal", 1, "libSceLibcInternal",
-                 sceLibcMspaceMallocStats);
-    LIB_FUNCTION("pzUa7KEoydw", "libSceLibcInternal", 1, "libSceLibcInternal",
-                 sceLibcMspaceIsHeapEmpty);
+    auto& lib_ext = module.AddLibrary("libSceLibcInternalExt", 1, "libSceLibcInternal");
+    lib_ext.Export<&sceLibcHeapGetTraceInfo>("NWtTN10cJzE");
 }
 
 } // namespace Libraries::LibcInternal

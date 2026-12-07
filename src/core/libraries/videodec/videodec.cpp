@@ -194,15 +194,15 @@ int PS4_SYSV_ABI sceVideodecReset(OrbisVideodecCtrl* pCtrlIn) {
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("qkgRiwHyheU", "libSceVideodec", 1, "libSceVideodec", sceVideodecCreateDecoder);
-    LIB_FUNCTION("q0W5GJMovMs", "libSceVideodec", 1, "libSceVideodec", sceVideodecDecode);
-    LIB_FUNCTION("U0kpGF1cl90", "libSceVideodec", 1, "libSceVideodec", sceVideodecDeleteDecoder);
-    LIB_FUNCTION("jeigLlKdp5I", "libSceVideodec", 1, "libSceVideodec", sceVideodecFlush);
-    LIB_FUNCTION("kg+lH0V61hM", "libSceVideodec", 1, "libSceVideodec", sceVideodecMapMemory);
-    LIB_FUNCTION("leCAscipfFY", "libSceVideodec", 1, "libSceVideodec",
-                 sceVideodecQueryResourceInfo);
-    LIB_FUNCTION("f8AgDv-1X8A", "libSceVideodec", 1, "libSceVideodec", sceVideodecReset);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceVideodec", 1, "libSceVideodec");
+    lib.Export<&sceVideodecCreateDecoder>("qkgRiwHyheU");
+    lib.Export<&sceVideodecDecode>("q0W5GJMovMs");
+    lib.Export<&sceVideodecDeleteDecoder>("U0kpGF1cl90");
+    lib.Export<&sceVideodecFlush>("jeigLlKdp5I");
+    lib.Export<&sceVideodecMapMemory>("kg+lH0V61hM");
+    lib.Export<&sceVideodecQueryResourceInfo>("leCAscipfFY");
+    lib.Export<&sceVideodecReset>("f8AgDv-1X8A");
 };
 
 } // namespace Libraries::Videodec

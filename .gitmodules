@@ -166,3 +166,6 @@
 	path = externals/imgui
 	url = https://github.com/shadexternals/imgui.git
 	branch = docking
+[submodule "externals/boost-pfr"]
+	path = externals/boost-pfr
+	url = https://github.com/boostorg/pfr.git

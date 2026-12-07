@@ -3,21 +3,32 @@
 
 #include <array>
 #include <cmath>
-#include <cstdint>
 #include <new>
+#include <optional>
+#include <string>
 #include "common/logging/log.h"
 #include "core/emulator_settings.h"
+#include "core/kernel/kernel.h"
 #include "core/libraries/error_codes.h"
+#include "core/libraries/ime/ime.h"
+#include "core/libraries/ime/ime_dialog.h"
+#include "core/libraries/ime/ime_dialog_ui.h"
+#include "core/libraries/ime/ime_imports.h"
+#include "core/libraries/ime/ime_keyboard.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
-#include "ime_dialog.h"
-#include "ime_dialog_ui.h"
 
 static constexpr std::array<float, 2> MAX_X_POSITIONS = {3840.0f, 1920.0f};
 static constexpr std::array<float, 2> MAX_Y_POSITIONS = {2160.0f, 1080.0f};
+static constexpr std::size_t MaxTitleLength = 128;
+static constexpr std::size_t MaxPlaceholderLength = 64;
 
 namespace Libraries::ImeDialog {
+
+std::recursive_mutex& GetDialogMutex() {
+    return Libraries::Ime::GetImeMutex();
+}
 
 static OrbisImeDialogStatus g_ime_dlg_status = OrbisImeDialogStatus::None;
 static OrbisImeDialogResult g_ime_dlg_result{};
@@ -26,15 +37,13 @@ static ImeDialogUi g_ime_dlg_ui;
 static OrbisImeDialogParam g_ime_dlg_param{};
 static OrbisImeParamExtended g_ime_dlg_extended{};
 static bool g_ime_dlg_has_extended = false;
-static bool g_ime_dlg_result_committed = false;
+static std::optional<Error> g_ime_dlg_commit_result;
+static bool g_ime_dlg_filter_in_progress = false;
+static u64 g_ime_dlg_generation = 0;
 static bool g_ime_dlg_sw_version_cached = false;
 static u32 g_ime_dlg_sw_version_hex = 0;
-static OrbisImeExtKeyboardFilter g_ime_dlg_ext_keyboard_filter = nullptr;
-static Libraries::UserService::OrbisUserServiceUserId g_ime_dlg_ext_keyboard_filter_user_id =
-    Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID;
-static bool g_ime_dlg_ext_keyboard_filter_registered = false;
-static bool g_ime_dlg_ext_keyboard_filter_active = false;
-static u32 g_ime_dlg_resource_id = 0;
+static const Ime::LibkernelImports* g_libkernel{};
+static const Ime::RtcImports* g_rtc{};
 
 static Error ValidateImeDialogParam(const OrbisImeDialogParam* param,
                                     const OrbisImeParamExtended* extended, bool internal);
@@ -42,23 +51,28 @@ static Error SetupDialogState(OrbisImeDialogParam* param, OrbisImeParamExtended*
                               bool internal);
 static bool IsValidDialogUserId(s32 user_id, bool internal);
 static Error ComputeImeDialogPanelSize(const OrbisImeDialogParam* param, u32* width, u32* height,
-                                       bool log);
+                                       bool log, bool internal = false);
 static Error ComputeImeDialogPanelSizeExtended(const OrbisImeDialogParam* param,
                                                const OrbisImeParamExtended* extended, u32* width,
-                                               u32* height, bool log);
+                                               u32* height, bool log, bool internal = false);
 
 struct ImeDialogClientStub {
     bool connected = false;
-    bool started = false;
-    u32 user_id = static_cast<u32>(Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID);
-    u32 resource_id = 0;
+    bool owns_frontend = false;
     int dialog_state = 0;
 };
 
 static ImeDialogClientStub* g_ime_dlg_client = nullptr;
+static void ImeDialogClientShutdown(ImeDialogClientStub* client);
 
 static void DestroyImeDialogClient() {
     if (g_ime_dlg_client) {
+        ++g_ime_dlg_generation;
+        ImeDialogClientShutdown(g_ime_dlg_client);
+        if (g_ime_dlg_client->owns_frontend) {
+            Libraries::Ime::ConfigureImeKeyboard(false);
+            Libraries::Ime::ReleaseImeFrontend(Libraries::Ime::ImeFrontend::Dialog);
+        }
         delete g_ime_dlg_client;
         g_ime_dlg_client = nullptr;
     }
@@ -69,59 +83,27 @@ static ImeDialogClientStub* CreateImeDialogClient() {
     return client;
 }
 
-static void InitImeDialogClient(ImeDialogClientStub* client) {
+static Error ImeDialogClientConnect(ImeDialogClientStub* client,
+                                    Libraries::UserService::OrbisUserServiceUserId user_id,
+                                    bool internal) {
     if (!client) {
-        return;
-    }
-    *client = {};
-    client->user_id = static_cast<u32>(Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID);
-}
-
-static int ImeDialogClientConnect(ImeDialogClientStub* client, u32 client_type, u32 resource_id,
-                                  Libraries::UserService::OrbisUserServiceUserId user_id,
-                                  bool internal) {
-    (void)client_type;
-    if (!client) {
-        return static_cast<int>(Error::INTERNAL);
+        return Error::INTERNAL;
     }
     if (!IsValidDialogUserId(user_id, internal)) {
-        return static_cast<int>(Error::INVALID_USER_ID);
+        return Error::INVALID_USER_ID;
     }
+    if (!Libraries::Ime::TryAcquireImeFrontend(Libraries::Ime::ImeFrontend::Dialog)) {
+        return Error::NOT_ACTIVE;
+    }
+    client->owns_frontend = true;
     client->connected = true;
-    client->resource_id = resource_id;
-    client->user_id = static_cast<u32>(user_id);
-    return 0;
-}
-
-static int ImeDialogClientStart(ImeDialogClientStub* client, const OrbisImeDialogParam* param,
-                                const OrbisImeParamExtended* extended, u32 user_flags, s64 user_id,
-                                s32 unk1, s32 unk2, bool internal) {
-    (void)param;
-    (void)extended;
-    (void)user_flags;
-    (void)user_id;
-    (void)unk1;
-    (void)unk2;
-    (void)internal;
-    if (!client || !client->connected) {
-        return static_cast<int>(Error::NOT_ACTIVE);
-    }
-    client->started = true;
-    return 0;
-}
-
-static int ImeDialogClientStartFallback(ImeDialogClientStub* client,
-                                        const OrbisImeDialogParam* param,
-                                        const OrbisImeParamExtended* extended, u32 user_flags,
-                                        s64 user_id) {
-    return ImeDialogClientStart(client, param, extended, user_flags, user_id, 0, -1, false);
+    return Error::OK;
 }
 
 static void ImeDialogClientShutdown(ImeDialogClientStub* client) {
     if (!client) {
         return;
     }
-    client->started = false;
     client->connected = false;
     client->dialog_state = 0;
 }
@@ -134,54 +116,26 @@ static Error ImeDialogClientDisconnect(ImeDialogClientStub* client) {
     return Error::OK;
 }
 
-static int RegisterExtKeyboardFilter(Libraries::UserService::OrbisUserServiceUserId user_id,
-                                     OrbisImeExtKeyboardFilter filter) {
-    (void)user_id;
-    (void)filter;
-    return ORBIS_OK;
-}
-
-static void SetExtKeyboardFilterActive(bool active) {
-    g_ime_dlg_ext_keyboard_filter_active = active;
-}
-
-static void NotifyExtKeyboardFilterState(bool active) {
-    if (!g_ime_dlg_ext_keyboard_filter || !g_ime_dlg_ext_keyboard_filter_registered) {
-        g_ime_dlg_ext_keyboard_filter_active = false;
-        return;
-    }
-    SetExtKeyboardFilterActive(active);
-}
-
-static void ComputeUserFlags(Libraries::UserService::OrbisUserServiceUserId user_id, u32* flags,
-                             s64* out_user) {
-    u32 local_flags = 0x11;
-    s64 local_user = 0;
-    const s32 uid = user_id;
-    if ((uid + 1) > 1 && uid != 0xff) {
-        if (uid == 0xfe) {
-            local_flags = 0;
-            local_user = 0;
-        } else {
-            local_flags = 1;
-            local_user = uid;
-        }
-    }
-    if (flags) {
-        *flags = local_flags;
-    }
-    if (out_user) {
-        *out_user = local_user;
-    }
+static void ResetImeDialog() {
+    g_ime_dlg_status = OrbisImeDialogStatus::None;
+    g_ime_dlg_ui = ImeDialogUi();
+    g_ime_dlg_state = ImeDialogState();
+    g_ime_dlg_param = {};
+    g_ime_dlg_extended = {};
+    g_ime_dlg_has_extended = false;
+    g_ime_dlg_commit_result.reset();
+    g_ime_dlg_filter_in_progress = false;
+    Libraries::Ime::SaveImeKeyboardPreference();
+    DestroyImeDialogClient();
 }
 
 static int InitDialogInternalWithClient(OrbisImeDialogParam* param, OrbisImeParamExtended* extended,
-                                        u32 user_flags, s64 user_value, u32 resource_id, u32 unk1,
-                                        u32 unk2, bool connect_returns_connection_failed) {
+                                        bool connect_returns_connection_failed) {
     if (g_ime_dlg_client != nullptr || g_ime_dlg_status != OrbisImeDialogStatus::None) {
         return static_cast<int>(Error::BUSY);
     }
-    if (!param) {
+    if (!Libraries::Ime::IsImeGuestMemory(param, sizeof(*param)) ||
+        (extended && !Libraries::Ime::IsImeGuestMemory(extended, sizeof(*extended)))) {
         return static_cast<int>(Error::INVALID_ADDRESS);
     }
 
@@ -190,36 +144,19 @@ static int InitDialogInternalWithClient(OrbisImeDialogParam* param, OrbisImePara
         return static_cast<int>(validate_ret);
     }
 
-    g_ime_dlg_resource_id = resource_id;
     g_ime_dlg_client = CreateImeDialogClient();
     if (!g_ime_dlg_client) {
         return static_cast<int>(Error::NO_MEMORY);
     }
-    InitImeDialogClient(g_ime_dlg_client);
-
-    const int connect_ret =
-        ImeDialogClientConnect(g_ime_dlg_client, 2, g_ime_dlg_resource_id, param->user_id, true);
-    if (connect_ret != 0) {
-        ImeDialogClientShutdown(g_ime_dlg_client);
+    const Error connect_ret = ImeDialogClientConnect(g_ime_dlg_client, param->user_id, true);
+    if (connect_ret != Error::OK) {
         DestroyImeDialogClient();
-        if (connect_returns_connection_failed) {
-            return static_cast<int>(Error::CONNECTION_FAILED);
-        }
-        return connect_ret;
-    }
-
-    const int start_ret =
-        ImeDialogClientStart(g_ime_dlg_client, param, extended, user_flags, user_value,
-                             static_cast<s32>(unk1), static_cast<s32>(unk2), true);
-    if (start_ret != 0) {
-        ImeDialogClientShutdown(g_ime_dlg_client);
-        DestroyImeDialogClient();
-        return start_ret;
+        return static_cast<int>(connect_returns_connection_failed ? Error::CONNECTION_FAILED
+                                                                  : connect_ret);
     }
 
     const Error setup_ret = SetupDialogState(param, extended, true);
     if (setup_ret != Error::OK) {
-        ImeDialogClientShutdown(g_ime_dlg_client);
         DestroyImeDialogClient();
         return static_cast<int>(setup_ret);
     }
@@ -227,19 +164,56 @@ static int InitDialogInternalWithClient(OrbisImeDialogParam* param, OrbisImePara
     return static_cast<int>(Error::OK);
 }
 
-static void CommitDialogResultIfNeeded() {
-    if (g_ime_dlg_result_committed) {
-        return;
+static bool FilterDialogText(std::unique_lock<std::recursive_mutex>& api_lock) {
+    if (g_ime_dlg_filter_in_progress) {
+        return true;
     }
-    if (g_ime_dlg_status != OrbisImeDialogStatus::Finished) {
-        return;
+    auto input = g_ime_dlg_state.TakeTextFilterInput();
+    if (!input) {
+        return true;
     }
 
-    g_ime_dlg_state.CallTextFilter();
-    const bool restore_original = (g_ime_dlg_result.endstatus != OrbisImeDialogEndStatus::Ok);
-    g_ime_dlg_state.CopyTextToOrbisBuffer(restore_original);
-    g_ime_dlg_result_committed = true;
-    LOG_DEBUG(Lib_ImeDialog, "Committed result (restore_original={})", restore_original);
+    const auto generation = g_ime_dlg_generation;
+    const auto original_caret = input->caret;
+    g_ime_dlg_filter_in_progress = true;
+    api_lock.unlock();
+    const bool changed = Libraries::Ime::FilterImeText(input->filter, input->text,
+                                                       input->max_length, input->caret, true);
+    api_lock.lock();
+    if (generation != g_ime_dlg_generation) {
+        return false;
+    }
+
+    g_ime_dlg_filter_in_progress = false;
+    if (changed && g_ime_dlg_result.endstatus == OrbisImeDialogEndStatus::Ok) {
+        g_ime_dlg_state.ApplyFilteredText(*input, original_caret);
+    }
+    return true;
+}
+
+static Error CommitDialogResultIfNeeded(std::unique_lock<std::recursive_mutex>& api_lock) {
+    if (g_ime_dlg_commit_result) {
+        return *g_ime_dlg_commit_result;
+    }
+    if (g_ime_dlg_status != OrbisImeDialogStatus::Finished) {
+        return Error::DIALOG_NOT_FINISHED;
+    }
+
+    const bool restore_original = g_ime_dlg_result.endstatus != OrbisImeDialogEndStatus::Ok;
+    if (!restore_original) {
+        if (g_ime_dlg_filter_in_progress) {
+            return Error::DIALOG_NOT_FINISHED;
+        }
+        if (!FilterDialogText(api_lock)) {
+            return g_ime_dlg_client ? Error::DIALOG_NOT_FINISHED : Error::DIALOG_NOT_IN_USE;
+        }
+    }
+    const bool copied = g_ime_dlg_state.CopyTextToOrbisBuffer(restore_original);
+    Libraries::Ime::ConfigureImeKeyboard(false);
+    g_ime_dlg_commit_result = copied ? Error::OK : Error::INVALID_INPUT_TEXT_BUFFER;
+    LOG_DEBUG(Lib_ImeDialog, "Committed result (restore_original={}, copied={})", restore_original,
+              copied);
+    return *g_ime_dlg_commit_result;
 }
 
 static bool UseOver2kCoordinates(const OrbisImeDialogParam& param) {
@@ -278,14 +252,14 @@ static u32 GetCompiledSdkVersion() {
     if (!g_ime_dlg_sw_version_cached) {
         Libraries::Kernel::SwVersionStruct sw{};
         sw.struct_size = sizeof(sw);
-        if (Libraries::Kernel::sceKernelGetSystemSwVersion(&sw) == ORBIS_OK) {
+        if (g_libkernel->sceKernelGetSystemSwVersion(&sw) == ORBIS_OK) {
             g_ime_dlg_sw_version_hex = sw.hex_representation;
         }
         g_ime_dlg_sw_version_cached = true;
     }
 
     s32 ver = 0;
-    if (Libraries::Kernel::sceKernelGetCompiledSdkVersion(&ver) != ORBIS_OK) {
+    if (g_libkernel->sceKernelGetCompiledSdkVersion(&ver) != ORBIS_OK) {
         return 0;
     }
     return static_cast<u32>(ver);
@@ -389,8 +363,7 @@ static bool IsValidDialogUserId(s32 user_id, bool internal) {
         if ((uid_u + 1U) < 2U || (uid_u - 0xfeU) < 2U) {
             return true;
         }
-        // We cannot query registered users (stubbed), allow non-negative ids.
-        return user_id >= 0;
+        return Libraries::Ime::IsRegisteredImeUser(user_id);
     }
 
     if (!internal) {
@@ -407,7 +380,7 @@ static bool IsValidDialogUserId(s32 user_id, bool internal) {
         }
     }
 
-    return user_id >= 0;
+    return Libraries::Ime::IsRegisteredImeUser(user_id);
 }
 
 static bool IsAllZero(const s8* data, size_t size) {
@@ -454,21 +427,18 @@ static Error ValidateImeDialogParam(const OrbisImeDialogParam* param,
 
     const u32 sdk = GetCompiledSdkVersion();
     if (sdk < 0x1500000) {
-        if (param->posx < 0.0f || param->posx >= 1920.0f) {
+        if (!(param->posx >= 0.0f && param->posx < 1920.0f)) {
             return Error::INVALID_POSX;
         }
-        if (param->posy < 0.0f || param->posy >= 1080.0f) {
+        if (!(param->posy >= 0.0f && param->posy < 1080.0f)) {
             return Error::INVALID_POSY;
         }
     } else {
-        if (param->posx < 0.0f ||
-            param->posx >=
-                MAX_X_POSITIONS[False(param->option & OrbisImeOption::USE_OVER_2K_COORDINATES)]) {
+        const auto resolution = False(param->option & OrbisImeOption::USE_OVER_2K_COORDINATES);
+        if (!(param->posx >= 0.0f && param->posx < MAX_X_POSITIONS[resolution])) {
             return Error::INVALID_POSX;
         }
-        if (param->posy < 0.0f ||
-            param->posy >=
-                MAX_Y_POSITIONS[False(param->option & OrbisImeOption::USE_OVER_2K_COORDINATES)]) {
+        if (!(param->posy >= 0.0f && param->posy < MAX_Y_POSITIONS[resolution])) {
             return Error::INVALID_POSY;
         }
     }
@@ -546,6 +516,7 @@ static Error ValidateImeDialogParam(const OrbisImeDialogParam* param,
 }
 
 Error PS4_SYSV_ABI sceImeDialogAbort() {
+    std::unique_lock api_lock(GetDialogMutex());
     LOG_INFO(Lib_ImeDialog, "Abort called (status={}, client_state={})",
              static_cast<u32>(g_ime_dlg_status),
              g_ime_dlg_client ? g_ime_dlg_client->dialog_state : -1);
@@ -561,14 +532,13 @@ Error PS4_SYSV_ABI sceImeDialogAbort() {
 
     g_ime_dlg_status = OrbisImeDialogStatus::Finished;
     g_ime_dlg_result.endstatus = OrbisImeDialogEndStatus::Aborted;
-    CommitDialogResultIfNeeded();
-    if (g_ime_dlg_client) {
-        g_ime_dlg_client->dialog_state = 5;
-    }
+    CommitDialogResultIfNeeded(api_lock);
+    g_ime_dlg_client->dialog_state = 5;
     return Error::OK;
 }
 
 Error PS4_SYSV_ABI sceImeDialogForceClose() {
+    std::scoped_lock api_lock(GetDialogMutex());
     LOG_INFO(Lib_ImeDialog, "ForceClose called (status={}, client_state={})",
              static_cast<u32>(g_ime_dlg_status),
              g_ime_dlg_client ? g_ime_dlg_client->dialog_state : -1);
@@ -579,32 +549,18 @@ Error PS4_SYSV_ABI sceImeDialogForceClose() {
 
     const Error disconnect_ret = ImeDialogClientDisconnect(g_ime_dlg_client);
 
-    if (g_ime_dlg_ext_keyboard_filter_active) {
-        NotifyExtKeyboardFilterState(false);
-    }
-    g_ime_dlg_status = OrbisImeDialogStatus::None;
-    g_ime_dlg_ui = ImeDialogUi();
-    g_ime_dlg_state = ImeDialogState();
-    g_ime_dlg_param = {};
-    g_ime_dlg_extended = {};
-    g_ime_dlg_has_extended = false;
-    g_ime_dlg_result_committed = false;
-    g_ime_dlg_ext_keyboard_filter = nullptr;
-    g_ime_dlg_ext_keyboard_filter_user_id =
-        Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID;
-    g_ime_dlg_ext_keyboard_filter_registered = false;
-    g_ime_dlg_ext_keyboard_filter_active = false;
-    g_ime_dlg_resource_id = 0;
-    DestroyImeDialogClient();
+    ResetImeDialog();
 
     return disconnect_ret;
 }
 
 Error PS4_SYSV_ABI sceImeDialogForTestFunction() {
+    std::scoped_lock api_lock(GetDialogMutex());
     return Error::INTERNAL;
 }
 
 int PS4_SYSV_ABI sceImeDialogGetCurrentStarState(s64 param_1) {
+    std::scoped_lock api_lock(GetDialogMutex());
     LOG_INFO(Lib_ImeDialog, "GetCurrentStarState called (client_state={}, addr=0x{:X})",
              g_ime_dlg_client ? g_ime_dlg_client->dialog_state : -1, static_cast<u32>(param_1));
     if (!g_ime_dlg_client) {
@@ -623,13 +579,17 @@ int PS4_SYSV_ABI sceImeDialogGetCurrentStarState(s64 param_1) {
 }
 
 int PS4_SYSV_ABI sceImeDialogGetPanelPositionAndForm(OrbisImePositionAndForm* posForm) {
+    std::scoped_lock api_lock(GetDialogMutex());
     LOG_INFO(Lib_ImeDialog, "GetPanelPositionAndForm called (client_state={})",
              g_ime_dlg_client ? g_ime_dlg_client->dialog_state : -1);
     if (!g_ime_dlg_client) {
         return static_cast<int>(Error::DIALOG_NOT_IN_USE);
     }
-    if (!posForm) {
+    if (!Libraries::Ime::IsImeGuestMemory(posForm, sizeof(*posForm), true)) {
         return static_cast<int>(Error::INVALID_ADDRESS);
+    }
+    if (g_ime_dlg_ui.GetPanelPosition(posForm)) {
+        return static_cast<int>(Error::OK);
     }
     *posForm = {};
     posForm->type = OrbisImePanelType::Dialog;
@@ -644,11 +604,10 @@ int PS4_SYSV_ABI sceImeDialogGetPanelPositionAndForm(OrbisImePositionAndForm* po
                                     static_cast<u32>(OrbisImeOption::USE_OVER_2K_COORDINATES));
     u32 width = 0;
     u32 height = 0;
-    if (g_ime_dlg_has_extended) {
-        (void)ComputeImeDialogPanelSizeExtended(&size_param, &g_ime_dlg_extended, &width, &height,
-                                                false);
-    } else {
-        (void)ComputeImeDialogPanelSize(&size_param, &width, &height, false);
+    const auto size_error = GetImeDialogPanelSize(
+        &size_param, g_ime_dlg_has_extended ? &g_ime_dlg_extended : nullptr, &width, &height);
+    if (size_error != Error::OK) {
+        return static_cast<int>(size_error);
     }
 
     if (!UseOver2kCoordinates(g_ime_dlg_param)) {
@@ -666,13 +625,25 @@ int PS4_SYSV_ABI sceImeDialogGetPanelPositionAndForm(OrbisImePositionAndForm* po
     return static_cast<int>(Error::OK);
 }
 
+Error GetImeDialogPanelSize(const OrbisImeDialogParam* param, const OrbisImeParamExtended* extended,
+                            u32* width, u32* height) {
+    return extended ? ComputeImeDialogPanelSizeExtended(param, extended, width, height, false, true)
+                    : ComputeImeDialogPanelSize(param, width, height, false, true);
+}
+
 Error PS4_SYSV_ABI sceImeDialogGetPanelSize(const OrbisImeDialogParam* param, u32* width,
                                             u32* height) {
+    std::scoped_lock api_lock(GetDialogMutex());
+    if (!Libraries::Ime::IsImeGuestMemory(param, sizeof(*param)) ||
+        !Libraries::Ime::IsImeGuestMemory(width, sizeof(*width), true) ||
+        !Libraries::Ime::IsImeGuestMemory(height, sizeof(*height), true)) {
+        return Error::INVALID_ADDRESS;
+    }
     return ComputeImeDialogPanelSize(param, width, height, true);
 }
 
 static Error ComputeImeDialogPanelSize(const OrbisImeDialogParam* param, u32* width, u32* height,
-                                       bool log) {
+                                       bool log, bool internal) {
     if (log) {
         LOG_INFO(Lib_ImeDialog, "called");
     }
@@ -683,7 +654,9 @@ static Error ComputeImeDialogPanelSize(const OrbisImeDialogParam* param, u32* wi
     if (!width || !height) {
         return Error::INVALID_ADDRESS;
     }
-    if (static_cast<u32>(param->type) > static_cast<u32>(OrbisImeType::Number)) {
+    if (static_cast<u32>(param->type) > static_cast<u32>(OrbisImeType::Number) &&
+        (!internal || (param->type != OrbisImeType::SocialName &&
+                       param->type != OrbisImeType::FacebookPassword))) {
         LOG_ERROR(Lib_ImeDialog, "Unknown OrbisImeType: {}", static_cast<u32>(param->type));
         return Error::INVALID_TYPE;
     }
@@ -751,17 +724,26 @@ done:
 Error PS4_SYSV_ABI sceImeDialogGetPanelSizeExtended(const OrbisImeDialogParam* param,
                                                     const OrbisImeParamExtended* extended,
                                                     u32* width, u32* height) {
+    std::scoped_lock api_lock(GetDialogMutex());
+    if (!Libraries::Ime::IsImeGuestMemory(param, sizeof(*param)) ||
+        !Libraries::Ime::IsImeGuestMemory(width, sizeof(*width), true) ||
+        !Libraries::Ime::IsImeGuestMemory(height, sizeof(*height), true) ||
+        (extended && !Libraries::Ime::IsImeGuestMemory(extended, sizeof(*extended)))) {
+        return Error::INVALID_ADDRESS;
+    }
     return ComputeImeDialogPanelSizeExtended(param, extended, width, height, true);
 }
 
 static Error ComputeImeDialogPanelSizeExtended(const OrbisImeDialogParam* param,
                                                const OrbisImeParamExtended* extended, u32* width,
-                                               u32* height, bool log) {
+                                               u32* height, bool log, bool internal) {
     if (!param || !width || !height) {
         return Error::INVALID_ADDRESS;
     }
 
-    if (static_cast<u32>(param->type) > static_cast<u32>(OrbisImeType::Number)) {
+    if (static_cast<u32>(param->type) > static_cast<u32>(OrbisImeType::Number) &&
+        (!internal || (param->type != OrbisImeType::SocialName &&
+                       param->type != OrbisImeType::FacebookPassword))) {
         return Error::INVALID_TYPE;
     }
     u32 option = static_cast<u32>(param->option);
@@ -783,7 +765,7 @@ static Error ComputeImeDialogPanelSizeExtended(const OrbisImeDialogParam* param,
     }
 
     if (!extended) {
-        return sceImeDialogGetPanelSize(param, width, height);
+        return ComputeImeDialogPanelSize(param, width, height, log, internal);
     }
 
     const u32 sdk = GetCompiledSdkVersion();
@@ -799,7 +781,6 @@ static Error ComputeImeDialogPanelSizeExtended(const OrbisImeDialogParam* param,
         if ((ext_opt & static_cast<u32>(OrbisImeExtOption::ACCESSIBILITY_PANEL_FORCED)) != 0) {
             accessibility = true;
         } else {
-            // Emulate system accessibility setting (LLE FUN_01005a50 path).
             accessibility = EmulatorSettings.IsImeAccessibilityEnabled();
         }
     }
@@ -827,12 +808,9 @@ static Error ComputeImeDialogPanelSizeExtended(const OrbisImeDialogParam* param,
     const bool multiline = (option & 1U) != 0;
 
     auto use_short_url_mail_height = [&](u32 ime_type) {
-        // LLE: (SVar1 & ~BASIC_LATIN) == (URL | bVar15), with bVar15 default true.
-        // When bVar15 is true, this condition is false for Url/Mail; false enables short heights.
-        const bool bVar15 = !EmulatorSettings.IsImeUrlMailShortPanel();
-        const u32 masked_type = ime_type & ~static_cast<u32>(OrbisImeType::BasicLatin);
-        const u32 url_or_mail = static_cast<u32>(OrbisImeType::Url) | (bVar15 ? 1U : 0U);
-        return masked_type == url_or_mail;
+        return EmulatorSettings.IsImeUrlMailShortPanel() &&
+               (ime_type == static_cast<u32>(OrbisImeType::Url) ||
+                ime_type == static_cast<u32>(OrbisImeType::Mail));
     };
 
     if (type == static_cast<u32>(OrbisImeType::Number)) {
@@ -910,6 +888,7 @@ static Error ComputeImeDialogPanelSizeExtended(const OrbisImeDialogParam* param,
 }
 
 Error PS4_SYSV_ABI sceImeDialogGetResult(OrbisImeDialogResult* result) {
+    std::unique_lock api_lock(GetDialogMutex());
     LOG_INFO(Lib_ImeDialog, "GetResult called (status={}, client_state={})",
              static_cast<u32>(g_ime_dlg_status),
              g_ime_dlg_client ? g_ime_dlg_client->dialog_state : -1);
@@ -918,8 +897,7 @@ Error PS4_SYSV_ABI sceImeDialogGetResult(OrbisImeDialogResult* result) {
         return Error::DIALOG_NOT_IN_USE;
     }
 
-    if (result == nullptr) {
-        LOG_INFO(Lib_ImeDialog, "called with result (NULL)");
+    if (!Libraries::Ime::IsImeGuestMemory(result, sizeof(*result), true)) {
         return Error::INVALID_ADDRESS;
     }
 
@@ -930,25 +908,20 @@ Error PS4_SYSV_ABI sceImeDialogGetResult(OrbisImeDialogResult* result) {
         }
     }
 
-    if (g_ime_dlg_client && g_ime_dlg_client->dialog_state == 4) {
-        return Error::DIALOG_NOT_FINISHED;
+    if (const auto commit = CommitDialogResultIfNeeded(api_lock); commit != Error::OK) {
+        return commit;
     }
-
-    if (g_ime_dlg_status == OrbisImeDialogStatus::Running) {
-        return Error::DIALOG_NOT_FINISHED;
+    if (!Libraries::Ime::IsImeGuestMemory(result, sizeof(*result), true)) {
+        return Error::INVALID_ADDRESS;
     }
-
-    if (g_ime_dlg_status == OrbisImeDialogStatus::Finished && g_ime_dlg_client) {
-        g_ime_dlg_client->dialog_state = 5;
-    }
-
-    CommitDialogResultIfNeeded();
+    g_ime_dlg_client->dialog_state = 5;
     result->endstatus = g_ime_dlg_result.endstatus;
     LOG_INFO(Lib_ImeDialog, "GetResult -> endstatus={}", static_cast<u32>(result->endstatus));
     return Error::OK;
 }
 
 OrbisImeDialogStatus PS4_SYSV_ABI sceImeDialogGetStatus() {
+    std::unique_lock api_lock(GetDialogMutex());
     LOG_TRACE(Lib_ImeDialog, "GetStatus called (status={}, client_state={})",
               static_cast<u32>(g_ime_dlg_status),
               g_ime_dlg_client ? g_ime_dlg_client->dialog_state : -1);
@@ -957,34 +930,61 @@ OrbisImeDialogStatus PS4_SYSV_ABI sceImeDialogGetStatus() {
         return OrbisImeDialogStatus::None;
     }
 
-    if (g_ime_dlg_client->dialog_state == 5) {
-        g_ime_dlg_status = OrbisImeDialogStatus::Finished;
-    }
-
-    if (g_ime_dlg_status == OrbisImeDialogStatus::Running) {
-        g_ime_dlg_state.CallTextFilter();
-    } else if (g_ime_dlg_status == OrbisImeDialogStatus::Finished) {
-        CommitDialogResultIfNeeded();
-    }
-
-    if (g_ime_dlg_client) {
-        if (g_ime_dlg_status == OrbisImeDialogStatus::Running) {
-            g_ime_dlg_client->dialog_state = 4;
-        } else if (g_ime_dlg_status == OrbisImeDialogStatus::Finished) {
-            g_ime_dlg_client->dialog_state = 5;
+    if (g_ime_dlg_status == OrbisImeDialogStatus::Running && !g_ime_dlg_filter_in_progress) {
+        const auto generation = g_ime_dlg_generation;
+        Libraries::Ime::DispatchImeKeyboard(nullptr, g_rtc, api_lock);
+        if (generation != g_ime_dlg_generation ||
+            (g_ime_dlg_status == OrbisImeDialogStatus::Running && !FilterDialogText(api_lock))) {
+            return g_ime_dlg_status;
         }
     }
 
-    if (g_ime_dlg_status == OrbisImeDialogStatus::Running && g_ime_dlg_ext_keyboard_filter &&
-        g_ime_dlg_ext_keyboard_filter_registered && !g_ime_dlg_ext_keyboard_filter_active) {
-        NotifyExtKeyboardFilterState(true);
-    } else if (g_ime_dlg_status != OrbisImeDialogStatus::Running &&
-               g_ime_dlg_ext_keyboard_filter_active) {
-        NotifyExtKeyboardFilterState(false);
+    if (g_ime_dlg_status == OrbisImeDialogStatus::Finished) {
+        const auto generation = g_ime_dlg_generation;
+        const auto commit = CommitDialogResultIfNeeded(api_lock);
+        if (generation != g_ime_dlg_generation) {
+            return g_ime_dlg_status;
+        }
+        if (commit == Error::DIALOG_NOT_FINISHED) {
+            return OrbisImeDialogStatus::Running;
+        }
+        g_ime_dlg_client->dialog_state = 5;
     }
 
     LOG_DEBUG(Lib_ImeDialog, "GetStatus -> {}", static_cast<u32>(g_ime_dlg_status));
     return g_ime_dlg_status;
+}
+
+static std::optional<std::u16string> ReadDialogText(const char16_t* text, std::size_t max_length) {
+    std::u16string result;
+    if (!text) {
+        return result;
+    }
+    auto* memory = ::Core::Memory::Instance();
+    auto address = reinterpret_cast<VAddr>(text);
+    if (!memory || address % alignof(char16_t) != 0) {
+        return std::nullopt;
+    }
+
+    VAddr mapping_end = 0;
+    for (std::size_t i = 0; i <= max_length; ++i, address += sizeof(char16_t)) {
+        if (address >= mapping_end) {
+            u32 protection = 0;
+            if (!memory->IsValidMapping(address, sizeof(char16_t)) ||
+                memory->QueryProtection(address, nullptr, &mapping_end, &protection) !=
+                    ::Core::KernelError::Ok ||
+                mapping_end <= address ||
+                (protection & static_cast<u32>(::Core::MemoryProt::CpuRead)) == 0) {
+                return std::nullopt;
+            }
+        }
+        const char16_t character = text[i];
+        if (character == u'\0') {
+            return result;
+        }
+        result.push_back(character);
+    }
+    return std::nullopt;
 }
 
 static Error SetupDialogState(OrbisImeDialogParam* param, OrbisImeParamExtended* extended,
@@ -993,20 +993,28 @@ static Error SetupDialogState(OrbisImeDialogParam* param, OrbisImeParamExtended*
         return Error::INVALID_ADDRESS;
     }
 
-    g_ime_dlg_resource_id = 0;
-    g_ime_dlg_ext_keyboard_filter = nullptr;
-    g_ime_dlg_ext_keyboard_filter_user_id =
-        Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID;
-    g_ime_dlg_ext_keyboard_filter_registered = false;
-
     if (param->max_text_length == 0 || param->max_text_length > ORBIS_IME_MAX_TEXT_LENGTH) {
         LOG_ERROR(Lib_ImeDialog, "sceImeDialogInit: invalid max_text_length={}",
                   param->max_text_length);
         return Error::INVALID_MAX_TEXT_LENGTH;
     }
 
+    const auto bytes = (static_cast<u64>(param->max_text_length) + 1) * sizeof(char16_t);
+    if (!Libraries::Ime::IsImeGuestMemory(param->input_text_buffer, bytes, true)) {
+        return Error::INVALID_INPUT_TEXT_BUFFER;
+    }
+
+    const auto title = ReadDialogText(param->title, MaxTitleLength);
+    if (!title) {
+        return Error::DIALOG_INVALID_TITLE;
+    }
+    const auto placeholder = ReadDialogText(param->placeholder, MaxPlaceholderLength);
+    if (!placeholder) {
+        return Error::INVALID_PARAM;
+    }
+
     g_ime_dlg_result = {};
-    g_ime_dlg_result_committed = false;
+    g_ime_dlg_commit_result.reset();
 
     OrbisImeDialogParam local_param = *param;
     const u32 sdk = GetCompiledSdkVersion();
@@ -1023,16 +1031,14 @@ static Error SetupDialogState(OrbisImeDialogParam* param, OrbisImeParamExtended*
         g_ime_dlg_extended = *extended;
         g_ime_dlg_has_extended = true;
         ext_ptr = &g_ime_dlg_extended;
-        if (extended->ext_keyboard_filter) {
-            g_ime_dlg_ext_keyboard_filter = extended->ext_keyboard_filter;
-            g_ime_dlg_ext_keyboard_filter_user_id = param->user_id;
-        }
     } else {
         g_ime_dlg_extended = {};
         g_ime_dlg_has_extended = false;
     }
 
-    g_ime_dlg_state = ImeDialogState(&g_ime_dlg_param, ext_ptr);
+    ++g_ime_dlg_generation;
+    g_ime_dlg_state = ImeDialogState(&g_ime_dlg_param, ext_ptr, *title, *placeholder);
+    Libraries::Ime::ConfigureImeKeyboard(true, param->user_id, extended);
     g_ime_dlg_status = OrbisImeDialogStatus::Running;
     if (g_ime_dlg_client) {
         g_ime_dlg_client->dialog_state = 4;
@@ -1043,26 +1049,8 @@ static Error SetupDialogState(OrbisImeDialogParam* param, OrbisImeParamExtended*
     return Error::OK;
 }
 
-static Error InitDialogCommon(OrbisImeDialogParam* param, OrbisImeParamExtended* extended,
-                              bool internal) {
-    if (param == nullptr) {
-        LOG_ERROR(Lib_ImeDialog, "param is null");
-        return Error::INVALID_ADDRESS;
-    }
-    if (g_ime_dlg_client != nullptr || g_ime_dlg_status != OrbisImeDialogStatus::None) {
-        LOG_ERROR(Lib_ImeDialog, "busy (status={})", (u32)g_ime_dlg_status);
-        return Error::BUSY;
-    }
-
-    const Error vret = ValidateImeDialogParam(param, extended, internal);
-    if (vret != Error::OK) {
-        return vret;
-    }
-
-    return SetupDialogState(param, extended, internal);
-}
-
 Error PS4_SYSV_ABI sceImeDialogInit(OrbisImeDialogParam* param, OrbisImeParamExtended* extended) {
+    std::scoped_lock api_lock(GetDialogMutex());
     LOG_INFO(Lib_ImeDialog, "Init called, param={}, extended={}", static_cast<void*>(param),
              static_cast<void*>(extended));
 
@@ -1071,7 +1059,12 @@ Error PS4_SYSV_ABI sceImeDialogInit(OrbisImeDialogParam* param, OrbisImeParamExt
         return Error::BUSY;
     }
 
-    if (param != nullptr) {
+    if (!Libraries::Ime::IsImeGuestMemory(param, sizeof(*param)) ||
+        (extended && !Libraries::Ime::IsImeGuestMemory(extended, sizeof(*extended)))) {
+        return Error::INVALID_ADDRESS;
+    }
+
+    {
         LOG_DEBUG(Lib_ImeDialog, "param->user_id: {}", static_cast<u32>(param->user_id));
         LOG_DEBUG(Lib_ImeDialog, "param->type: {}", static_cast<u32>(param->type));
         LOG_DEBUG(Lib_ImeDialog, "param->supported_languages: {:064b}",
@@ -1133,18 +1126,13 @@ Error PS4_SYSV_ABI sceImeDialogInit(OrbisImeDialogParam* param, OrbisImeParamExt
                   static_cast<u32>(extended->disable_device));
         LOG_DEBUG(Lib_ImeDialog, "extended->ext_keyboard_mode: {:032b}",
                   static_cast<u32>(extended->ext_keyboard_mode));
-        LOG_DEBUG(Lib_ImeDialog, "extended->additional_dictionary_path: {}",
-                  extended->additional_dictionary_path ? extended->additional_dictionary_path
-                                                       : "NULL");
+        LOG_DEBUG(Lib_ImeDialog, "extended->additional_dictionary_path: {:p}",
+                  static_cast<const void*>(extended->additional_dictionary_path));
     } else {
         LOG_DEBUG(Lib_ImeDialog, "extended: NULL");
     }
 
     const u32 sdk = GetCompiledSdkVersion();
-    if (!param) {
-        return Error::INVALID_ADDRESS;
-    }
-
     const bool legacy_sdk = sdk < 0x1500000;
     const Error validate_ret = ValidateImeDialogParam(param, extended, legacy_sdk);
     if (validate_ret != Error::OK) {
@@ -1160,148 +1148,58 @@ Error PS4_SYSV_ABI sceImeDialogInit(OrbisImeDialogParam* param, OrbisImeParamExt
         param_ptr = &local_param;
     }
 
-    u32 user_flags = 0x11;
-    s64 user_value = 0;
-    ComputeUserFlags(param->user_id, &user_flags, &user_value);
-
-    g_ime_dlg_resource_id = 0;
     g_ime_dlg_client = CreateImeDialogClient();
     if (!g_ime_dlg_client) {
         return Error::NO_MEMORY;
     }
-    InitImeDialogClient(g_ime_dlg_client);
-
-    constexpr u32 kImeDialogServiceNotActive = 0x80bc07baU;
-    constexpr u32 kImeDialogServiceRetry = 0x80bc07b1U;
-
-    const int connect_ret =
-        ImeDialogClientConnect(g_ime_dlg_client, 2, g_ime_dlg_resource_id, param->user_id, false);
-    if ((static_cast<u32>(connect_ret) & 0xfffffffeU) == kImeDialogServiceNotActive) {
-        LOG_INFO(Lib_ImeDialog, "sceImeDialogInit: connect returned NOT_ACTIVE (0x{:X})",
-                 static_cast<u32>(connect_ret));
-        ImeDialogClientShutdown(g_ime_dlg_client);
-        DestroyImeDialogClient();
-        return Error::NOT_ACTIVE;
-    }
-    if (connect_ret == static_cast<int>(Error::INVALID_USER_ID)) {
-        LOG_INFO(Lib_ImeDialog, "sceImeDialogInit: connect invalid user id");
-        ImeDialogClientShutdown(g_ime_dlg_client);
-        DestroyImeDialogClient();
-        return Error::INVALID_USER_ID;
-    }
-    if (connect_ret == static_cast<int>(Error::NOT_ACTIVE) ||
-        static_cast<u32>(connect_ret) == kImeDialogServiceRetry) {
-        LOG_INFO(Lib_ImeDialog, "sceImeDialogInit: connect fallback (0x{:X})",
-                 static_cast<u32>(connect_ret));
-        const int fallback_ret = ImeDialogClientStartFallback(g_ime_dlg_client, param_ptr, extended,
-                                                              user_flags, user_value);
-        if (fallback_ret < 0) {
-            ImeDialogClientShutdown(g_ime_dlg_client);
-            DestroyImeDialogClient();
-            return Error::NOT_ACTIVE;
-        }
-        const Error setup_ret = SetupDialogState(param_ptr, extended, false);
-        if (setup_ret != Error::OK) {
-            ImeDialogClientShutdown(g_ime_dlg_client);
-            DestroyImeDialogClient();
-            return setup_ret;
-        }
-        return static_cast<Error>(fallback_ret);
-    }
-    if (connect_ret != 0) {
+    const Error connect_ret = ImeDialogClientConnect(g_ime_dlg_client, param->user_id, false);
+    if (connect_ret != Error::OK) {
         LOG_INFO(Lib_ImeDialog, "sceImeDialogInit: connect failed (0x{:X})",
                  static_cast<u32>(connect_ret));
-        ImeDialogClientShutdown(g_ime_dlg_client);
         DestroyImeDialogClient();
+        if (connect_ret == Error::INVALID_USER_ID || connect_ret == Error::NOT_ACTIVE) {
+            return connect_ret;
+        }
         return Error::CONNECTION_FAILED;
     }
 
-    int start_ret = ImeDialogClientStart(g_ime_dlg_client, param_ptr, extended, user_flags,
-                                         user_value, 0, -1, legacy_sdk);
-    if (start_ret == 0) {
-        const Error setup_ret = SetupDialogState(param_ptr, extended, false);
-        if (setup_ret != Error::OK) {
-            ImeDialogClientShutdown(g_ime_dlg_client);
-            DestroyImeDialogClient();
-            return setup_ret;
-        }
-
-        if (extended && extended->ext_keyboard_filter) {
-            const int reg_ret =
-                RegisterExtKeyboardFilter(param->user_id, extended->ext_keyboard_filter);
-            if (reg_ret >= 0) {
-                g_ime_dlg_ext_keyboard_filter_registered = true;
-                LOG_DEBUG(Lib_ImeDialog, "ext_keyboard_filter registered (user_id={})",
-                          static_cast<u32>(g_ime_dlg_ext_keyboard_filter_user_id));
-            } else {
-                g_ime_dlg_ext_keyboard_filter = nullptr;
-                g_ime_dlg_ext_keyboard_filter_user_id =
-                    Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID;
-            }
-        }
-
-        return Error::OK;
+    const Error setup_ret = SetupDialogState(param_ptr, extended, false);
+    if (setup_ret != Error::OK) {
+        DestroyImeDialogClient();
     }
-
-    if (static_cast<u32>(start_ret) == kImeDialogServiceRetry) {
-        LOG_INFO(Lib_ImeDialog, "sceImeDialogInit: start fallback (0x{:X})",
-                 static_cast<u32>(start_ret));
-        const int fallback_ret = ImeDialogClientStartFallback(g_ime_dlg_client, param_ptr, extended,
-                                                              user_flags, user_value);
-        if (fallback_ret >= 0) {
-            const Error setup_ret = SetupDialogState(param_ptr, extended, false);
-            if (setup_ret != Error::OK) {
-                ImeDialogClientShutdown(g_ime_dlg_client);
-                DestroyImeDialogClient();
-                return setup_ret;
-            }
-            return static_cast<Error>(fallback_ret);
-        }
-        start_ret = static_cast<int>(Error::NOT_ACTIVE);
-    } else {
-        LOG_INFO(Lib_ImeDialog, "sceImeDialogInit: start failed (0x{:X})",
-                 static_cast<u32>(start_ret));
-        ImeDialogClientShutdown(g_ime_dlg_client);
-    }
-
-    DestroyImeDialogClient();
-    return static_cast<Error>(start_ret);
+    return setup_ret;
 }
 
 int PS4_SYSV_ABI sceImeDialogInitInternal(OrbisImeDialogParam* param,
                                           OrbisImeParamExtended* extended) {
+    std::scoped_lock api_lock(GetDialogMutex());
     LOG_INFO(Lib_ImeDialog, "InitInternal called, param={}, extended={}", static_cast<void*>(param),
              static_cast<void*>(extended));
-    u32 user_flags = 0x11;
-    s64 user_value = 0;
-    if (param) {
-        ComputeUserFlags(param->user_id, &user_flags, &user_value);
-    }
-    return InitDialogInternalWithClient(param, extended, user_flags, user_value, 0, 0, 0xffffffff,
-                                        true);
+    return InitDialogInternalWithClient(param, extended, true);
 }
 
-int PS4_SYSV_ABI sceImeDialogInitInternal2(int* param_1, u32* param_2, u32 param_3, u64 param_4) {
+int PS4_SYSV_ABI sceImeDialogInitInternal2(int* param_1, u32* param_2, u32 param_3, u64) {
+    std::scoped_lock api_lock(GetDialogMutex());
     LOG_INFO(Lib_ImeDialog, "InitInternal2 called (param={}, extended={}, flags=0x{:X})",
              static_cast<void*>(param_1), static_cast<void*>(param_2), param_3);
     auto* param = reinterpret_cast<OrbisImeDialogParam*>(param_1);
     auto* extended = reinterpret_cast<OrbisImeParamExtended*>(param_2);
-    return InitDialogInternalWithClient(param, extended, param_3, static_cast<s64>(param_4), 0, 0,
-                                        0xffffffff, false);
+    return InitDialogInternalWithClient(param, extended, false);
 }
 
-int PS4_SYSV_ABI sceImeDialogInitInternal3(int* param_1, u32* param_2, u32 param_3, u64 param_4,
-                                           u32 param_5, u32 param_6) {
+int PS4_SYSV_ABI sceImeDialogInitInternal3(int* param_1, u32* param_2, u32 param_3, u64,
+                                           u32 param_5, u32) {
+    std::scoped_lock api_lock(GetDialogMutex());
     LOG_INFO(Lib_ImeDialog,
              "InitInternal3 called (param={}, extended={}, flags=0x{:X}, resource_id=0x{:X})",
              static_cast<void*>(param_1), static_cast<void*>(param_2), param_3, param_5);
     auto* param = reinterpret_cast<OrbisImeDialogParam*>(param_1);
     auto* extended = reinterpret_cast<OrbisImeParamExtended*>(param_2);
-    return InitDialogInternalWithClient(param, extended, param_3, static_cast<s64>(param_4),
-                                        param_5, param_5, param_6, false);
+    return InitDialogInternalWithClient(param, extended, false);
 }
 
 int PS4_SYSV_ABI sceImeDialogSetPanelPosition(s32 posx, s32 posy) {
+    std::scoped_lock api_lock(GetDialogMutex());
     LOG_INFO(Lib_ImeDialog, "SetPanelPosition called (client_state={}, pos=({}, {}))",
              g_ime_dlg_client ? g_ime_dlg_client->dialog_state : -1, posx, posy);
     if (!g_ime_dlg_client) {
@@ -1320,6 +1218,7 @@ int PS4_SYSV_ABI sceImeDialogSetPanelPosition(s32 posx, s32 posy) {
 }
 
 Error PS4_SYSV_ABI sceImeDialogTerm() {
+    std::unique_lock api_lock(GetDialogMutex());
     LOG_INFO(Lib_ImeDialog, "Term called (status={}, client_state={})",
              static_cast<u32>(g_ime_dlg_status),
              g_ime_dlg_client ? g_ime_dlg_client->dialog_state : -1);
@@ -1335,50 +1234,36 @@ Error PS4_SYSV_ABI sceImeDialogTerm() {
 
     LOG_DEBUG(Lib_ImeDialog, "Term: status={}, endstatus={}", static_cast<u32>(g_ime_dlg_status),
               static_cast<u32>(g_ime_dlg_result.endstatus));
-    CommitDialogResultIfNeeded();
-    (void)ImeDialogClientDisconnect(g_ime_dlg_client);
-    if (g_ime_dlg_ext_keyboard_filter_active) {
-        NotifyExtKeyboardFilterState(false);
+    const auto commit = CommitDialogResultIfNeeded(api_lock);
+    if (commit != Error::OK && commit != Error::INVALID_INPUT_TEXT_BUFFER) {
+        return commit;
     }
-    g_ime_dlg_status = OrbisImeDialogStatus::None;
-    g_ime_dlg_ui = ImeDialogUi();
-    g_ime_dlg_state = ImeDialogState();
-    g_ime_dlg_param = {};
-    g_ime_dlg_extended = {};
-    g_ime_dlg_has_extended = false;
-    g_ime_dlg_result_committed = false;
-    g_ime_dlg_ext_keyboard_filter = nullptr;
-    g_ime_dlg_ext_keyboard_filter_user_id =
-        Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID;
-    g_ime_dlg_ext_keyboard_filter_registered = false;
-    g_ime_dlg_ext_keyboard_filter_active = false;
-    g_ime_dlg_resource_id = 0;
-    DestroyImeDialogClient();
+    (void)ImeDialogClientDisconnect(g_ime_dlg_client);
+    ResetImeDialog();
 
     return Error::OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("oBmw4xrmfKs", "libSceImeDialog", 1, "libSceImeDialog", sceImeDialogAbort);
-    LIB_FUNCTION("bX4H+sxPI-o", "libSceImeDialog", 1, "libSceImeDialog", sceImeDialogForceClose);
-    LIB_FUNCTION("UFcyYDf+e88", "libSceImeDialog", 1, "libSceImeDialog",
-                 sceImeDialogForTestFunction);
-    LIB_FUNCTION("fy6ntM25pEc", "libSceImeDialog", 1, "libSceImeDialog",
-                 sceImeDialogGetCurrentStarState);
-    LIB_FUNCTION("8jqzzPioYl8", "libSceImeDialog", 1, "libSceImeDialog",
-                 sceImeDialogGetPanelPositionAndForm);
-    LIB_FUNCTION("wqsJvRXwl58", "libSceImeDialog", 1, "libSceImeDialog", sceImeDialogGetPanelSize);
-    LIB_FUNCTION("CRD+jSErEJQ", "libSceImeDialog", 1, "libSceImeDialog",
-                 sceImeDialogGetPanelSizeExtended);
-    LIB_FUNCTION("x01jxu+vxlc", "libSceImeDialog", 1, "libSceImeDialog", sceImeDialogGetResult);
-    LIB_FUNCTION("IADmD4tScBY", "libSceImeDialog", 1, "libSceImeDialog", sceImeDialogGetStatus);
-    LIB_FUNCTION("NUeBrN7hzf0", "libSceImeDialog", 1, "libSceImeDialog", sceImeDialogInit);
-    LIB_FUNCTION("KR6QDasuKco", "libSceImeDialog", 1, "libSceImeDialog", sceImeDialogInitInternal);
-    LIB_FUNCTION("oe92cnJQ9HE", "libSceImeDialog", 1, "libSceImeDialog", sceImeDialogInitInternal2);
-    LIB_FUNCTION("IoKIpNf9EK0", "libSceImeDialog", 1, "libSceImeDialog", sceImeDialogInitInternal3);
-    LIB_FUNCTION("-2WqB87KKGg", "libSceImeDialog", 1, "libSceImeDialog",
-                 sceImeDialogSetPanelPosition);
-    LIB_FUNCTION("gyTyVn+bXMw", "libSceImeDialog", 1, "libSceImeDialog", sceImeDialogTerm);
+void RegisterLib(HleModuleDefinition& module) {
+    g_libkernel = &module.AddImports<Ime::LibkernelImports>("libkernel", "libkernel", 1);
+    g_rtc = &module.AddImports<Ime::RtcImports>("libSceRtc", "libSceRtc", 1);
+
+    auto& lib = module.AddLibrary("libSceImeDialog", 1, "libSceImeDialog");
+    lib.Export<&sceImeDialogAbort>("oBmw4xrmfKs");
+    lib.Export<&sceImeDialogForceClose>("bX4H+sxPI-o");
+    lib.Export<&sceImeDialogForTestFunction>("UFcyYDf+e88");
+    lib.Export<&sceImeDialogGetCurrentStarState>("fy6ntM25pEc");
+    lib.Export<&sceImeDialogGetPanelPositionAndForm>("8jqzzPioYl8");
+    lib.Export<&sceImeDialogGetPanelSize>("wqsJvRXwl58");
+    lib.Export<&sceImeDialogGetPanelSizeExtended>("CRD+jSErEJQ");
+    lib.Export<&sceImeDialogGetResult>("x01jxu+vxlc");
+    lib.Export<&sceImeDialogGetStatus>("IADmD4tScBY");
+    lib.Export<&sceImeDialogInit>("NUeBrN7hzf0");
+    lib.Export<&sceImeDialogInitInternal>("KR6QDasuKco");
+    lib.Export<&sceImeDialogInitInternal2>("oe92cnJQ9HE");
+    lib.Export<&sceImeDialogInitInternal3>("IoKIpNf9EK0");
+    lib.Export<&sceImeDialogSetPanelPosition>("-2WqB87KKGg");
+    lib.Export<&sceImeDialogTerm>("gyTyVn+bXMw");
 };
 
 } // namespace Libraries::ImeDialog

@@ -8,8 +8,8 @@
 #include "common/types.h"
 #include "core/libraries/np/np_types2.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Np::NpSignaling {
@@ -83,5 +83,5 @@ s32 GetConnectionStatusForPeer(std::string_view online_id, s32* out_conn_id);
 
 bool GetPeerAddress(std::string_view online_id, u32* out_addr, u16* out_port);
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Np::NpSignaling
