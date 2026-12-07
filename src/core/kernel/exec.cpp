@@ -113,7 +113,7 @@ s32 ExecCopyoutStrings(LibraryInfo& obj, std::span<const std::string> argv,
     }
     constexpr u64 ps_strings_size = 0x20;
     const VAddr ps_strings_addr = stack.user_stack_top - ps_strings_size;
-    const std::string exec_path = obj.lib_path.string();
+    const std::string& exec_path = obj.lib_path;
     const u64 exec_path_size = exec_path.empty() ? 0 : exec_path.size() + 1;
     const VAddr exec_path_addr = ps_strings_addr - exec_path_size;
     const VAddr canary_addr = exec_path_addr - 0x40;

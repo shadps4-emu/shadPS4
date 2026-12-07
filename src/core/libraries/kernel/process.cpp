@@ -545,10 +545,8 @@ static VAddr OrbisRtldEntry(Core::Proc& process, VAddr stack_base) {
     ASSERT_MSG(Core::SysDynlibDoCopyRelocations(process) == ORBIS_OK,
                "libkernel copy-relocation check failed");
 
-    const auto sysmodule_path =
-        (EmulatorSettings.GetSysModulesDir() / "libSceSysmodule.sprx").string();
-    const s32 sysmodule_handle = sceKernelLoadStartModuleForSysmodule(sysmodule_path.c_str(), 0,
-                                                                      nullptr, 0, nullptr, nullptr);
+    const s32 sysmodule_handle = sceKernelLoadStartModuleForSysmodule(
+        "/system/common/lib/libSceSysmodule.sprx", 0, nullptr, 0, nullptr, nullptr);
     ASSERT_MSG(sysmodule_handle >= 0, "Unable to load libSceSysmodule.sprx: {:#x}",
                sysmodule_handle);
 

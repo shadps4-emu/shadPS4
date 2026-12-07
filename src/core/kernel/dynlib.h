@@ -29,6 +29,14 @@ enum class RtldFlags : u16 {
 };
 DECLARE_ENUM_FLAG_OPERATORS(RtldFlags)
 
+enum class PreloadFlags : u32 {
+    None = 0,
+    DlOpen = 0x2,
+    Wire = 0x20,
+    SkipCallerDir = 0x40,
+};
+DECLARE_ENUM_FLAG_OPERATORS(PreloadFlags)
+
 inline constexpr u32 DynlibsInfoHideSegments = 0x1;
 inline constexpr u32 DynlibsInfoHideInfoEx = 0x2;
 
@@ -169,7 +177,7 @@ struct ThreadLocalImage {
 
 struct RelData : ListEntry<RelData> {
     u32 refs = 0;
-    std::filesystem::path file_path;
+    std::string file_path;
     std::vector<u8> dynamic;
     std::vector<u8> sce_dynlib_data;
     std::string comment;
@@ -239,7 +247,7 @@ struct LibraryInfo {
 
     LibraryInfo* next{};
     Core::MemoryManager* memory{};
-    std::filesystem::path lib_path;
+    std::string lib_path;
     std::string name;
     Loader::Elf elf;
     s32 id{};
@@ -299,7 +307,7 @@ struct LibraryInfo {
 
 struct ExecImageParams {
     Core::MemoryManager* memory{};
-    std::filesystem::path lib_path;
+    std::string lib_path;
     std::string name;
     Loader::Elf elf;
     VAddr image_base{};
@@ -352,9 +360,10 @@ public:
     s32 LoadNeededSharedObjects();
     s32 LoadRelocate();
     s32 LoadHleModule(const Libraries::HleModuleDefinition& definition, LibraryInfo*& object,
-                      bool& needs_init, u32 flags);
+                      u32 flags);
     s32 BindHleModuleImports(const Libraries::HleModuleDefinition& definition);
-    s32 LoadPrx(const std::filesystem::path& path, LibraryInfo*& obj, bool& needs_init, u32 flags);
+    s32 LoadPrx(std::string_view path, LibraryInfo*& obj, u32 flags);
+    s32 AllocHandle();
     s32 UnloadPrx(s32 handle);
     LibraryInfo* GetLibByAddr(VAddr address, u32 segment_flags);
     LibraryInfo* FindObjByHandle(s32 handle);
@@ -400,7 +409,6 @@ private:
     static bool ParseMangledSymbol(const LibraryInfo& obj, std::string_view name,
                                    std::string_view& nid, std::string_view& library,
                                    std::string_view& module);
-    s32 AllocHandle();
     s32 RelocateObject(LibraryInfo* root);
     s32 ChangeRelroProtectionAll(MemoryProt protection);
     s32 RelocateOneObject(LibraryInfo& obj, bool relocate_jmp_slots);
@@ -411,16 +419,15 @@ private:
                   std::string_view libname = {});
     bool ResolveStub(LibraryInfo& object, u32 symbol_index, u64& address);
     LibraryInfo* FindObjByHandleLocked(s32 handle) const;
-    LibraryInfo* FindObjByPath(const std::filesystem::path& path) const;
-    PendingObject ObjNew(const std::filesystem::path& path);
+    LibraryInfo* FindObjByPath(std::string_view path) const;
+    PendingObject ObjNew(std::string_view path);
     LibraryInfo* LinkObject(PendingObject obj);
     void UnlinkObject(LibraryInfo& obj);
     void UnloadObject(LibraryInfo& obj);
-    LibraryInfo* DoLoadObject(const std::filesystem::path& requested_path,
-                              const std::filesystem::path& resolved_path, s32& error,
-                              bool wire = false);
-    LibraryInfo* PreloadPrxModules(const std::filesystem::path& requested_path, LibraryInfo* caller,
-                                   u32 flags, bool relative, s32& error);
+    LibraryInfo* DoLoadObject(std::string_view requested_path, std::string_view resolved_path,
+                              s32& error, bool wire = false);
+    LibraryInfo* PreloadPrxModules(std::string_view requested_path, LibraryInfo* caller,
+                                   PreloadFlags flags, bool relative, s32& error);
     s32 AssignStaticTls(LibraryInfo& object);
     LibraryInfo* CreateHleModule(const Libraries::HleModuleDefinition& definition, s32& error);
     s32 BindHleImports(const Libraries::HleModuleDefinition* definition);

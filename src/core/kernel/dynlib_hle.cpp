@@ -14,7 +14,6 @@
 #include "core/aerolib/aerolib.h"
 #include "core/aerolib/stubs.h"
 #include "core/devtools/widget/module_list.h"
-#include "core/emulator_settings.h"
 #include "core/kernel/dynlib.h"
 #include "core/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
@@ -46,12 +45,12 @@ static u8 HleElfSymbolType(Libraries::HleExportType type) {
     }
 }
 
-static std::filesystem::path MakeHleModulePath(std::string_view name) {
+static std::string MakeHleModulePath(std::string_view name) {
     std::string filename{name};
     if (!filename.ends_with(".sprx")) {
         filename += ".sprx";
     }
-    return EmulatorSettings.GetSysModulesDir() / filename;
+    return "/system/common/lib/" + filename;
 }
 
 LibraryInfo* DynlibsInfo::CreateHleModule(const Libraries::HleModuleDefinition& definition,
@@ -203,11 +202,10 @@ LibraryInfo* DynlibsInfo::CreateHleModule(const Libraries::HleModuleDefinition& 
 }
 
 s32 DynlibsInfo::LoadHleModule(const Libraries::HleModuleDefinition& definition,
-                               LibraryInfo*& object, bool& needs_init, u32 flags) {
+                               LibraryInfo*& object, u32 flags) {
     std::scoped_lock lock{sx_bind};
     const auto path = MakeHleModulePath(definition.name);
     object = FindObjByPath(path);
-    needs_init = object == nullptr;
     if (!object) {
         s32 error{};
         object = CreateHleModule(definition, error);
@@ -234,9 +232,7 @@ s32 DynlibsInfo::LoadHleModule(const Libraries::HleModuleDefinition& definition,
         }
         Devtools::Widget::ModuleList::AddModule(object->name, object->lib_path);
     } else {
-        const bool is_global = std::ranges::any_of(
-            list_global, [object](const ObjListEntry& entry) { return entry.obj == object; });
-        if (!is_global) {
+        if (!std::ranges::contains(list_global, object, &ObjListEntry::obj)) {
             list_global.push_back(*new ObjListEntry{}).obj = object;
         }
         InitDag(*object, obj_count);

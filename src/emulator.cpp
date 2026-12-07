@@ -741,15 +741,8 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     }
 
     const auto& sys_modules_dir = EmulatorSettings.GetSysModulesDir();
-    mnt->Mount(sys_modules_dir, "/sys/common/lib");
-    mnt->Mount(std::filesystem::exists(sys_modules_dir / "common" / "lib")
-                   ? sys_modules_dir / "common" / "lib"
-                   : sys_modules_dir,
-               "/system/common/lib");
-    mnt->Mount(std::filesystem::exists(sys_modules_dir / "priv" / "lib")
-                   ? sys_modules_dir / "priv" / "lib"
-                   : sys_modules_dir,
-               "/system/priv/lib");
+    mnt->Mount(sys_modules_dir, fmt::format("/{}/common/lib", sandbox_root));
+    mnt->Mount(sys_modules_dir, "/system/common/lib");
 
     for (auto const& mount_pair : mounts) {
         LOG_INFO(Loader, "Mounting {} to {}", mount_pair.first.string(), mount_pair.second);

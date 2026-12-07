@@ -117,21 +117,17 @@ static s32 ScanPhdr(ImageParams& imgp, std::span<const elf_program_header> heade
     return 0;
 }
 
-static BudgetPtype ClassifyModule(const std::filesystem::path& path, u64 type,
-                                  BudgetPtype process_budget) {
+static BudgetPtype ClassifyModule(std::string_view path, u64 type, BudgetPtype process_budget) {
     if (type >= 4 && type <= 7) {
         return process_budget;
     }
-    const auto guest_path = path.generic_string();
     const auto sandbox = std::string{"/"} + Libraries::Kernel::sceKernelGetFsSandboxRandomWord();
-    const auto host_system =
-        EmulatorSettings.GetSysModulesDir().lexically_normal().generic_string();
-    const bool system_path =
-        guest_path.starts_with("/system/") || guest_path.starts_with(sandbox + "/common/lib/") ||
-        guest_path.starts_with(sandbox + "/priv/lib/") ||
-        (!host_system.empty() &&
-         path.lexically_normal().generic_string().starts_with(host_system + '/'));
-    if (system_path && (path.filename() == "libc.sprx" || path.filename() == "libSceFios2.sprx")) {
+    const bool system_path = path.starts_with("/system/") ||
+                             path.starts_with(sandbox + "/common/lib/") ||
+                             path.starts_with(sandbox + "/priv/lib/");
+    const auto slash = path.find_last_of("/\\");
+    const auto filename = slash == std::string_view::npos ? path : path.substr(slash + 1);
+    if (system_path && (filename == "libc.sprx" || filename == "libSceFios2.sprx")) {
         return process_budget;
     }
     if (type == 1 || type == 0 || type == PT_FAKE) {
@@ -345,18 +341,9 @@ static s32 LoadSelfImage(Image& obj, SelfImageKind kind, bool wire = false,
                          ExecStack* stack = nullptr) {
     const auto& path = obj.lib_path;
     auto* mounts = Common::Singleton<FileSys::MntPoints>::Instance();
-    const auto guest_path = path.generic_string();
-    std::unique_ptr<FileSys::IFile> handle;
-    if (!guest_path.empty() && guest_path.front() == '/') {
-        handle = mounts->Open(guest_path, false);
-    }
+    auto handle = mounts->Open(path, false);
     if (!handle) {
-        auto host =
-            std::make_unique<FileSys::HostFile>(path, Common::FS::FileAccessMode::Read, true);
-        if (!host->IsOpen()) {
-            return ORBIS_KERNEL_ERROR_ENOENT;
-        }
-        handle = std::move(host);
+        return ORBIS_KERNEL_ERROR_ENOENT;
     }
     if (kind == SelfImageKind::SharedObject) {
         FileSys::FileStat stat{};
@@ -440,8 +427,8 @@ static s32 LoadSelfImage(Image& obj, SelfImageKind kind, bool wire = false,
         if (budget == BudgetPtype::System) {
             obj.rtld_flags |= RtldFlags::System;
         }
-        if (guest_path.starts_with("/app0/sce_module/") || guest_path.contains("/lib/libc.sprx") ||
-            guest_path.contains("/lib/libSceFios2.sprx")) {
+        if (path.starts_with("/app0/sce_module/") || path.contains("/lib/libc.sprx") ||
+            path.contains("/lib/libSceFios2.sprx")) {
             obj.rtld_flags |= RtldFlags::AppModule;
         }
     }
@@ -683,7 +670,7 @@ s32 SelfLoadSharedObject(LibraryInfo& obj, bool wire) {
 s32 ExecSelfImgact(Proc& process, const std::filesystem::path& path, ExecveImage& image) {
     image = {};
     ExecImageParams image_params{};
-    image_params.lib_path = path;
+    image_params.lib_path = path.generic_string();
     image_params.name = path.filename().string();
     image_params.memory = process.p_dynlib.p_vmspace;
     if (const s32 error =
