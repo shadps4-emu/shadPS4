@@ -72,10 +72,10 @@ void SettingsWindow::LoadSettings(std::string profile) {
     cursorTimeoutSetting = EmulatorSettings.GetCursorHideTimeout();
 
     /////////// Trophy Tab
-    trophyPopupDisabledSetting = EmulatorSettings.IsTrophyPopupDisabled();
-    trophySideSetting =
-        GetComboIndex(EmulatorSettings.GetTrophyNotificationSide(), trophySideOptions);
-    trophyDurationSetting = static_cast<float>(EmulatorSettings.GetTrophyNotificationDuration());
+    notificationPopupDisabledSetting = EmulatorSettings.IsNotificationPopupDisabled();
+    notificationSideSetting =
+        GetComboIndex(EmulatorSettings.GetNotificationSide(), notificationSideOptions);
+    notificationDurationSetting = static_cast<float>(EmulatorSettings.GetNotificationDuration());
 
     /////////// Log Tab
     logEnableSetting = EmulatorSettings.IsLogEnable();
@@ -129,9 +129,10 @@ void SettingsWindow::SaveSettings(std::string profile) {
     EmulatorSettings.SetCursorHideTimeout(cursorTimeoutSetting, isSpecific);
 
     /////////// Trophy Tab
-    EmulatorSettings.SetTrophyPopupDisabled(trophyPopupDisabledSetting, isSpecific);
-    EmulatorSettings.SetTrophyNotificationSide(trophySideOptions.at(trophySideSetting), isSpecific);
-    EmulatorSettings.SetTrophyNotificationDuration(static_cast<double>(trophyDurationSetting));
+    EmulatorSettings.SetNotificationPopupDisabled(notificationPopupDisabledSetting, isSpecific);
+    EmulatorSettings.SetNotificationSide(notificationSideOptions.at(notificationSideSetting),
+                                         isSpecific);
+    EmulatorSettings.SetNotificationDuration(static_cast<double>(notificationDurationSetting));
 
     /////////// Log Tab
     EmulatorSettings.SetLogEnable(logEnableSetting, isSpecific);
@@ -754,11 +755,11 @@ void SettingsWindow::DrawSettingsTable(SettingsCategory category) {
             ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, 500.0f * uiScale);
             ImGui::TableSetupColumn("Value");
 
-            AddSettingCheckbox("Disable Trophy Notification", trophyPopupDisabledSetting);
-            if (!trophyPopupDisabledSetting) {
-                AddSettingCombo("Trophy Notification Position", trophySideSetting,
-                                trophySideOptions);
-                AddSettingSliderFloat("Trophy Notification Duration", trophyDurationSetting, 0.f,
+            AddSettingCheckbox("Disable Notifications", notificationPopupDisabledSetting);
+            if (!notificationPopupDisabledSetting) {
+                AddSettingCombo("Notification Position", notificationSideSetting,
+                                notificationSideOptions);
+                AddSettingSliderFloat("Notification Duration", notificationDurationSetting, 0.f,
                                       10.f, 1);
             }
 

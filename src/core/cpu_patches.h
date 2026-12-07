@@ -76,16 +76,23 @@ struct RedZonePatchResult {
 void RegisterPatchModule(void* module_ptr, u64 module_size, void* trampoline_area_ptr,
                          u64 trampoline_area_size);
 
-/// Fixed-point bit shift for guest TSC frequency scaling factor (4.60 fixed-point).
-constexpr u32 GuestTscMultiplierShift = 60;
+struct GuestTscScale {
+    u64 frac_multiplier;
+    u64 integer_part;
+};
 
 /// Updates the guest TSC scaling factor when CPU/TSC frequency changes.
 void UpdateGuestTscMultiplier();
-const u64* GetGuestTscMultiplierPtr();
-u64 GetGuestTscMultiplier();
+GuestTscScale GetGuestTscScale();
+u64 ScaleHostTsc(u64 host_tsc);
 
 /// Applies CPU patches that need to be done before beginning executions.
 void PrePatchInstructions(u64 segment_addr, u64 segment_size);
+
+/// Patches RDTSC/RDTSCP instructions in an executable segment when full static CPU patching is not
+/// enabled, using EH function boundaries when available.
+void PatchGuestRdtsc(u64 segment_addr, u64 segment_size,
+                     std::span<const uintptr_t> function_starts);
 
 // Windows static guest red-zone protection
 /// Keeps Windows exception dispatch outside live guest red zones at faultable memory accesses.
