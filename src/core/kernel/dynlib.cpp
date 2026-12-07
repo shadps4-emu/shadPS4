@@ -2177,35 +2177,20 @@ s32 DigestDynamic(LibraryInfo& obj) {
     const auto entries = std::span(reinterpret_cast<const elf_dynamic*>(dynamic.data()),
                                    dynamic.size() / sizeof(elf_dynamic));
     const auto end = std::ranges::find(entries, DT_NULL, &elf_dynamic::d_tag);
-    const auto get_string = [&rel](u64 offset) -> std::optional<std::string_view> {
-        if (offset >= rel.str_table_size) {
-            return std::nullopt;
-        }
-        const char* begin = rel.str_table + offset;
-        const auto* terminator =
-            static_cast<const char*>(std::memchr(begin, '\0', rel.str_table_size - offset));
-        return terminator ? std::optional<std::string_view>{std::string_view(begin, terminator)}
-                          : std::nullopt;
-    };
 
-    constexpr s64 DtFlags1 = 0x6ffffffb;
     constexpr u64 DfSymbolic = 0x2;
     constexpr u64 DfTextrel = 0x4;
     constexpr u64 DfBindNow = 0x8;
     std::optional<u64> soname_offset;
-    bool has_fingerprint{};
+    std::optional<u64> fingerprint_offset;
 
     for (auto dyn = entries.begin(); dyn != end; ++dyn) {
         const u64 value = dyn->d_un.d_val;
         switch (dyn->d_tag) {
         case DT_INIT:
         case DT_FINI: {
-            if (value > std::numeric_limits<VAddr>::max() - obj.relocbase) {
-                return ORBIS_KERNEL_ERROR_ENOEXEC;
-            }
             const VAddr address = obj.relocbase + value;
-            if (address < obj.mapbase || obj.text_size < sizeof(u64) ||
-                address - obj.mapbase > obj.text_size - sizeof(u64)) {
+            if (address < obj.mapbase || address + sizeof(u64) > obj.mapbase + obj.text_size) {
                 return ORBIS_KERNEL_ERROR_ENOEXEC;
             }
             if (dyn->d_tag == DT_INIT) {
@@ -2215,16 +2200,14 @@ s32 DigestDynamic(LibraryInfo& obj) {
             }
             break;
         }
+        case DT_PLTGOT:
         case DT_SCE_PLTGOT: {
-            obj.pltgot_virtual_addr = value;
-            if (value > std::numeric_limits<VAddr>::max() - obj.relocbase) {
-                return ORBIS_KERNEL_ERROR_ENOEXEC;
-            }
             const VAddr address = obj.relocbase + value;
-            const bool in_data = address >= obj.data_addr && obj.data_size >= sizeof(u64) &&
-                                 address - obj.data_addr <= obj.data_size - sizeof(u64);
-            const bool in_relro = address >= obj.relro_addr && obj.relro_size >= sizeof(u64) &&
-                                  address - obj.relro_addr <= obj.relro_size - sizeof(u64);
+            obj.pltgot = address;
+            const bool in_data =
+                address >= obj.data_addr && address + sizeof(u64) <= obj.data_addr + obj.data_size;
+            const bool in_relro = obj.relro_addr && obj.relro_size && address >= obj.relro_addr &&
+                                  address + sizeof(u64) <= obj.relro_addr + obj.relro_size;
             if (!in_data && !in_relro) {
                 return ORBIS_KERNEL_ERROR_ENOEXEC;
             }
@@ -2234,46 +2217,42 @@ s32 DigestDynamic(LibraryInfo& obj) {
             obj.textrel = true;
             break;
         case DT_FLAGS:
-            obj.flags = value;
-            if ((value & DfSymbolic) || (value & DfBindNow)) {
+            if (value & DfSymbolic) {
+                LOG_ERROR(Core_Linker, "DF_SYMBOLIC is obsolete.");
                 return ORBIS_KERNEL_ERROR_ENOEXEC;
             }
             if (value & DfTextrel) {
                 obj.textrel = true;
             }
-            break;
-        case DtFlags1:
-            if (value & (0x40 | 0x8 | 0x1 | 0x10)) {
+            if (value & DfBindNow) {
+                LOG_ERROR(Core_Linker, "DF_BINDNOW is obsolete.");
                 return ORBIS_KERNEL_ERROR_ENOEXEC;
             }
             break;
-        case DT_DEBUG:
-            obj.debug = value;
-            break;
-        case DT_INIT_ARRAY:
-            obj.init_array_virtual_addr = value;
-            break;
-        case DT_FINI_ARRAY:
-            obj.fini_array_virtual_addr = value;
-            break;
-        case DT_INIT_ARRAYSZ:
-            obj.init_array_size = value;
-            break;
-        case DT_FINI_ARRAYSZ:
-            obj.fini_array_size = value;
-            break;
-        case DT_PREINIT_ARRAY:
-            obj.preinit_array_virtual_addr = value;
-            break;
-        case DT_PREINIT_ARRAYSZ:
-            obj.preinit_array_size = value;
+        case DT_FLAGS_1:
+            if (value & 0x40) {
+                LOG_ERROR(Core_Linker, "DF_1_NOOPEN is obsolete.");
+                return ORBIS_KERNEL_ERROR_ENOEXEC;
+            }
+            if (value & 0x1) {
+                LOG_ERROR(Core_Linker, "DF_1_BIND_NOW is obsolete.");
+                return ORBIS_KERNEL_ERROR_ENOEXEC;
+            }
+            if (value & 0x8) {
+                LOG_ERROR(Core_Linker, "DF_1_NODELETE is obsolete.");
+                return ORBIS_KERNEL_ERROR_ENOEXEC;
+            }
+            if (value & 0x10) {
+                LOG_ERROR(Core_Linker, "DF_1_LOADFLTR is obsolete.");
+                return ORBIS_KERNEL_ERROR_ENOEXEC;
+            }
             break;
         case DT_NEEDED: {
-            const auto name = get_string(value);
-            if (!name) {
+            const auto name = obj.ObjGetStr(value);
+            if (!name.data()) {
                 return ORBIS_KERNEL_ERROR_EINVAL;
             }
-            obj.needed.push_back(*new NeededEntry{}).name = *name;
+            obj.needed.push_back(*new NeededEntry{}).name = name;
             break;
         }
         case DT_SCE_MODULE_INFO:
@@ -2289,11 +2268,11 @@ s32 DigestDynamic(LibraryInfo& obj) {
             entry.id = static_cast<u16>(value >> 48);
             entry.exported = dyn->d_tag == DT_SCE_EXPORT_LIB;
             if (dyn->d_tag == DT_SCE_MODULE_INFO) {
-                const auto module_name = get_string(entry.name_offset);
-                if (!module_name) {
+                const auto module_name = obj.ObjGetStr(entry.name_offset);
+                if (!module_name.data()) {
                     return ORBIS_KERNEL_ERROR_EINVAL;
                 }
-                std::string full_name(*module_name);
+                std::string full_name(module_name);
                 full_name += ".sprx";
                 info.name.fill(0);
                 full_name.copy(info.name.data(), info.name.size() - 1);
@@ -2318,15 +2297,14 @@ s32 DigestDynamic(LibraryInfo& obj) {
             if (value > dynlib.size() || info.fingerprint.size() > dynlib.size() - value) {
                 return ORBIS_KERNEL_ERROR_ENOEXEC;
             }
-            std::memcpy(info.fingerprint.data(), dynlib.data() + value, info.fingerprint.size());
-            has_fingerprint = true;
+            fingerprint_offset = value;
             break;
         case DT_SCE_ORIGINAL_FILENAME: {
-            const auto filename = get_string(value);
-            if (!filename) {
+            const auto filename = obj.ObjGetStr(value);
+            if (!filename.data()) {
                 return ORBIS_KERNEL_ERROR_EINVAL;
             }
-            obj.original_filename.assign(*filename);
+            obj.original_filename.assign(filename);
             break;
         }
         case DT_SONAME:
@@ -2345,39 +2323,59 @@ s32 DigestDynamic(LibraryInfo& obj) {
         case DT_SCE_RELASZ:
         case DT_SCE_RELAENT:
         case DT_SCE_SYMENT:
+        case DT_PLTRELSZ:
+        case DT_HASH:
+        case DT_STRTAB:
+        case DT_SYMTAB:
+        case DT_RELA:
+        case DT_RELASZ:
+        case DT_RELAENT:
+        case DT_STRSZ:
+        case DT_SYMENT:
+        case DT_PLTREL:
+        case DT_DEBUG:
+        case DT_JMPREL:
+        case DT_INIT_ARRAY:
+        case DT_FINI_ARRAY:
+        case DT_INIT_ARRAYSZ:
+        case DT_FINI_ARRAYSZ:
+        case DT_PREINIT_ARRAY:
+        case DT_PREINIT_ARRAYSZ:
+        case DT_RELACOUNT:
             break;
-        case 2:          // DT_PLTRELSZ
-        case 8:          // DT_RELASZ
-        case 9:          // DT_RELAENT
-        case 10:         // DT_STRSZ
-        case 11:         // DT_SYMENT
-        case 20:         // DT_PLTREL
-        case 0x6ffffff9: // DT_RELACOUNT
-            break;
-        case 0x60000005: // DT_SCE_IDTABENTSZ
+        case DT_SCE_IDTABENTSZ:
             if (value != sizeof(u64)) {
+                LOG_ERROR(Core_Linker, "Unsupported value in DT_SCE_IDTABENTSZ in {}.",
+                          obj.lib_path);
                 return ORBIS_KERNEL_ERROR_EINVAL;
             }
             break;
-        case 16: // DT_SYMBOLIC
+        case DT_SYMBOLIC:
+            LOG_ERROR(Core_Linker, "DT_SYMBOLIC is obsolete.");
             return ORBIS_KERNEL_ERROR_ENOEXEC;
         default:
-            // AcquirePerFileInfoObj rejects unsupported tags before this pass.
+            LOG_ERROR(Core_Linker, "Unsupported DT tag {:#x} found in {}", dyn->d_tag,
+                      obj.lib_path);
             return ORBIS_KERNEL_ERROR_ENOEXEC;
         }
     }
 
-    if (!has_fingerprint && dynlib.size() >= info.fingerprint.size()) {
+    if (fingerprint_offset) {
+        std::memcpy(info.fingerprint.data(), dynlib.data() + *fingerprint_offset,
+                    info.fingerprint.size());
+    } else if (dynlib.size() >= info.fingerprint.size()) {
         std::memcpy(info.fingerprint.data(), dynlib.data(), info.fingerprint.size());
+    } else {
+        info.fingerprint.fill(0);
     }
 
     if (soname_offset) {
-        const auto soname = get_string(*soname_offset);
-        if (!soname) {
+        const auto soname = obj.ObjGetStr(*soname_offset);
+        if (!soname.data()) {
             return ORBIS_KERNEL_ERROR_EINVAL;
         }
-        obj.soname.assign(*soname);
-        obj.names.push_back(*new NameEntry{}).name.assign(*soname);
+        obj.soname.assign(soname);
+        obj.names.push_back(*new NameEntry{}).name.assign(soname);
     }
 
     return ORBIS_OK;
@@ -2385,12 +2383,11 @@ s32 DigestDynamic(LibraryInfo& obj) {
 
 std::string_view LibraryInfo::ObjGetStr(u64 offset) const {
     if (!rel_data || !rel_data->str_table || offset >= rel_data->str_table_size) {
+        LOG_ERROR(Core_Linker, "offset={:#x} is out of range of string table of {}.", offset,
+                  lib_path);
         return {};
     }
-    const char* begin = rel_data->str_table + offset;
-    const auto* end =
-        static_cast<const char*>(std::memchr(begin, 0, rel_data->str_table_size - offset));
-    return end ? std::string_view(begin, end) : std::string_view{};
+    return rel_data->str_table + offset;
 }
 
 const LibraryEntry* LibraryInfo::GetSubModule(u16 id) const {

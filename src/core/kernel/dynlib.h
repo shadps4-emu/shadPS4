@@ -279,16 +279,8 @@ struct LibraryInfo {
     u32 eh_frame_size{};
     VAddr init_proc_addr{};
     VAddr fini_proc_addr{};
-    u64 pltgot_virtual_addr{};
-    u64 init_array_virtual_addr{};
-    u64 fini_array_virtual_addr{};
-    u64 preinit_array_virtual_addr{};
-    u64 init_array_size{};
-    u64 fini_array_size{};
-    u64 preinit_array_size{};
-    u64 debug{};
+    VAddr pltgot{};
     bool textrel{};
-    u64 flags{};
     std::string original_filename;
     std::string soname;
     RelData* rel_data{};
