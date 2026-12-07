@@ -1225,7 +1225,7 @@ int PS4_SYSV_ABI sceNpTrophyUnlockTrophy(OrbisNpTrophyContext context, OrbisNpTr
     if (unlock_platinum) {
         std::thread plat_popup_thread{[=]() {
             std::this_thread::sleep_for(std::chrono::milliseconds(
-                (s32)EmulatorSettings.GetTrophyNotificationDuration() * 1000 + 250));
+                (s32)EmulatorSettings.GetNotificationDuration() * 1000 + 250));
             AddTrophyToQueue(platinum_icon_path, platinum_name, "P");
         }};
         plat_popup_thread.detach();
