@@ -19,6 +19,11 @@ static constexpr size_t TlsTcbSize = 0x40;
 static constexpr size_t TlsTcbAlign = 0x20;
 
 static std::shared_mutex RtldLock;
+static std::atomic<u32> g_tls_generation{1};
+
+void IncrementTlsGeneration() {
+    ++g_tls_generation;
+}
 
 static void* AllocateTls(Core::DynlibsInfo& dl, bool is_primary) {
     static constexpr size_t TcbSize = 0x40;
@@ -52,7 +57,7 @@ static void FreeTls(Core::DynlibsInfo& dl, void* pointer) {
 static void AllocateDtv(Core::DynlibsInfo& dl, Core::Tcb& tcb) {
     std::scoped_lock lk{dl.sx_bind};
     auto* dtv = new Core::DtvEntry[dl.tls_max + 2]{};
-    dtv[0].counter = dl.tls_generation;
+    dtv[0].counter = g_tls_generation.load();
     dtv[1].counter = dl.tls_max;
     auto* tls_end = reinterpret_cast<u8*>(&tcb);
     for (const auto& entry : dl.list_main) {
@@ -90,6 +95,7 @@ Core::Tcb* TcbCtor(Pthread* thread, int initial) {
 }
 
 void InitializePrimaryThreadTls() {
+    g_tls_generation = 1;
     auto* thread = g_curthread;
     ASSERT_MSG(thread && !thread->tcb, "Primary thread TLS is already initialized");
     thread->tcb = TcbCtor(thread, 1 /* primary thread TLS */);
@@ -149,20 +155,40 @@ void* PS4_SYSV_ABI TlsGetAddr(TlsIndex* index) {
 
     auto* tcb = Core::GetTcbBase();
     auto* dtv_table = tcb->tcb_dtv;
-    if (dtv_table[0].counter != dl.tls_generation) {
+    const u32 tls_generation = g_tls_generation.load();
+    if (dtv_table[0].counter != tls_generation) {
         // Generation counter changed, a dynamic module was either loaded or unloaded.
         const u32 old_num_dtvs = dtv_table[1].counter;
-        ASSERT_MSG(dl.tls_max > old_num_dtvs, "Module unloading unsupported");
-        // LibraryInfo was loaded, increase DTV table size.
-        auto* new_dtv_table = new Core::DtvEntry[dl.tls_max + 2]{};
-        std::memcpy(new_dtv_table + 2, dtv_table + 2, old_num_dtvs * sizeof(Core::DtvEntry));
-        new_dtv_table[0].counter = dl.tls_generation;
-        new_dtv_table[1].counter = dl.tls_max;
-        delete[] dtv_table;
+        for (u32 i = 1; i <= old_num_dtvs; ++i) {
+            u8* ptr = dtv_table[i + 1].pointer;
+            if (!ptr) {
+                continue;
+            }
+            const bool still_loaded = std::ranges::any_of(
+                dl.objects, [i](const Core::LibraryInfo& obj) { return obj.tls.modid == i; });
+            if (!still_loaded) {
+                if (dl.heap_api && dl.heap_api->heap_free) {
+                    dl.heap_api->heap_free(ptr);
+                } else {
+                    std::free(ptr);
+                }
+                dtv_table[i + 1].pointer = nullptr;
+            }
+        }
+        if (dl.tls_max != old_num_dtvs) {
+            auto* new_dtv_table = new Core::DtvEntry[dl.tls_max + 2]{};
+            const u32 copy_count = std::min(old_num_dtvs, dl.tls_max);
+            std::memcpy(new_dtv_table + 2, dtv_table + 2, copy_count * sizeof(Core::DtvEntry));
+            new_dtv_table[0].counter = tls_generation;
+            new_dtv_table[1].counter = dl.tls_max;
+            delete[] dtv_table;
 
-        // Update TCB pointer.
-        tcb->tcb_dtv = new_dtv_table;
-        dtv_table = new_dtv_table;
+            // Update TCB pointer.
+            tcb->tcb_dtv = new_dtv_table;
+            dtv_table = new_dtv_table;
+        } else {
+            dtv_table[0].counter = tls_generation;
+        }
     }
 
     u8* addr = dtv_table[module_index + 1].pointer;

@@ -126,8 +126,11 @@ DynlibsInfo::PendingObject DynlibsInfo::ObjNew(const std::filesystem::path& path
     return obj;
 }
 
-void DynlibsInfo::ObjFree(LibraryInfo* obj) {
+void DynlibsInfo::FreeObject(LibraryInfo* obj) {
     ReleasePerFileInfoObj(*obj);
+    if (obj->hle_definition) {
+        obj->hle_definition->imports_bound = false;
+    }
     if (obj->hle_metadata_addr != 0 && obj->hle_metadata_size != 0 && obj->memory) {
         obj->memory->UnmapMemory(obj->hle_metadata_addr, obj->hle_metadata_size);
     }
@@ -135,6 +138,14 @@ void DynlibsInfo::ObjFree(LibraryInfo* obj) {
         SelfUnloadImage(*obj->memory, obj->image_base, obj->mapsize);
     }
     delete obj;
+}
+
+void DynlibsInfo::ObjFree(LibraryInfo* obj) {
+    if (True(obj->rtld_flags & RtldFlags::TlsDone) && obj->tls.offset == tls_last_offset) {
+        tls_last_offset = obj->tls.offset - obj->tls.image_size;
+        tls_last_size = 0;
+    }
+    FreeObject(obj);
 }
 
 LibraryInfo* DynlibsInfo::LinkObject(PendingObject obj) {
@@ -168,19 +179,29 @@ void DynlibsInfo::UnlinkObject(LibraryInfo& obj) {
     }
 }
 
-void DynlibsInfo::UnloadObject(LibraryInfo& obj) {
-    UnlinkObject(obj);
-    RemoveFromObjList(list_main, &obj);
-    LibraryInfo* previous = nullptr;
-    for (auto& entry : objects) {
-        if (&entry == &obj) {
+void DynlibsInfo::UnloadObject(LibraryInfo& root) {
+    ASSERT_MSG(root.ref_count == 0, "Unloading a library with no refs");
+    UnlinkObject(root);
+    LibraryInfo* previous = objects.front();
+    if (!previous) {
+        return;
+    }
+    for (auto* lib = previous->next; lib != nullptr;) {
+        auto* next = lib->next;
+        if (lib->ref_count == 0) {
+            if (lib->image_base != 0 && lib->memory) {
+                SelfUnloadImage(*lib->memory, lib->image_base, lib->mapsize);
+                lib->image_base = 0;
+            }
+            RemoveFromObjList(list_main, lib);
             objects.unlink_after(previous);
             --obj_count;
-            break;
+            ObjFree(lib);
+        } else {
+            previous = lib;
         }
-        previous = &entry;
+        lib = next;
     }
-    ObjFree(&obj);
 }
 
 static s32 DynlibInitializePltGotEach(const LibraryInfo& obj) {
@@ -262,7 +283,6 @@ LibraryInfo* DynlibsInfo::DoLoadObject(const std::filesystem::path& requested_pa
     if (obj->tls.image_size == 0) {
         obj->tls.modid = 0;
     } else {
-        ++tls_generation;
         u32 candidate = 1;
         while (candidate <= tls_max &&
                std::ranges::any_of(objects, [candidate](const LibraryInfo& loaded) {
@@ -277,12 +297,12 @@ LibraryInfo* DynlibsInfo::DoLoadObject(const std::filesystem::path& requested_pa
     }
     error = DigestDynamic(*obj);
     if (error != 0) {
-        LOG_ERROR(Core_Linker, "DigestDynamic() failed rv={:#x}", error);
+        LOG_ERROR(Core_Linker, "DigestDynamic failed rv={:#x}", error);
         return nullptr;
     }
     error = DynlibInitializePltGotEach(*obj);
     if (error != 0) {
-        LOG_ERROR(Core_Linker, "DynlibInitializePltGotEach() failed rv={:#x}", error);
+        LOG_ERROR(Core_Linker, "DynlibInitializePltGotEach failed rv={:#x}", error);
         return nullptr;
     }
     if (obj->textrel) {
@@ -321,7 +341,6 @@ void DynlibsInfo::AbortExec() {
     sym_zero = {};
     obj_count = sdk_version = bits = 0;
     next_handle = 1;
-    tls_generation = 1;
     tls_max = 0;
     tls_last_offset = tls_last_size = tls_static_size = tls_static_space = 0;
     p_vmspace->SetSdkVersion(0);
@@ -701,7 +720,6 @@ s32 DynlibsInfo::LoadPrx(const std::filesystem::path& path, LibraryInfo*& obj, b
                          u32 flags) {
     std::scoped_lock lock{sx_bind};
     const auto previous_tls_max = tls_max;
-    const auto previous_tls_generation = tls_generation;
     const auto exact = std::ranges::find_if(objects, [&](const LibraryInfo& object) {
         return &object != libprogram && object.lib_path == path;
     });
@@ -742,7 +760,6 @@ s32 DynlibsInfo::LoadPrx(const std::filesystem::path& path, LibraryInfo*& obj, b
             UnloadObject(*obj);
             obj = nullptr;
             tls_max = previous_tls_max;
-            tls_generation = previous_tls_generation;
             return relocate_error;
         }
     }
@@ -750,6 +767,168 @@ s32 DynlibsInfo::LoadPrx(const std::filesystem::path& path, LibraryInfo*& obj, b
         Devtools::Widget::ModuleList::AddModule(obj->name, obj->lib_path);
     }
     return 0;
+}
+
+s32 DynlibsInfo::UnlinkNonPltRelocEach(LibraryInfo& obj, LibraryInfo& root) {
+    if (!obj.rel_data) {
+        return ORBIS_OK;
+    }
+    const auto& rel = *obj.rel_data;
+    if (!rel.relocation_table || rel.relocation_table_size == 0) {
+        return ORBIS_OK;
+    }
+    const auto base = obj.GetRelocBase();
+    const u32 count = static_cast<u32>(rel.relocation_table_size / sizeof(elf_relocation));
+    for (u32 i = 0; i < count; ++i) {
+        if (!obj.TestReloBit(i)) {
+            continue;
+        }
+        const auto& rela = rel.relocation_table[i];
+        const auto def = FindSymDef(obj, rela.GetSymbol(), false);
+        if (!def.symbol || def.object != &root) {
+            continue;
+        }
+
+        const auto type = rela.GetType();
+        const auto where = base + rela.rel_offset;
+        u64 value{};
+        size_t width{};
+        switch (type) {
+        case R_X86_64_NONE:
+            continue;
+        case R_X86_64_64:
+        case R_X86_64_GLOB_DAT:
+        case R_X86_64_RELATIVE:
+        case R_X86_64_TPOFF64:
+            value = 0x840000000ULL;
+            width = sizeof(u64);
+            break;
+        case R_X86_64_PC32:
+        case R_X86_64_TPOFF32:
+            value = 0x40000000U;
+            width = sizeof(u32);
+            break;
+        case R_X86_64_COPY:
+            if (False(obj.rtld_flags & RtldFlags::MainProgram)) {
+                LOG_ERROR(Core_Linker, "Unexpected R_X86_64_COPY relocation in {}", obj.name);
+                return ORBIS_KERNEL_ERROR_ENOEXEC;
+            }
+            continue;
+        case R_X86_64_DTPMOD64:
+        case R_X86_64_DTPOFF64:
+            value = 0;
+            width = sizeof(u64);
+            break;
+        case R_X86_64_DTPOFF32:
+            value = 0;
+            width = sizeof(u32);
+            break;
+        default:
+            LOG_ERROR(Core_Linker, "Unsupported relocation type {} in non-PLT unlink for {}", type,
+                      obj.name);
+            return ORBIS_KERNEL_ERROR_ENOEXEC;
+        }
+        if (const auto error = RelocateTextOrDataSegment(obj, &value, where, width);
+            error != ORBIS_OK) {
+            LOG_ERROR(Core_Linker, "Non-PLT unlink write failed in {} at {:#x}: {:#x}", obj.name,
+                      where, error);
+            return error;
+        }
+        obj.ClearReloBit(i);
+    }
+    return ORBIS_OK;
+}
+
+s32 DynlibsInfo::UnlinkPltRelocEach(LibraryInfo& obj, LibraryInfo& root) {
+    if (!obj.rel_data) {
+        return ORBIS_OK;
+    }
+    const auto& rel = *obj.rel_data;
+    if (!rel.jmp_relocation_table || rel.jmp_relocation_table_size == 0) {
+        return ORBIS_OK;
+    }
+    const auto base = obj.GetRelocBase();
+    const u32 rela_count = static_cast<u32>(rel.relocation_table_size / sizeof(elf_relocation));
+    const u32 plt_count = static_cast<u32>(rel.jmp_relocation_table_size / sizeof(elf_relocation));
+    for (u32 i = 0; i < plt_count; ++i) {
+        if (!obj.TestReloBit(rela_count + i)) {
+            continue;
+        }
+        const auto& rela = rel.jmp_relocation_table[i];
+        if (rela.GetType() != R_X86_64_JUMP_SLOT) {
+            LOG_ERROR(Core_Linker, "Unexpected PLT relocation type {} in {}", rela.GetType(),
+                      obj.name);
+            return ORBIS_KERNEL_ERROR_ENOEXEC;
+        }
+        const auto def = FindSymDef(obj, rela.GetSymbol(), true);
+        if (!def.symbol || def.object != &root) {
+            continue;
+        }
+
+        const auto where = base + rela.rel_offset;
+        const u64 lazy_binding_value = LazyPltMarker | i;
+        if (const auto error =
+                RelocateTextOrDataSegment(obj, &lazy_binding_value, where, sizeof(u64));
+            error != ORBIS_OK) {
+            LOG_ERROR(Core_Linker, "PLT unlink write failed in {} at {:#x}: {:#x}", obj.name, where,
+                      error);
+            return error;
+        }
+        obj.ClearReloBit(rela_count + i);
+    }
+    return ORBIS_OK;
+}
+
+void DynlibsInfo::UnlinkImportedSymbols(LibraryInfo& root) {
+    const auto* root_module = root.GetSubModule(0);
+    if (!root_module) {
+        return;
+    }
+    const auto root_module_name = root.ObjGetStr(root_module->name_offset);
+    if (root_module_name.empty()) {
+        return;
+    }
+
+    if (ChangeRelroProtectionAll(MemoryProt::CpuRead | MemoryProt::CpuWrite) != ORBIS_OK) {
+        return;
+    }
+    for (auto& entry : objects) {
+        if (&entry == &root || entry.is_hle || !entry.rel_data) {
+            continue;
+        }
+        const bool imports_root =
+            std::ranges::any_of(entry.lib_modules, [&](const LibraryEntry& mod) {
+                return mod.id != 0 && entry.ObjGetStr(mod.name_offset) == root_module_name;
+            });
+        if (!imports_root) {
+            continue;
+        }
+        if (UnlinkNonPltRelocEach(entry, root) != ORBIS_OK ||
+            UnlinkPltRelocEach(entry, root) != ORBIS_OK) {
+            break;
+        }
+    }
+    ChangeRelroProtectionAll(MemoryProt::CpuRead);
+}
+
+s32 DynlibsInfo::UnloadPrx(s32 handle) {
+    std::scoped_lock lk{sx_bind};
+    auto* root = FindObjByHandleLocked(handle);
+    if (!root) {
+        return ORBIS_KERNEL_ERROR_ESRCH;
+    }
+    const u32 ref_count = root->ref_count;
+    if (ref_count == 0) {
+        LOG_ERROR(Core_Linker, "Invalid shared object handle {:#x}", root->id);
+        return ORBIS_KERNEL_ERROR_ESRCH;
+    }
+    UnrefDag(*root);
+    if (ref_count != 1) {
+        return ORBIS_OK;
+    }
+    UnlinkImportedSymbols(*root);
+    UnloadObject(*root);
+    return ORBIS_OK;
 }
 
 LibraryInfo* DynlibsInfo::GetLibByAddr(VAddr address, u32 segment_flags) {
@@ -2421,6 +2600,14 @@ s32 SysDynlibLoadPrx(Proc& process, const char* path, u32 flags, s32* handle) {
         }
     }
     return error;
+}
+
+s32 SysDynlibUnloadPrx(Proc& process, s32 handle) {
+    auto& dl = process.p_dynlib;
+    if (!dl.libprogram || !dl.libprogram->IsDynamic()) {
+        return ORBIS_KERNEL_ERROR_EPERM;
+    }
+    return dl.UnloadPrx(handle);
 }
 
 s32 SysDynlibLoadHle(Proc& process, const Libraries::HleModuleDefinition& definition, s32* handle,

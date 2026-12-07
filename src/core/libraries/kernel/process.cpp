@@ -24,6 +24,10 @@ namespace Libraries::Kernel {
 
 static s32 g_neo_mode = -1;
 static std::mutex g_rtld_module_lock;
+using ThreadAtexitCountFn = PS4_SYSV_ABI s32 (*)(s32);
+using ThreadAtexitReportFn = PS4_SYSV_ABI void (*)(s32);
+static ThreadAtexitCountFn g_thread_atexit_count{};
+static ThreadAtexitReportFn g_thread_atexit_report{};
 static s32 g_guest_argc{};
 static const char** g_guest_argv{};
 static const char** g_guest_environ{};
@@ -148,6 +152,9 @@ static s32 LoadStartModuleImpl(const char* module_filename, u64 args, const void
     if (object->started) {
         return handle;
     }
+    if (object->tls.image_size != 0) {
+        IncrementTlsGeneration();
+    }
 
     VAddr module_param_addr{};
     if (const s32 error = Core::SysDynlibGetObjMember(process, handle, 8, &module_param_addr);
@@ -222,15 +229,101 @@ static s32 PS4_SYSV_ABI SysDynlibLoadPrx(const char* path, u32 flags, s32* handl
     return Core::SysDynlibLoadPrx(Core::CurProc(), path, flags, handle);
 }
 
+static s32 PS4_SYSV_ABI SysDynlibUnloadPrx(s32 handle) {
+    return Core::SysDynlibUnloadPrx(Core::CurProc(), handle);
+}
+
 static s32 PS4_SYSV_ABI SysDynlibGetObjMember(s32 handle, u32 member, VAddr* value) {
     return Core::SysDynlibGetObjMember(Core::CurProc(), handle, member, value);
 }
 
+static void PS4_SYSV_ABI _sceKernelSetThreadAtexitCount(ThreadAtexitCountFn fn) {
+    g_thread_atexit_count = fn;
+}
+
+static void PS4_SYSV_ABI _sceKernelSetThreadAtexitReport(ThreadAtexitReportFn fn) {
+    g_thread_atexit_report = fn;
+}
+
+static s32 PS4_SYSV_ABI _sceKernelRtldThreadAtexitIncrement(VAddr addr) {
+    std::scoped_lock lk{g_rtld_module_lock};
+    auto* mod = Core::CurProc().p_dynlib.GetLibByAddr(addr, 7);
+    if (!mod) {
+        return -1;
+    }
+    ++mod->thread_dtor_count;
+    return 0;
+}
+
+static void PS4_SYSV_ABI _sceKernelRtldThreadAtexitDecrement(VAddr addr) {
+    std::scoped_lock lk{g_rtld_module_lock};
+    if (auto* mod = Core::CurProc().p_dynlib.GetLibByAddr(addr, 7)) {
+        --mod->thread_dtor_count;
+    }
+}
+
 s32 PS4_SYSV_ABI sceKernelStopUnloadModule(s32 handle, u64 args, const void* argp, u32 flags,
                                            const void* pOpt, s32* pRes) {
-    LOG_ERROR(Lib_Kernel, "(STUBBED) handle = {:#x}", handle);
-    if (pRes) {
-        *pRes = 0;
+    if (flags != 0 || pOpt != nullptr) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+    if (handle == 0) {
+        LOG_ERROR(Lib_Kernel, "Unloading main module is prohibited.");
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+
+    auto& process = Core::CurProc();
+    auto& dl = process.p_dynlib;
+    std::unique_lock lk{g_rtld_module_lock};
+
+    auto* object = dl.FindObjByHandle(handle);
+    if (!object) {
+        return ORBIS_KERNEL_ERROR_ESRCH;
+    }
+
+    LOG_INFO(Lib_Kernel, "called handle = {:#x}, name = {}, ref_count = {}", handle, object->name,
+             object->ref_count);
+
+    const s32 dtor_count = object->thread_dtor_count.load();
+    if (dtor_count != 0 && object->ref_count == 1 &&
+        !(g_thread_atexit_count && g_thread_atexit_count(handle) == dtor_count)) {
+        LOG_ERROR(Lib_Kernel, "cannot unload {}", object->name);
+        if (g_thread_atexit_report) {
+            g_thread_atexit_report(handle);
+        }
+        return ORBIS_KERNEL_ERROR_EBUSY;
+    }
+
+    if (object->ref_count == 1) {
+        VAddr fini_addr{};
+        if (!object->is_hle) {
+            Core::SysDynlibGetObjMember(process, handle, 2, &fini_addr);
+        }
+        if (fini_addr != 0) {
+            lk.unlock();
+            void* module_stop_param = dl.Dlsym(handle, "KpDMrPHvt3Q", true);
+            using FiniProc = PS4_SYSV_ABI s32 (*)(u64, const void*, void*);
+            const s32 stop_result =
+                reinterpret_cast<FiniProc>(fini_addr)(args, argp, module_stop_param);
+            if (pRes) {
+                *pRes = stop_result;
+            }
+            lk.lock();
+        }
+        if (object->thread_dtor_count.load() != 0) {
+            UNREACHABLE_MSG("Thread-specific destructor created after module_stop");
+        }
+        if (object->tls.image_size != 0) {
+            IncrementTlsGeneration();
+        }
+    }
+
+    const s32 result = Core::SysDynlibUnloadPrx(process, handle);
+    if (result != ORBIS_OK) {
+        if (result == ORBIS_KERNEL_ERROR_ESRCH || result == ORBIS_KERNEL_ERROR_EFAULT) {
+            return result;
+        }
+        return ORBIS_KERNEL_ERROR_EINVAL;
     }
     return ORBIS_OK;
 }
@@ -501,7 +594,12 @@ void RegisterProcess(HleModuleDefinition& module) {
     lib.Export<&sceKernelLoadStartModule>("wzvqT4UqKX8");
     lib.Export<&sceKernelLoadStartModuleForSysmodule>("Gg3+yWL6DWU");
     lib.Export<&SysDynlibLoadPrx>("nZHk+lpqwVQ");
+    lib.Export<&SysDynlibUnloadPrx>("GQli4UAXTfQ");
     lib.Export<&SysDynlibGetObjMember>("6eh9QGpaRWw");
+    lib.Export<&_sceKernelSetThreadAtexitCount>("pB-yGZ2nQ9o");
+    lib.Export<&_sceKernelSetThreadAtexitReport>("WhCc1w3EhSI");
+    lib.Export<&_sceKernelRtldThreadAtexitIncrement>("Tz4RNUCBbGI");
+    lib.Export<&_sceKernelRtldThreadAtexitDecrement>("8OnWXlgQlvo");
     lib.Export<&sceKernelStopUnloadModule>("QKd0qM58Qes");
     lib.Export<&sceKernelDlsym>("LwG8g3niqwA");
     lib.Export<&sceKernelGetModuleInfoForUnwind>("RpQJJVKTiFM");

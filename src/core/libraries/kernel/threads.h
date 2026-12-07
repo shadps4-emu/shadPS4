@@ -68,5 +68,6 @@ void RegisterThreads(HleModuleDefinition& module);
 void InitializePrimaryThread(Core::NativeThread& native_thread, VAddr stack_start,
                              size_t stack_size);
 void InitializePrimaryThreadTls();
+void IncrementTlsGeneration();
 
 } // namespace Libraries::Kernel

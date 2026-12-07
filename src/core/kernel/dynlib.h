@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -223,6 +224,10 @@ struct LibraryInfo {
         relo_bits_process[index / 64] |= u64{1} << (index % 64);
     }
 
+    void ClearReloBit(u32 index) {
+        relo_bits_process[index / 64] &= ~(u64{1} << (index % 64));
+    }
+
     bool TestReloBit(u32 index) const {
         return (relo_bits_process[index / 64] >> (index % 64)) & 1;
     }
@@ -247,6 +252,7 @@ struct LibraryInfo {
     u64 data_size{};
     u32 ref_count{};
     RtldFlags rtld_flags{};
+    std::atomic<s32> thread_dtor_count{};
     bool started{};
     bool is_hle{};
     VAddr hle_metadata_addr{};
@@ -326,11 +332,12 @@ struct DoneList;
 
 struct DynlibsInfo {
 private:
-    static void ObjFree(LibraryInfo* obj);
+    static void FreeObject(LibraryInfo* obj);
+    void ObjFree(LibraryInfo* obj);
 
     struct ObjDeleter {
         void operator()(LibraryInfo* obj) const {
-            ObjFree(obj);
+            FreeObject(obj);
         }
     };
 
@@ -348,6 +355,7 @@ public:
                       bool& needs_init, u32 flags);
     s32 BindHleModuleImports(const Libraries::HleModuleDefinition& definition);
     s32 LoadPrx(const std::filesystem::path& path, LibraryInfo*& obj, bool& needs_init, u32 flags);
+    s32 UnloadPrx(s32 handle);
     LibraryInfo* GetLibByAddr(VAddr address, u32 segment_flags);
     LibraryInfo* FindObjByHandle(s32 handle);
     void* Dlsym(s32 handle, std::string_view name, bool encoded = false);
@@ -373,7 +381,6 @@ public:
     Stailq<LibraryInfo> objects;
     Stailq<ObjListEntry> list_main;
     Stailq<ObjListEntry> list_global;
-    u32 tls_generation{1};
     u32 tls_max{};
     size_t tls_static_space{};
     u64 tls_last_offset{};
@@ -419,6 +426,9 @@ private:
     s32 BindHleImports(const Libraries::HleModuleDefinition* definition);
     s32 RelocNonPlt(LibraryInfo& obj);
     s32 RelocJmpSlots(LibraryInfo& obj);
+    s32 UnlinkNonPltRelocEach(LibraryInfo& obj, LibraryInfo& root);
+    s32 UnlinkPltRelocEach(LibraryInfo& obj, LibraryInfo& root);
+    void UnlinkImportedSymbols(LibraryInfo& root);
     bool SymLookGlobal(SymLook& req, DoneList& done);
     SymDef SymLookDefault(SymLook& req);
     SymDef FindSymDef(LibraryInfo& obj, u32 symnum, bool in_plt, std::span<SymDef> cache = {});
@@ -443,6 +453,7 @@ s32 SysDynlibGetList2(Proc& process, s32* handles, u64 capacity, u64* count);
 s32 SysDynlibGetProcParam(Proc& process, VAddr* address, u64* size);
 s32 SysDynlibDlsym(Proc& process, s32 handle, const char* symbol, void** address);
 s32 SysDynlibLoadPrx(Proc& process, const char* path, u32 flags, s32* handle);
+s32 SysDynlibUnloadPrx(Proc& process, s32 handle);
 s32 SysDynlibLoadHle(Proc& process, const Libraries::HleModuleDefinition& definition, s32* handle,
                      u32 flags = 0);
 s32 SysDynlibGetObjMember(Proc& process, s32 handle, u32 member, VAddr* value);
