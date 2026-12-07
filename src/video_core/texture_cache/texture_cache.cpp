@@ -58,8 +58,8 @@ TextureCache::TextureCache(const Vulkan::Instance& instance_, Vulkan::Scheduler&
       slot_image_views{MAX_IMAGE_VIEWS}, slot_samplers{MAX_SAMPLERS},
       blit_helper{instance, scheduler},
       tile_manager{instance, scheduler, runtime, buffer_cache.GetStreamBuffer()},
-      image_readbacks_mode{
-          static_cast<GpuImageReadbacksMode>(EmulatorSettings.GetImageReadbacksMode())} {
+      image_readbacks{EmulatorSettings.IsImageReadbacksEnabled()},
+      lazy_image_readbacks{EmulatorSettings.GetReadbacksMode() == GpuReadbacksMode::Precise} {
 
     u32 max_samplers = instance.GetMaxSamplerAllocationCount();
     trigger_gc_samplers = max_samplers * 3 / 4;
@@ -96,6 +96,9 @@ TextureCache::TextureCache(const Vulkan::Instance& instance_, Vulkan::Scheduler&
 TextureCache::~TextureCache() = default;
 
 void TextureCache::ProcessDownloadImages() {
+    if (lazy_image_readbacks) {
+        return;
+    }
     std::unique_lock lk{download_images_mutex};
     if (download_images.empty()) {
         return;
@@ -106,6 +109,35 @@ void TextureCache::ProcessDownloadImages() {
     download_images.clear();
     scheduler.Finish();
     scheduler.PopPendingOperations();
+}
+
+bool TextureCache::ProcessDownloadImages(VAddr addr, size_t size) {
+    std::unique_lock lk{download_images_mutex};
+    if (download_images.empty()) {
+        return false;
+    }
+    SmallVector<ImageId, 4> image_ids;
+    ForEachImageInRegion(addr, size, [&](ImageId image_id, Image&) {
+        if (download_images.erase(image_id)) {
+            image_ids.push_back(image_id);
+        }
+    });
+    for (const ImageId image_id : image_ids) {
+        DownloadImageMemory(image_id, DownloadMemoryFlags::DiscardBufferCache);
+    }
+    return !image_ids.empty();
+}
+
+void TextureCache::QueueImageDownload(ImageId image_id, const Image& image) {
+    {
+        std::unique_lock lk{download_images_mutex};
+        if (!download_images.emplace(image_id).second) {
+            return;
+        }
+    }
+    if (lazy_image_readbacks) {
+        buffer_cache.MarkImageRegionAsGpuModified(image.info.guest_address, image.info.guest_size);
+    }
 }
 
 void TextureCache::DownloadImageMemory(ImageId image_id, DownloadMemoryFlags flags) {
@@ -584,6 +616,11 @@ ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId image_id) {
     // A CPU-dirty source is stale (e.g. a streamed texture rewritten in a reused pool slot);
     // copying it would overwrite the fresh upload with old data.
     const bool src_has_gpu_data = src_image.HasGpuValidData();
+    bool src_pending_download = false;
+    if (src_has_gpu_data) {
+        std::unique_lock lk{download_images_mutex};
+        src_pending_download = download_images.erase(image_id);
+    }
 
     RefreshImage(new_image);
 
@@ -591,6 +628,9 @@ ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId image_id) {
     new_image.flags &= ~ImageFlagBits::Dirty;
     if (src_has_gpu_data) {
         runtime.CopyImage(&src_image, &new_image);
+    }
+    if (src_pending_download) {
+        QueueImageDownload(new_image_id, new_image);
     }
     FreeImage(image_id);
 
@@ -721,39 +761,21 @@ ImageId TextureCache::FindImageFromRange(VAddr address, size_t size, bool ensure
 }
 
 bool TextureCache::ShouldDownloadImage(const Image& image) {
-    switch (image_readbacks_mode) {
-    case GpuImageReadbacksMode::Disabled: {
+    if (!image_readbacks || image.info.guest_address == 0) {
         return false;
     }
-    case GpuImageReadbacksMode::Linear: {
-        // Download all linear images
-        return image.info.guest_address != 0 && !image.info.props.is_tiled;
-    }
-    case GpuImageReadbacksMode::SmallTiled: {
-        // Download all linear images + tiled images of a small width
-        return image.info.guest_address != 0 &&
-               (!image.info.props.is_tiled || image.info.size.width <= 8);
-    }
-    case GpuImageReadbacksMode::Full: {
-        // Download all valid images
-        return image.info.guest_address != 0;
-    }
-    default: {
-        UNREACHABLE();
-    }
-    }
+    return !image.info.props.is_tiled || image.info.size.width <= 8 || lazy_image_readbacks;
 }
 
 ImageView& TextureCache::FindTexture(ImageId image_id, const ImageDesc& desc) {
     Image& image = slot_images[image_id];
     if (desc.type == BindingType::Storage) {
         image.flags |= ImageFlagBits::GpuModified;
-        if (ShouldDownloadImage(image)) {
-            std::unique_lock lk{download_images_mutex};
-            download_images.emplace(image_id);
-        }
     }
     UpdateImage(image_id);
+    if (desc.type == BindingType::Storage && ShouldDownloadImage(image)) {
+        QueueImageDownload(image_id, image);
+    }
     return image.FindView(desc.view_info);
 }
 
@@ -785,12 +807,11 @@ void TextureCache::UnregisterMeta(VAddr address, u64 owner_uid) {
 ImageView& TextureCache::FindRenderTarget(ImageId image_id, const ImageDesc& desc) {
     Image& image = slot_images[image_id];
     image.flags |= ImageFlagBits::GpuModified;
-    if (ShouldDownloadImage(image)) {
-        std::unique_lock lk{download_images_mutex};
-        download_images.emplace(image_id);
-    }
     image.usage.render_target = 1u;
     UpdateImage(image_id);
+    if (ShouldDownloadImage(image)) {
+        QueueImageDownload(image_id, image);
+    }
 
     // Register meta data for this color buffer
     const VAddr cmask_addr = desc.info.meta_info.cmask_addr;

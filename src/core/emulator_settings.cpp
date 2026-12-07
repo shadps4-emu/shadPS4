@@ -614,9 +614,7 @@ bool EmulatorSettingsImpl::TransferSettings() {
         setFromToml(s.null_gpu, gpu, "nullGpu");
         setFromToml(s.copy_gpu_buffers, gpu, "copyGPUBuffers");
         setFromToml(s.readbacks_mode, gpu, "readbacksMode");
-        if (toml::get_optional<bool>(gpu, "readbackLinearImages").value_or(false)) {
-            s.image_readbacks_mode = static_cast<u32>(GpuImageReadbacksMode::Linear);
-        }
+        setFromToml(s.image_readbacks, gpu, "readbackLinearImages");
         setFromToml(s.direct_memory_access_enabled, gpu, "directMemoryAccess");
         setFromToml(s.dump_shaders, gpu, "dumpShaders");
         setFromToml(s.patch_shaders, gpu, "patchShaders");

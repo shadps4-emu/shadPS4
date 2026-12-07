@@ -85,7 +85,7 @@ void SettingsWindow::LoadSettings(std::string profile) {
     /////////// Experimental Tab
     if (isSpecific) {
         readbacksModeSetting = EmulatorSettings.GetReadbacksMode();
-        linearReadbacksModeSetting = EmulatorSettings.GetImageReadbacksMode();
+        imageReadbacksSetting = EmulatorSettings.IsImageReadbacksEnabled();
         directMemoryAccessSetting = EmulatorSettings.IsDirectMemoryAccessEnabled();
         windowsGuestRedZoneProtectionModeSetting = EmulatorSettings.IsRedZonePatchingEnabled();
         devkitConsoleSetting = EmulatorSettings.IsDevKit();
@@ -141,7 +141,7 @@ void SettingsWindow::SaveSettings(std::string profile) {
     /////////// Experimental Tab
     if (isSpecific) {
         EmulatorSettings.SetReadbacksMode(readbacksModeSetting, true);
-        EmulatorSettings.SetImageReadbacksMode(linearReadbacksModeSetting, true);
+        EmulatorSettings.SetImageReadbacksEnabled(imageReadbacksSetting, true);
         EmulatorSettings.SetDirectMemoryAccessEnabled(directMemoryAccessSetting, true);
         // Windows static guest red-zone protection
         EmulatorSettings.SetRedZonePatchingEnabled(windowsGuestRedZoneProtectionModeSetting, true);
@@ -785,8 +785,7 @@ void SettingsWindow::DrawSettingsTable(SettingsCategory category) {
             AddSettingSliderInt("Additional DMem Allocation", extraDmemSetting, 0, 20000);
             AddSettingSliderInt("Vblank Frequency", vblankFrequencySetting, 30, 360);
             AddSettingCombo("Readbacks Mode", readbacksModeSetting, readbacksModeOptions);
-            AddSettingCombo("Image Readbacks Mode", linearReadbacksModeSetting,
-                            imageReadbacksModeOptions);
+            AddSettingCheckbox("Enable Image Readbacks", imageReadbacksSetting);
             AddSettingCheckbox("Enable Direct Memory Access", directMemoryAccessSetting);
 #ifdef _WIN32
             // Windows static guest red-zone protection
