@@ -425,6 +425,18 @@ s32 PS4_SYSV_ABI sceKernelGetModuleInfoInternal(s32 handle, Core::OrbisKernelMod
     return ORBIS_KERNEL_ERROR_EINVAL;
 }
 
+s32 PS4_SYSV_ABI __elf_phdr_match_addr(const Core::OrbisKernelModuleInfoEx* info, VAddr addr) {
+    const u32 count = std::min<u32>(info->segment_count, info->segments.size());
+    for (u32 i = 0; i < count; ++i) {
+        const auto& seg = info->segments[i];
+        if ((seg.prot & 4) != 0 && seg.address <= addr &&
+            addr < seg.address + static_cast<u32>(seg.size)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 s32 PS4_SYSV_ABI sceKernelGetModuleList(s32* handles, u64 num_array, u64* out_count) {
     return Core::SysDynlibGetList(Core::CurProc(), handles, num_array, out_count);
 }
@@ -563,12 +575,16 @@ static VAddr OrbisRtldEntry(Core::Proc& process, VAddr stack_base) {
     return main_entry;
 }
 
+static void PS4_SYSV_ABI OrbisRtldExit() {
+    LOG_DEBUG(Lib_Kernel, "OrbisRtldExit called");
+}
+
 [[noreturn]] void HleProcessEntry(VAddr stack_base) {
     auto& process = Core::CurProc();
     ASSERT_MSG(Core::SysDynlibProcessNeededAndRelocate(process) == ORBIS_OK,
                "libkernel process-needed-and-relocate syscall failed");
     const VAddr main_entry = OrbisRtldEntry(process, stack_base);
-    Core::RunMainEntry(main_entry, stack_base);
+    Core::RunMainEntry(main_entry, stack_base, reinterpret_cast<VAddr>(&OrbisRtldExit));
 }
 
 void RegisterProcess(HleModuleDefinition& module) {
@@ -605,6 +621,7 @@ void RegisterProcess(HleModuleDefinition& module) {
     lib.Export<&sceKernelGetModuleInfo>("kUpgrXIrz7Q");
     lib.Export<&sceKernelGetModuleInfo2>("QgsKEUfkqMA");
     lib.Export<&sceKernelGetModuleInfoInternal>("HZO7xOos4xc");
+    lib.Export<&__elf_phdr_match_addr>("Fjc4-n1+y2g");
     lib.Export<&sceKernelGetModuleList>("IuxnUuXk6Bg");
     lib.Export<&sceKernelGetModuleList2>("ZzzC3ZGVAkc");
     lib.Export<&sceKernelGetExecutableModuleHandle>("wJABa1X4+ec");

@@ -83,6 +83,6 @@ s32 ExecCopyoutStrings(LibraryInfo& obj, std::span<const std::string> argv,
                        std::span<const std::string> envp, ExecStack& stack);
 s32 SelfOrbisFixup(const ElfAuxArgs& auxargs, ExecStack& stack);
 
-[[noreturn]] void RunMainEntry(VAddr entry_addr, VAddr stack_base);
+[[noreturn]] void RunMainEntry(VAddr entry_addr, VAddr stack_base, VAddr exit_proc = 0);
 
 } // namespace Core

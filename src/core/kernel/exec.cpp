@@ -67,7 +67,7 @@ constexpr u64 AuxVectorGuardSize = 0x1058;
 
 } // namespace
 
-[[noreturn]] void RunMainEntry(VAddr entry_addr, VAddr stack_base) {
+[[noreturn]] void RunMainEntry(VAddr entry_addr, VAddr stack_base, VAddr exit_proc) {
 #ifdef ARCH_X86_64
     static constexpr u32 OrbisMxcsr = 0x9fc0;
     static constexpr u16 OrbisFpucw = 0x037f;
@@ -79,7 +79,6 @@ constexpr u64 AuxVectorGuardSize = 0x1058;
                  "orq $8, %%rsp\n"
                  "xorq %%rbx, %%rbx\n"
                  "xorq %%rbp, %%rbp\n"
-                 "xorq %%rsi, %%rsi\n"
                  "xorq %%rdx, %%rdx\n"
                  "xorq %%rcx, %%rcx\n"
                  "xorq %%r8, %%r8\n"
@@ -96,10 +95,10 @@ constexpr u64 AuxVectorGuardSize = 0x1058;
                  "xorq %%rax, %%rax\n"
                  "retq\n"
                  :
-                 : "a"(entry_addr),
-                   "D"(stack_base), [mxcsr] "m"(OrbisMxcsr), [fpucw] "m"(OrbisFpucw)
-                 : "memory", "cc", "rbx", "rbp", "rsi", "rdx", "rcx", "r8", "r9", "r10", "r11",
-                   "r12", "r13", "r14", "r15");
+                 : "a"(entry_addr), "D"(stack_base),
+                   "S"(exit_proc), [mxcsr] "m"(OrbisMxcsr), [fpucw] "m"(OrbisFpucw)
+                 : "memory", "cc", "rbx", "rbp", "rdx", "rcx", "r8", "r9", "r10", "r11", "r12",
+                   "r13", "r14", "r15");
 #else
     UNREACHABLE_MSG("RunMainEntry is only implemented for x86-64.");
 #endif
