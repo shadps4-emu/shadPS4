@@ -88,6 +88,29 @@ std::optional<T> get_optional(const toml::value& v, const std::string& key) {
 
 // ── Helpers ───────────────────────────────────────────────────────────
 
+static constexpr std::array<std::pair<const char*, const char*>, 1> RenamedGpuKeys = {{
+    {"readback_linear_images_enabled", "image_readbacks"},
+}};
+
+static bool MigrateRenamedKeys(json& gj) {
+    if (!gj.contains("GPU") || !gj["GPU"].is_object()) {
+        return false;
+    }
+    auto& gpu = gj["GPU"];
+    bool migrated = false;
+    for (const auto& [old_key, new_key] : RenamedGpuKeys) {
+        if (!gpu.contains(old_key)) {
+            continue;
+        }
+        if (!gpu.contains(new_key)) {
+            gpu[new_key] = gpu[old_key];
+        }
+        gpu.erase(old_key);
+        migrated = true;
+    }
+    return migrated;
+}
+
 void EmulatorSettingsImpl::PrintChangedSummary(const std::vector<std::string>& changed) {
     if (changed.empty()) {
         return;
@@ -321,6 +344,11 @@ bool EmulatorSettingsImpl::Save(const std::string& serial) {
                     existing["General"].erase(item.key);
                 }
             }
+            if (existing["GPU"].is_object()) {
+                for (const auto& [old_key, new_key] : RenamedGpuKeys) {
+                    existing["GPU"].erase(old_key);
+                }
+            }
 
             std::ofstream out(path);
             if (!out) {
@@ -365,6 +393,7 @@ bool EmulatorSettingsImpl::Load(const std::string& serial) {
             if (std::ifstream in{configPath}; in.good()) {
                 json gj;
                 in >> gj;
+                const bool migrated = MigrateRenamedKeys(gj);
 
                 auto mergeGroup = [&gj](auto& group, const char* section) {
                     if (!gj.contains(section))
@@ -385,6 +414,9 @@ bool EmulatorSettingsImpl::Load(const std::string& serial) {
                 mergeGroup(m_audio, "Audio");
                 mergeGroup(m_gpu, "GPU");
                 mergeGroup(m_vulkan, "Vulkan");
+                if (migrated) {
+                    Save();
+                }
             } else {
                 if (std::filesystem::exists(Common::FS::GetUserPath(Common::FS::PathType::UserDir) /
                                             "config.toml")) {
@@ -443,6 +475,7 @@ bool EmulatorSettingsImpl::Load(const std::string& serial) {
 
             json gj;
             in >> gj;
+            MigrateRenamedKeys(gj);
 
             std::vector<std::string> changed;
 
