@@ -194,12 +194,14 @@ void TextureCache::DownloadImageMemory(ImageId image_id, DownloadMemoryFlags fla
         {
             std::scoped_lock lk{image.mutex};
             MarkDirtyIfEdgesModified(image);
-            if (False(image.flags & ImageFlagBits::Dirty)) {
+            const bool write_back = False(image.flags & ImageFlagBits::Dirty);
+            if (write_back) {
                 Core::Memory::Instance()->TryWriteBacking(std::bit_cast<u8*>(image_addr),
                                                           download.mapped, copy_size);
-                if (discard_buffer_cache) {
-                    buffer_cache.UnmarkRegionAsGpuModified(image_addr, image_size, true);
-                }
+            }
+            if (discard_buffer_cache &&
+                (write_back || False(image.flags & ImageFlagBits::GpuDirty))) {
+                buffer_cache.UnmarkRegionAsGpuModified(image_addr, image_size, true);
             }
         }
         if (!is_sync) {
