@@ -606,6 +606,7 @@ set(IME_LIB src/core/libraries/ime/error_dialog.cpp
             src/core/libraries/ime/ime.cpp
             src/core/libraries/ime/ime.h
             src/core/libraries/ime/ime_error.h
+            src/core/libraries/ime/ime_imports.h
 )
 
 set(PAD_LIB src/core/libraries/pad/pad.cpp

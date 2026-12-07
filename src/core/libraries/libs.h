@@ -85,16 +85,16 @@ struct Symbol<Object, Nid> {
 };
 
 struct HleImportTable {
-    std::string module;
-    std::string library;
+    std::string_view module;
+    std::string_view library;
     u16 version;
     std::unique_ptr<void, void (*)(void*)> storage;
     std::vector<HleImport> entries;
 };
 
 struct HleLibraryDefinition {
-    std::string name;
-    std::string module;
+    std::string_view name;
+    std::string_view module;
     u16 version{1};
     std::vector<HleExport> exports;
 
@@ -136,8 +136,8 @@ struct HleModuleDefinition {
             entries.push_back({Slot::nid.value, &slot.target, Slot::type});
         });
         imports.push_back({
-            .module = std::string{module},
-            .library = std::string{library},
+            .module = module,
+            .library = library,
             .version = version,
             .storage = {table.release(),
                         +[](void* storage) { delete static_cast<Table*>(storage); }},
@@ -153,8 +153,11 @@ struct HleModuleDefinition {
         if (it != libraries.end()) {
             return *it;
         }
-        libraries.push_back(
-            {.name = std::string{name}, .module = std::string{module}, .version = version});
+        libraries.push_back(HleLibraryDefinition{
+            .name = name,
+            .module = module,
+            .version = version,
+        });
         return libraries.back();
     }
 };

@@ -12,13 +12,12 @@
 #include "core/emulator_settings.h"
 #include "core/libraries/ime/ime.h"
 #include "core/libraries/ime/ime_dialog.h"
-#include "core/libraries/ime/ime_error.h"
+#include "core/libraries/ime/ime_imports.h"
 #include "core/libraries/ime/ime_keyboard.h"
 #include "core/libraries/ime/ime_ui.h"
 #include "core/libraries/ime/ime_ui_shared.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
-#include "core/tls.h"
 #include "core/user_settings.h"
 
 namespace Libraries::Ime {
@@ -45,11 +44,8 @@ void ReleaseImeFrontend(ImeFrontend frontend) {
     g_ime_frontend.compare_exchange_strong(frontend, ImeFrontend::None);
 }
 
-struct LibkernelImports {
-    Symbol<&Kernel::sceKernelGetCompiledSdkVersion, "WB66evu8bsU"> sceKernelGetCompiledSdkVersion;
-};
-
-static const LibkernelImports* g_libkernel{};
+const LibkernelImports* g_libkernel{};
+const RtcImports* g_rtc{};
 
 namespace {
 
@@ -1132,7 +1128,7 @@ Error PS4_SYSV_ABI sceImeUpdate(OrbisImeEventHandler handler) {
         return Error::NOT_OPENED;
     }
     if (g_ime_handler && handler == g_ime_handler->GetHandler()) {
-        const auto keyboard_result = DispatchImeKeyboard(handler);
+        const auto keyboard_result = DispatchImeKeyboard(handler, g_rtc);
         if (keyboard_result != Error::OK) {
             return keyboard_result;
         }
@@ -1142,7 +1138,7 @@ Error PS4_SYSV_ABI sceImeUpdate(OrbisImeEventHandler handler) {
         return Error::OK;
     }
     if (keyboard) {
-        return DispatchImeKeyboard(handler);
+        return DispatchImeKeyboard(handler, g_rtc);
     }
     return GetCompiledSdkVersion() < 0x1500000U ? Error::OK : Error::NOT_OPENED;
 }
@@ -1244,6 +1240,7 @@ int PS4_SYSV_ABI sceImeVshUpdateContext2() {
 
 void RegisterLib(HleModuleDefinition& module) {
     g_libkernel = &module.AddImports<LibkernelImports>("libkernel", "libkernel", 1);
+    g_rtc = &module.AddImports<RtcImports>("libSceRtc", "libSceRtc", 1);
 
     auto& lib = module.AddLibrary("libSceIme", 1, "libSceIme");
     lib.Export<&FinalizeImeModule>("mN+ZoSN-8hQ");

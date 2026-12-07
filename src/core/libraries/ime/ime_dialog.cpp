@@ -3,18 +3,18 @@
 
 #include <array>
 #include <cmath>
-#include <cstdint>
 #include <new>
 #include "common/logging/log.h"
 #include "core/emulator_settings.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/ime/ime.h"
+#include "core/libraries/ime/ime_dialog.h"
+#include "core/libraries/ime/ime_dialog_ui.h"
+#include "core/libraries/ime/ime_imports.h"
 #include "core/libraries/ime/ime_keyboard.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
-#include "ime_dialog.h"
-#include "ime_dialog_ui.h"
 
 static constexpr std::array<float, 2> MAX_X_POSITIONS = {3840.0f, 1920.0f};
 static constexpr std::array<float, 2> MAX_Y_POSITIONS = {2160.0f, 1080.0f};
@@ -24,13 +24,6 @@ namespace Libraries::ImeDialog {
 std::recursive_mutex& GetDialogMutex() {
     return Libraries::Ime::GetImeMutex();
 }
-
-struct LibkernelImports {
-    Symbol<&Kernel::sceKernelGetCompiledSdkVersion, "WB66evu8bsU"> sceKernelGetCompiledSdkVersion;
-    Symbol<&Kernel::sceKernelGetSystemSwVersion, "Mv1zUObHvXI"> sceKernelGetSystemSwVersion;
-};
-
-static const LibkernelImports* g_libkernel{};
 
 static OrbisImeDialogStatus g_ime_dlg_status = OrbisImeDialogStatus::None;
 static OrbisImeDialogResult g_ime_dlg_result{};
@@ -49,6 +42,9 @@ static Libraries::UserService::OrbisUserServiceUserId g_ime_dlg_ext_keyboard_fil
 static bool g_ime_dlg_ext_keyboard_filter_registered = false;
 static bool g_ime_dlg_ext_keyboard_filter_active = false;
 static u32 g_ime_dlg_resource_id = 0;
+
+static const Ime::LibkernelImports* g_libkernel{};
+static const Ime::RtcImports* g_rtc{};
 
 static Error ValidateImeDialogParam(const OrbisImeDialogParam* param,
                                     const OrbisImeParamExtended* extended, bool internal);
@@ -1014,7 +1010,7 @@ OrbisImeDialogStatus PS4_SYSV_ABI sceImeDialogGetStatus() {
     }
 
     if (g_ime_dlg_status == OrbisImeDialogStatus::Running) {
-        Libraries::Ime::DispatchImeKeyboard(nullptr);
+        Libraries::Ime::DispatchImeKeyboard(nullptr, g_rtc);
         if (!g_ime_dlg_state.CallTextFilter()) {
             return g_ime_dlg_status;
         }
@@ -1406,7 +1402,8 @@ Error PS4_SYSV_ABI sceImeDialogTerm() {
 }
 
 void RegisterLib(HleModuleDefinition& module) {
-    g_libkernel = &module.AddImports<LibkernelImports>("libkernel", "libkernel", 1);
+    g_libkernel = &module.AddImports<Ime::LibkernelImports>("libkernel", "libkernel", 1);
+    g_rtc = &module.AddImports<Ime::RtcImports>("libSceRtc", "libSceRtc", 1);
 
     auto& lib = module.AddLibrary("libSceImeDialog", 1, "libSceImeDialog");
     lib.Export<&sceImeDialogAbort>("oBmw4xrmfKs");

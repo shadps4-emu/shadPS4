@@ -18,14 +18,17 @@
 #include "core/emulator_settings.h"
 #include "core/libraries/ime/ime.h"
 #include "core/libraries/ime/ime_composition.h"
+#include "core/libraries/ime/ime_imports.h"
 #include "core/libraries/ime/ime_kb_layout.h"
 #include "core/libraries/ime/ime_keyboard.h"
-#include "core/libraries/kernel/process.h"
-#include "core/libraries/rtc/rtc.h"
 #include "core/user_settings.h"
 #include "input/input_handler.h"
 
 namespace Libraries::Ime {
+
+extern const LibkernelImports* g_libkernel;
+extern const RtcImports* g_rtc;
+
 namespace {
 
 struct KeyboardClient;
@@ -140,7 +143,7 @@ OrbisImeKeyboardType KeyboardType() {
 
 bool ValidUser(s32 user_id) {
     s32 sdk = 0;
-    Libraries::Kernel::sceKernelGetCompiledSdkVersion(&sdk);
+    g_libkernel->sceKernelGetCompiledSdkVersion(&sdk);
     if (user_id == 0xfe || (sdk < 0x1500000 && (user_id == -1 || user_id == 0xff))) {
         return true;
     }
@@ -781,7 +784,7 @@ bool HasImeKeyboardHandler(OrbisImeEventHandler handler) {
     return keyboard_client && keyboard_client->param.handler == handler;
 }
 
-Error DispatchImeKeyboard(OrbisImeEventHandler handler) {
+Error DispatchImeKeyboard(OrbisImeEventHandler handler, const RtcImports* rtc) {
     std::scoped_lock api_lock(GetImeMutex());
     if (dispatching) {
         return Error::OK;
@@ -831,7 +834,7 @@ Error DispatchImeKeyboard(OrbisImeEventHandler handler) {
                            : input.event.key.repeat ? OrbisImeEventId::KeyboardKeycodeRepeat
                                                     : OrbisImeEventId::KeyboardKeycodeDown;
                 event.param.keycode = *input.osk_code;
-                Libraries::Rtc::sceRtcGetCurrentTick(&event.param.keycode.timestamp);
+                rtc->sceRtcGetCurrentTick(&event.param.keycode.timestamp);
                 client->QueueEvent(event);
             }
             continue;
@@ -872,7 +875,7 @@ Error DispatchImeKeyboard(OrbisImeEventHandler handler) {
                 code.resource_id = resources.front();
             }
         }
-        Libraries::Rtc::sceRtcGetCurrentTick(&code.timestamp);
+        rtc->sceRtcGetCurrentTick(&code.timestamp);
         if (type == SDL_EVENT_KEY_DOWN && input.event.key.key >= 0x20 &&
             input.event.key.key <= 0xffff &&
             (input.event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) == 0) {
@@ -1014,7 +1017,7 @@ Error PS4_SYSV_ABI sceImeKeyboardOpen(s32 user_id, const OrbisImeKeyboardParam* 
         return Error::INVALID_USER_ID;
     }
     s32 sdk = 0;
-    Libraries::Kernel::sceKernelGetCompiledSdkVersion(&sdk);
+    g_libkernel->sceKernelGetCompiledSdkVersion(&sdk);
     const u32 allowed = 0xfU | (sdk > 0x24fffff ? 0x10U : 0U) | (sdk > 0x34fffff ? 0x20U : 0U);
     if ((static_cast<u32>(param->option) & ~allowed) != 0) {
         return Error::INVALID_OPTION;
@@ -1098,7 +1101,7 @@ int PS4_SYSV_ABI sceImeKeyboardSetMode(s32 user_id, u32 mode) {
         return static_cast<int>(Error::NOT_OPENED);
     }
     s32 sdk = 0;
-    Libraries::Kernel::sceKernelGetCompiledSdkVersion(&sdk);
+    g_libkernel->sceKernelGetCompiledSdkVersion(&sdk);
     const u32 allowed_mode = sdk < 0x02000000 ? 0x1fU : 0x7fU;
     if ((mode & ~allowed_mode) != 0) {
         return static_cast<int>(Error::INVALID_MODE);
@@ -1117,7 +1120,7 @@ int PS4_SYSV_ABI sceImeKeyboardUpdate(OrbisImeEventHandler handler) {
     if (!HasImeKeyboardHandler(handler)) {
         return static_cast<int>(Error::NOT_OPENED);
     }
-    return static_cast<int>(DispatchImeKeyboard(handler));
+    return static_cast<int>(DispatchImeKeyboard(handler, g_rtc));
 }
 
 } // namespace Libraries::Ime
