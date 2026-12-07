@@ -5,8 +5,8 @@
 
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::VdecCore {
@@ -73,6 +73,6 @@ static_assert(sizeof(OrbisVdecCoreMemoryInfo) == 0x30);
 using SceVdecCoreComputeQueue = void*;
 using SceVdecCoreDecoder = void*;
 
-void RegisterLib(Core::Loader::SymbolsResolver* resolver);
+void RegisterLib(HleModuleDefinition& module);
 
 } // namespace Libraries::VdecCore

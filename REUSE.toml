@@ -45,6 +45,12 @@ SPDX-FileCopyrightText = "shadPS4 Emulator Project"
 SPDX-License-Identifier = "GPL-2.0-or-later"
 
 [[annotations]]
+path = "externals/boost-pfr/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2016-2026 Antony Polukhin"
+SPDX-License-Identifier = "BSL-1.0"
+
+[[annotations]]
 path = "externals/cmake-modules/**"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2009-2010 Iowa State University"

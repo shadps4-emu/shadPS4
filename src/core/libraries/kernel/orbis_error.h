@@ -3,7 +3,15 @@
 
 #pragma once
 
+#include "core/kernel/errno.h"
 #include "core/libraries/error_codes.h"
+
+constexpr s32 ToOrbisError(Core::KernelError err) noexcept {
+    if (err == Core::KernelError::Ok) {
+        return ORBIS_OK;
+    }
+    return static_cast<s32>(0x80020000U | static_cast<u32>(Core::ToErrno(err)));
+}
 
 // Libkernel library
 constexpr int ORBIS_KERNEL_ERROR_UNKNOWN = 0x80020000;

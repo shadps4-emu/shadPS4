@@ -183,15 +183,16 @@ struct GeneralSettings {
     Setting<std::filesystem::path> home_dir;
     Setting<std::filesystem::path> sys_modules_dir;
     Setting<std::filesystem::path> font_dir;
+    Setting<std::filesystem::path> ime_dictionary_dir;
 
     Setting<int> volume_slider{100};
     Setting<bool> neo_mode{false};
     Setting<bool> dev_kit_mode{false};
     Setting<int> extra_dmem_in_mbytes{0};
     Setting<int> extra_fmem_in_mbytes{0};
-    Setting<bool> trophy_popup_disabled{false};
-    Setting<double> trophy_notification_duration{6.0};
-    Setting<std::string> trophy_notification_side{"right"};
+    Setting<bool> notification_popup_disabled{false};
+    Setting<double> notification_duration{6.0};
+    Setting<std::string> notification_side{"left"};
     Setting<bool> show_splash{false};
     Setting<bool> discord_rpc_enabled{false};
     Setting<bool> show_fps_counter{false};
@@ -209,13 +210,13 @@ struct GeneralSettings {
                                            &GeneralSettings::extra_dmem_in_mbytes),
             make_override<GeneralSettings>("extra_fmem_in_mbytes",
                                            &GeneralSettings::extra_fmem_in_mbytes),
-            make_override<GeneralSettings>("trophy_popup_disabled",
-                                           &GeneralSettings::trophy_popup_disabled),
-            make_override<GeneralSettings>("trophy_notification_duration",
-                                           &GeneralSettings::trophy_notification_duration),
+            make_override<GeneralSettings>("notification_popup_disabled",
+                                           &GeneralSettings::notification_popup_disabled),
+            make_override<GeneralSettings>("notification_duration",
+                                           &GeneralSettings::notification_duration),
             make_override<GeneralSettings>("show_splash", &GeneralSettings::show_splash),
-            make_override<GeneralSettings>("trophy_notification_side",
-                                           &GeneralSettings::trophy_notification_side),
+            make_override<GeneralSettings>("notification_side",
+                                           &GeneralSettings::notification_side),
             make_override<GeneralSettings>("console_language", &GeneralSettings::console_language),
             make_override<GeneralSettings>("redzone_patches", &GeneralSettings::redzone_patches)};
     }
@@ -224,10 +225,10 @@ struct GeneralSettings {
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(GeneralSettings, install_dirs, addon_install_dir, home_dir,
                                    sys_modules_dir, font_dir, volume_slider, neo_mode, dev_kit_mode,
                                    extra_dmem_in_mbytes, extra_fmem_in_mbytes,
-                                   trophy_popup_disabled, trophy_notification_duration, show_splash,
-                                   trophy_notification_side, discord_rpc_enabled, show_fps_counter,
+                                   notification_popup_disabled, notification_duration, show_splash,
+                                   notification_side, discord_rpc_enabled, show_fps_counter,
                                    console_language, big_picture_scale, big_picture_folder_depth,
-                                   redzone_patches)
+                                   redzone_patches, ime_dictionary_dir)
 
 // -------------------------------
 // Network settings
@@ -338,8 +339,11 @@ struct InputSettings {
     Setting<std::string> default_controller_id{""};
     Setting<bool> background_controller_input{false}; // specific
     Setting<bool> ime_accessibility_enabled{false};   // specific
-    Setting<bool> ime_url_mail_short_panel{false};    // specific
-    Setting<bool> is_circle_enter{false};             // specific
+    Setting<bool> ime_direct_input{false};            // specific
+    Setting<std::vector<int>> ime_input_languages;
+    Setting<bool> ime_url_mail_short_panel{false}; // specific
+    Setting<std::string> ime_keyboard_layout{""};
+    Setting<bool> is_circle_enter{false}; // specific
     Setting<s32> camera_id{-1};
     Setting<bool> use_mice_as_mice{false};
     Setting<bool> use_keyboard_as_keyboard{false};
@@ -354,10 +358,13 @@ struct InputSettings {
                                          &InputSettings::motion_controls_enabled),
             make_override<InputSettings>("background_controller_input",
                                          &InputSettings::background_controller_input),
+            make_override<InputSettings>("ime_direct_input", &InputSettings::ime_direct_input),
             make_override<InputSettings>("ime_accessibility_enabled",
                                          &InputSettings::ime_accessibility_enabled),
             make_override<InputSettings>("ime_url_mail_short_panel",
                                          &InputSettings::ime_url_mail_short_panel),
+            make_override<InputSettings>("ime_keyboard_layout",
+                                         &InputSettings::ime_keyboard_layout),
             make_override<InputSettings>("is_circle_enter", &InputSettings::is_circle_enter),
             make_override<InputSettings>("camera_id", &InputSettings::camera_id),
             make_override<InputSettings>("use_mice_as_mice", &InputSettings::use_mice_as_mice),
@@ -369,7 +376,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(InputSettings, cursor_state, cursor_hide_time
                                    usb_device_backend, use_special_pad, special_pad_class,
                                    motion_controls_enabled, use_unified_input_config,
                                    default_controller_id, background_controller_input,
-                                   ime_accessibility_enabled, ime_url_mail_short_panel, camera_id,
+                                   ime_accessibility_enabled, ime_direct_input, ime_input_languages,
+                                   ime_url_mail_short_panel, ime_keyboard_layout, camera_id,
                                    is_circle_enter, use_mice_as_mice, use_keyboard_as_keyboard)
 // -------------------------------
 // Audio settings
@@ -564,6 +572,8 @@ public:
     void SetSysModulesDir(const std::filesystem::path& dir);
     std::filesystem::path GetFontsDir();
     void SetFontsDir(const std::filesystem::path& dir);
+    std::filesystem::path GetImeDictionaryDir();
+    void SetImeDictionaryDir(const std::filesystem::path& dir);
     std::filesystem::path GetAddonInstallDir();
     void SetAddonInstallDir(const std::filesystem::path& dir);
 
@@ -696,9 +706,9 @@ public:
     bool IsShadNetSessionDisabled() const {
         return m_shadnet_session_disabled.load(std::memory_order_relaxed);
     }
-    SETTING_FORWARD_BOOL(m_general, TrophyPopupDisabled, trophy_popup_disabled)
-    SETTING_FORWARD(m_general, TrophyNotificationDuration, trophy_notification_duration)
-    SETTING_FORWARD(m_general, TrophyNotificationSide, trophy_notification_side)
+    SETTING_FORWARD_BOOL(m_general, NotificationPopupDisabled, notification_popup_disabled)
+    SETTING_FORWARD(m_general, NotificationDuration, notification_duration)
+    SETTING_FORWARD(m_general, NotificationSide, notification_side)
     SETTING_FORWARD_BOOL(m_general, ShowSplash, show_splash)
     SETTING_FORWARD_BOOL(m_general, DiscordRPCEnabled, discord_rpc_enabled)
     SETTING_FORWARD_BOOL(m_general, ShowFpsCounter, show_fps_counter)
@@ -803,7 +813,10 @@ public:
     SETTING_FORWARD_BOOL(m_input, MotionControlsEnabled, motion_controls_enabled)
     SETTING_FORWARD_BOOL(m_input, BackgroundControllerInput, background_controller_input)
     SETTING_FORWARD_BOOL(m_input, ImeAccessibilityEnabled, ime_accessibility_enabled)
+    SETTING_FORWARD_BOOL(m_input, ImeDirectInput, ime_direct_input)
+    SETTING_FORWARD(m_input, ImeInputLanguages, ime_input_languages)
     SETTING_FORWARD_BOOL(m_input, ImeUrlMailShortPanel, ime_url_mail_short_panel)
+    SETTING_FORWARD(m_input, ImeKeyboardLayout, ime_keyboard_layout)
     SETTING_FORWARD(m_input, DefaultControllerId, default_controller_id)
     SETTING_FORWARD_BOOL(m_input, UsingSpecialPad, use_special_pad)
     SETTING_FORWARD(m_input, SpecialPadClass, special_pad_class)

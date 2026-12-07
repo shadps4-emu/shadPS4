@@ -209,6 +209,17 @@ void EmulatorSettingsImpl::SetFontsDir(const std::filesystem::path& dir) {
     m_general.font_dir.value = dir;
 }
 
+std::filesystem::path EmulatorSettingsImpl::GetImeDictionaryDir() {
+    if (m_general.ime_dictionary_dir.value.empty()) {
+        return Common::FS::GetUserPath(Common::FS::PathType::ImeDictionaryDir);
+    }
+    return m_general.ime_dictionary_dir.value;
+}
+
+void EmulatorSettingsImpl::SetImeDictionaryDir(const std::filesystem::path& dir) {
+    m_general.ime_dictionary_dir.value = dir;
+}
+
 std::filesystem::path EmulatorSettingsImpl::GetAddonInstallDir() {
     if (m_general.addon_install_dir.value.empty()) {
         return Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "addcont";
@@ -526,11 +537,11 @@ bool EmulatorSettingsImpl::TransferSettings() {
         setFromToml(s.volume_slider, general, "volumeSlider");
         setFromToml(s.neo_mode, general, "isPS4Pro");
         setFromToml(s.dev_kit_mode, general, "isDevKit");
-        setFromToml(s.trophy_popup_disabled, general, "isTrophyPopupDisabled");
-        setFromToml(s.trophy_notification_duration, general, "trophyNotificationDuration");
+        setFromToml(s.notification_popup_disabled, general, "isTrophyPopupDisabled");
+        setFromToml(s.notification_duration, general, "trophyNotificationDuration");
         setFromToml(s.discord_rpc_enabled, general, "enableDiscordRPC");
         setFromToml(s.show_splash, general, "showSplash");
-        setFromToml(s.trophy_notification_side, general, "sideTrophy");
+        setFromToml(s.notification_side, general, "sideTrophy");
         setFromToml(m_network.connected_to_network, general, "isConnectedToNetwork");
         setFromToml(s.sys_modules_dir, general, "sysModulesPath");
         setFromToml(s.font_dir, general, "fontsPath");
@@ -591,6 +602,7 @@ bool EmulatorSettingsImpl::TransferSettings() {
         setFromToml(s.background_controller_input, input, "backgroundControllerInput");
         setFromToml(s.ime_accessibility_enabled, input, "imeAccessibilityEnabled");
         setFromToml(s.ime_url_mail_short_panel, input, "imeUrlMailShortPanel");
+        setFromToml(s.ime_keyboard_layout, input, "imeKeyboardLayout");
         setFromToml(s.usb_device_backend, input, "usbDeviceBackend");
     }
 

@@ -211,7 +211,7 @@ s32 terminateLibraryContext(s32 lib_ctx_id) {
     lib_ctx->MarkForDeletion();
     while (lib_ctx->IsBusy() || lib_ctx->HasBusyPushEventHandles()) {
         lib_ctx->Unlock();
-        Libraries::Kernel::sceKernelUsleep(50000);
+        Core::SleepGuestHost(50000);
         lib_ctx->Lock();
     }
     lib_ctx->Unlock();
@@ -292,7 +292,7 @@ s32 deleteUserContext(s32 user_ctx_id) {
     user_ctx->MarkForDeletion();
     while (user_ctx->IsBusy() || user_ctx->HasBusyRequests()) {
         lib_ctx->Unlock();
-        Libraries::Kernel::sceKernelUsleep(50000);
+        Core::SleepGuestHost(50000);
         lib_ctx->Lock();
     }
 
@@ -997,7 +997,7 @@ s32 deleteRequest(s64 request_id) {
     request->Abort();
     while (request->IsBusy()) {
         lib_ctx->Unlock();
-        Libraries::Kernel::sceKernelUsleep(50000);
+        Core::SleepGuestHost(50000);
         lib_ctx->Lock();
     }
     user_ctx->RemoveRequest(request_id);
@@ -1016,7 +1016,7 @@ s32 deleteRequest(s64 request_id) {
 }
 
 void checkTimeout() {
-    u64 current_time = Libraries::Kernel::sceKernelGetProcessTime();
+    u64 current_time = Core::GetGuestProcessTime();
     if (current_time < g_last_timeout_check + 1000) {
         // Too soon, skip check.
         return;

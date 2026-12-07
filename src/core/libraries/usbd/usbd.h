@@ -19,8 +19,8 @@ struct libusb_control_setup;
 struct timeval;
 }
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Usbd {
@@ -160,5 +160,5 @@ int PS4_SYSV_ABI Func_97F056BAD90AADE7();
 int PS4_SYSV_ABI Func_C55104A33B35B264();
 int PS4_SYSV_ABI Func_D56B43060720B1E0();
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Usbd

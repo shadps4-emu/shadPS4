@@ -35,6 +35,7 @@ s32 MasteringVoice::Setup(u32 inputChannels) {
 void MasteringVoice::Reset() {
     setup = false;
     playing = false;
+    outputId = 0;
     numInputChannels = 0;
     input.clear();
 }
@@ -55,7 +56,7 @@ void MasteringVoice::Mix(std::span<const float> samples, u32 numChannels, u32 nu
             const float sample = samples[static_cast<size_t>(frame) * numChannels + in] * volume;
             for (u32 out = 0; out < numInputChannels; ++out) {
                 input[static_cast<size_t>(frame) * numInputChannels + out] +=
-                    sample * matrix[static_cast<size_t>(in) * numInputChannels + out];
+                    sample * matrix[static_cast<size_t>(out) * numChannels + in];
             }
         }
     }

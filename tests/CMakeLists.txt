@@ -200,6 +200,7 @@ target_link_libraries(shadps4_ngs2_test PRIVATE
     toml11::toml11
     SDL3::SDL3
     spdlog::spdlog
+    LibAtrac9
 )
 target_link_libraries(shadps4_gcn_test PRIVATE
     GTest::gtest_main
@@ -284,7 +285,6 @@ set(HTTP_TEST_SOURCES
     stubs/common_stub.cpp
     stubs/scm_rev_stub.cpp
     stubs/sdl_stub.cpp
-    stubs/loader_stub.cpp
     stubs/core_stub.cpp
     stubs/signals_stub.cpp
     stubs/file_sys_stub.cpp
@@ -473,7 +473,6 @@ set(NET_LIB_TEST_SOURCES
     stubs/common_stub.cpp
     stubs/scm_rev_stub.cpp
     stubs/sdl_stub.cpp
-    stubs/loader_stub.cpp
     stubs/core_stub.cpp
     stubs/signals_stub.cpp
     stubs/file_sys_stub.cpp

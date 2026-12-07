@@ -10,8 +10,8 @@
 #include <core/libraries/system/userservice.h>
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::InvitationDialog {
@@ -185,5 +185,5 @@ sceInvitationDialogOpenA(const OrbisInvitationDialogParamA* param);
 Libraries::CommonDialog::Error PS4_SYSV_ABI sceInvitationDialogTerminate();
 Libraries::CommonDialog::Status PS4_SYSV_ABI sceInvitationDialogUpdateStatus();
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::InvitationDialog

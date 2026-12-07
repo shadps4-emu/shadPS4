@@ -29,7 +29,7 @@ public:
         u32 flags;
     };
 
-    s32 ioctl(u32 cmd, void* args) override;
+    KernelError ioctl(u32 cmd, void* args) override;
     s32 fstat(Libraries::Kernel::OrbisKernelStat* sb) override;
 
     s64 write(const void* buf, u64 nbytes) override {
