@@ -9,7 +9,7 @@
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include "core/debug_state.h"
-#include "core/memory/kernel.h"
+#include "core/kernel/kernel.h"
 #include "memory_map.h"
 
 using namespace ImGui;

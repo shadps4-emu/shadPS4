@@ -319,102 +319,87 @@ int PS4_SYSV_ABI scePthreadAttrSetaffinity(PthreadAttrT* attr, const u64 mask) {
     return posix_pthread_attr_setaffinity_np(attr, sizeof(Cpuset), &cpuset);
 }
 
-void RegisterThreadAttr(Core::Loader::SymbolsResolver* sym) {
+void RegisterThreadAttr(HleModuleDefinition& module) {
     // Posix
-    LIB_FUNCTION("wtkt-teR1so", "libScePosix", 1, "libkernel", posix_pthread_attr_init);
-    LIB_FUNCTION("wtkt-teR1so", "libScePosix", 1, "libkernel", posix_pthread_attr_init);
-    LIB_FUNCTION("Ucsu-OK+els", "libScePosix", 1, "libkernel", posix_pthread_attr_get_np);
-    LIB_FUNCTION("-wzZ7dvA7UU", "libScePosix", 1, "libkernel", posix_pthread_attr_getaffinity_np);
-    LIB_FUNCTION("VUT1ZSrHT0I", "libScePosix", 1, "libkernel", posix_pthread_attr_getdetachstate);
-    LIB_FUNCTION("JNkVVsVDmOk", "libScePosix", 1, "libkernel", posix_pthread_attr_getguardsize);
-    LIB_FUNCTION("oLjPqUKhzes", "libScePosix", 1, "libkernel", posix_pthread_attr_getinheritsched);
-    LIB_FUNCTION("qlk9pSLsUmM", "libScePosix", 1, "libkernel", posix_pthread_attr_getschedparam);
-    LIB_FUNCTION("RtLRV-pBTTY", "libScePosix", 1, "libkernel", posix_pthread_attr_getschedpolicy);
-    LIB_FUNCTION("e2G+cdEkOmU", "libScePosix", 1, "libkernel", posix_pthread_attr_getscope);
-    LIB_FUNCTION("vQm4fDEsWi8", "libScePosix", 1, "libkernel", posix_pthread_attr_getstack);
-    LIB_FUNCTION("DxmIMUQ-wXY", "libScePosix", 1, "libkernel", posix_pthread_attr_getstackaddr);
-    LIB_FUNCTION("0qOtCR-ZHck", "libScePosix", 1, "libkernel", posix_pthread_attr_getstacksize);
-    LIB_FUNCTION("o8pd4juNbgc", "libScePosix", 1, "libkernel", posix_pthread_attr_setaffinity_np);
-    LIB_FUNCTION("Q2y5IqSDZGs", "libScePosix", 1, "libkernel",
-                 posix_pthread_attr_setcreatesuspend_np);
-    LIB_FUNCTION("E+tyo3lp5Lw", "libScePosix", 1, "libkernel", posix_pthread_attr_setdetachstate);
-    LIB_FUNCTION("JKyG3SWyA10", "libScePosix", 1, "libkernel", posix_pthread_attr_setguardsize);
-    LIB_FUNCTION("7ZlAakEf0Qg", "libScePosix", 1, "libkernel", posix_pthread_attr_setinheritsched);
-    LIB_FUNCTION("euKRgm0Vn2M", "libScePosix", 1, "libkernel", posix_pthread_attr_setschedparam);
-    LIB_FUNCTION("JarMIy8kKEY", "libScePosix", 1, "libkernel", posix_pthread_attr_setschedpolicy);
-    LIB_FUNCTION("xesmlSI-KCI", "libScePosix", 1, "libkernel", posix_pthread_attr_setscope);
-    LIB_FUNCTION("-SrbXpGR1f0", "libScePosix", 1, "libkernel", posix_pthread_attr_setstack);
-    LIB_FUNCTION("suCrEbr0xIQ", "libScePosix", 1, "libkernel", posix_pthread_attr_setstackaddr);
-    LIB_FUNCTION("2Q0z6rnBrTE", "libScePosix", 1, "libkernel", posix_pthread_attr_setstacksize);
-    LIB_FUNCTION("zHchY8ft5pk", "libScePosix", 1, "libkernel", posix_pthread_attr_destroy);
+    auto& lib_posix = module.AddLibrary("libScePosix", 1, "libkernel");
+    lib_posix.Export<&posix_pthread_attr_init>("wtkt-teR1so");
+    lib_posix.Export<&posix_pthread_attr_init>("wtkt-teR1so");
+    lib_posix.Export<&posix_pthread_attr_get_np>("Ucsu-OK+els");
+    lib_posix.Export<&posix_pthread_attr_getaffinity_np>("-wzZ7dvA7UU");
+    lib_posix.Export<&posix_pthread_attr_getdetachstate>("VUT1ZSrHT0I");
+    lib_posix.Export<&posix_pthread_attr_getguardsize>("JNkVVsVDmOk");
+    lib_posix.Export<&posix_pthread_attr_getinheritsched>("oLjPqUKhzes");
+    lib_posix.Export<&posix_pthread_attr_getschedparam>("qlk9pSLsUmM");
+    lib_posix.Export<&posix_pthread_attr_getschedpolicy>("RtLRV-pBTTY");
+    lib_posix.Export<&posix_pthread_attr_getscope>("e2G+cdEkOmU");
+    lib_posix.Export<&posix_pthread_attr_getstack>("vQm4fDEsWi8");
+    lib_posix.Export<&posix_pthread_attr_getstackaddr>("DxmIMUQ-wXY");
+    lib_posix.Export<&posix_pthread_attr_getstacksize>("0qOtCR-ZHck");
+    lib_posix.Export<&posix_pthread_attr_setaffinity_np>("o8pd4juNbgc");
+    lib_posix.Export<&posix_pthread_attr_setcreatesuspend_np>("Q2y5IqSDZGs");
+    lib_posix.Export<&posix_pthread_attr_setdetachstate>("E+tyo3lp5Lw");
+    lib_posix.Export<&posix_pthread_attr_setguardsize>("JKyG3SWyA10");
+    lib_posix.Export<&posix_pthread_attr_setinheritsched>("7ZlAakEf0Qg");
+    lib_posix.Export<&posix_pthread_attr_setschedparam>("euKRgm0Vn2M");
+    lib_posix.Export<&posix_pthread_attr_setschedpolicy>("JarMIy8kKEY");
+    lib_posix.Export<&posix_pthread_attr_setscope>("xesmlSI-KCI");
+    lib_posix.Export<&posix_pthread_attr_setstack>("-SrbXpGR1f0");
+    lib_posix.Export<&posix_pthread_attr_setstackaddr>("suCrEbr0xIQ");
+    lib_posix.Export<&posix_pthread_attr_setstacksize>("2Q0z6rnBrTE");
+    lib_posix.Export<&posix_pthread_attr_destroy>("zHchY8ft5pk");
 
     // Posix-Kernel
-    LIB_FUNCTION("wtkt-teR1so", "libkernel", 1, "libkernel", posix_pthread_attr_init);
-    LIB_FUNCTION("Ucsu-OK+els", "libkernel", 1, "libkernel", posix_pthread_attr_get_np);
-    LIB_FUNCTION("-wzZ7dvA7UU", "libkernel", 1, "libkernel", posix_pthread_attr_getaffinity_np);
-    LIB_FUNCTION("VUT1ZSrHT0I", "libkernel", 1, "libkernel", posix_pthread_attr_getdetachstate);
-    LIB_FUNCTION("JNkVVsVDmOk", "libkernel", 1, "libkernel", posix_pthread_attr_getguardsize);
-    LIB_FUNCTION("oLjPqUKhzes", "libkernel", 1, "libkernel", posix_pthread_attr_getinheritsched);
-    LIB_FUNCTION("qlk9pSLsUmM", "libkernel", 1, "libkernel", posix_pthread_attr_getschedparam);
-    LIB_FUNCTION("RtLRV-pBTTY", "libkernel", 1, "libkernel", posix_pthread_attr_getschedpolicy);
-    LIB_FUNCTION("e2G+cdEkOmU", "libkernel", 1, "libkernel", posix_pthread_attr_getscope);
-    LIB_FUNCTION("vQm4fDEsWi8", "libkernel", 1, "libkernel", posix_pthread_attr_getstack);
-    LIB_FUNCTION("DxmIMUQ-wXY", "libkernel", 1, "libkernel", posix_pthread_attr_getstackaddr);
-    LIB_FUNCTION("0qOtCR-ZHck", "libkernel", 1, "libkernel", posix_pthread_attr_getstacksize);
-    LIB_FUNCTION("o8pd4juNbgc", "libkernel", 1, "libkernel", posix_pthread_attr_setaffinity_np);
-    LIB_FUNCTION("Q2y5IqSDZGs", "libkernel", 1, "libkernel",
-                 posix_pthread_attr_setcreatesuspend_np);
-    LIB_FUNCTION("E+tyo3lp5Lw", "libkernel", 1, "libkernel", posix_pthread_attr_setdetachstate);
-    LIB_FUNCTION("JKyG3SWyA10", "libkernel", 1, "libkernel", posix_pthread_attr_setguardsize);
-    LIB_FUNCTION("7ZlAakEf0Qg", "libkernel", 1, "libkernel", posix_pthread_attr_setinheritsched);
-    LIB_FUNCTION("euKRgm0Vn2M", "libkernel", 1, "libkernel", posix_pthread_attr_setschedparam);
-    LIB_FUNCTION("JarMIy8kKEY", "libkernel", 1, "libkernel", posix_pthread_attr_setschedpolicy);
-    LIB_FUNCTION("xesmlSI-KCI", "libkernel", 1, "libkernel", posix_pthread_attr_setscope);
-    LIB_FUNCTION("-SrbXpGR1f0", "libkernel", 1, "libkernel", posix_pthread_attr_setstack);
-    LIB_FUNCTION("suCrEbr0xIQ", "libkernel", 1, "libkernel", posix_pthread_attr_setstackaddr);
-    LIB_FUNCTION("2Q0z6rnBrTE", "libkernel", 1, "libkernel", posix_pthread_attr_setstacksize);
-    LIB_FUNCTION("zHchY8ft5pk", "libkernel", 1, "libkernel", posix_pthread_attr_destroy);
+    auto& lib = module.AddLibrary("libkernel", 1, "libkernel");
+    lib.Export<&posix_pthread_attr_init>("wtkt-teR1so");
+    lib.Export<&posix_pthread_attr_get_np>("Ucsu-OK+els");
+    lib.Export<&posix_pthread_attr_getaffinity_np>("-wzZ7dvA7UU");
+    lib.Export<&posix_pthread_attr_getdetachstate>("VUT1ZSrHT0I");
+    lib.Export<&posix_pthread_attr_getguardsize>("JNkVVsVDmOk");
+    lib.Export<&posix_pthread_attr_getinheritsched>("oLjPqUKhzes");
+    lib.Export<&posix_pthread_attr_getschedparam>("qlk9pSLsUmM");
+    lib.Export<&posix_pthread_attr_getschedpolicy>("RtLRV-pBTTY");
+    lib.Export<&posix_pthread_attr_getscope>("e2G+cdEkOmU");
+    lib.Export<&posix_pthread_attr_getstack>("vQm4fDEsWi8");
+    lib.Export<&posix_pthread_attr_getstackaddr>("DxmIMUQ-wXY");
+    lib.Export<&posix_pthread_attr_getstacksize>("0qOtCR-ZHck");
+    lib.Export<&posix_pthread_attr_setaffinity_np>("o8pd4juNbgc");
+    lib.Export<&posix_pthread_attr_setcreatesuspend_np>("Q2y5IqSDZGs");
+    lib.Export<&posix_pthread_attr_setdetachstate>("E+tyo3lp5Lw");
+    lib.Export<&posix_pthread_attr_setguardsize>("JKyG3SWyA10");
+    lib.Export<&posix_pthread_attr_setinheritsched>("7ZlAakEf0Qg");
+    lib.Export<&posix_pthread_attr_setschedparam>("euKRgm0Vn2M");
+    lib.Export<&posix_pthread_attr_setschedpolicy>("JarMIy8kKEY");
+    lib.Export<&posix_pthread_attr_setscope>("xesmlSI-KCI");
+    lib.Export<&posix_pthread_attr_setstack>("-SrbXpGR1f0");
+    lib.Export<&posix_pthread_attr_setstackaddr>("suCrEbr0xIQ");
+    lib.Export<&posix_pthread_attr_setstacksize>("2Q0z6rnBrTE");
+    lib.Export<&posix_pthread_attr_destroy>("zHchY8ft5pk");
 
     // Orbis
-    LIB_FUNCTION("nsYoNRywwNg", "libkernel", 1, "libkernel", ORBIS(posix_pthread_attr_init));
-    LIB_FUNCTION("x1X76arYMxU", "libkernel", 1, "libkernel", ORBIS(posix_pthread_attr_get_np));
-    LIB_FUNCTION("8+s5BzZjxSg", "libkernel", 1, "libkernel", ORBIS(scePthreadAttrGetaffinity));
-    LIB_FUNCTION("JaRMy+QcpeU", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_attr_getdetachstate));
-    LIB_FUNCTION("txHtngJ+eyc", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_attr_getguardsize));
-    LIB_FUNCTION("lpMP8HhkBbg", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_attr_getinheritsched));
-    LIB_FUNCTION("FXPWHNk8Of0", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_attr_getschedparam));
-    LIB_FUNCTION("NMyIQ9WgWbU", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_attr_getschedpolicy));
-    LIB_FUNCTION("+7B2AEKKns8", "libkernel", 1, "libkernel", ORBIS(posix_pthread_attr_getscope));
-    LIB_FUNCTION("-quPa4SEJUw", "libkernel", 1, "libkernel", ORBIS(posix_pthread_attr_getstack));
-    LIB_FUNCTION("Ru36fiTtJzA", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_attr_getstackaddr));
-    LIB_FUNCTION("-fA+7ZlGDQs", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_attr_getstacksize));
-    LIB_FUNCTION("3qxgM4ezETA", "libkernel", 1, "libkernel", ORBIS(scePthreadAttrSetaffinity));
-    LIB_FUNCTION("GZSR0Ooae9Q", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_attr_setcreatesuspend_np));
-    LIB_FUNCTION("-Wreprtu0Qs", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_attr_setdetachstate));
-    LIB_FUNCTION("El+cQ20DynU", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_attr_setguardsize));
-    LIB_FUNCTION("eXbUSpEaTsA", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_attr_setinheritsched));
-    LIB_FUNCTION("DzES9hQF4f4", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_attr_setschedparam));
-    LIB_FUNCTION("4+h9EzwKF4I", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_attr_setschedpolicy));
-    LIB_FUNCTION("YdZfEZfRnPk", "libkernel", 1, "libkernel", ORBIS(posix_pthread_attr_setscope));
-    LIB_FUNCTION("Bvn74vj6oLo", "libkernel", 1, "libkernel", ORBIS(posix_pthread_attr_setstack));
-    LIB_FUNCTION("F+yfmduIBB8", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_attr_setstackaddr));
-    LIB_FUNCTION("UTXzJbWhhTE", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_attr_setstacksize));
-    LIB_FUNCTION("62KCwEMmzcM", "libkernel", 1, "libkernel", ORBIS(posix_pthread_attr_destroy));
+    lib.ExportOrbis<&posix_pthread_attr_init>("nsYoNRywwNg");
+    lib.ExportOrbis<&posix_pthread_attr_get_np>("x1X76arYMxU");
+    lib.ExportOrbis<&scePthreadAttrGetaffinity>("8+s5BzZjxSg");
+    lib.ExportOrbis<&posix_pthread_attr_getdetachstate>("JaRMy+QcpeU");
+    lib.ExportOrbis<&posix_pthread_attr_getguardsize>("txHtngJ+eyc");
+    lib.ExportOrbis<&posix_pthread_attr_getinheritsched>("lpMP8HhkBbg");
+    lib.ExportOrbis<&posix_pthread_attr_getschedparam>("FXPWHNk8Of0");
+    lib.ExportOrbis<&posix_pthread_attr_getschedpolicy>("NMyIQ9WgWbU");
+    lib.ExportOrbis<&posix_pthread_attr_getscope>("+7B2AEKKns8");
+    lib.ExportOrbis<&posix_pthread_attr_getstack>("-quPa4SEJUw");
+    lib.ExportOrbis<&posix_pthread_attr_getstackaddr>("Ru36fiTtJzA");
+    lib.ExportOrbis<&posix_pthread_attr_getstacksize>("-fA+7ZlGDQs");
+    lib.ExportOrbis<&scePthreadAttrSetaffinity>("3qxgM4ezETA");
+    lib.ExportOrbis<&posix_pthread_attr_setcreatesuspend_np>("GZSR0Ooae9Q");
+    lib.ExportOrbis<&posix_pthread_attr_setdetachstate>("-Wreprtu0Qs");
+    lib.ExportOrbis<&posix_pthread_attr_setguardsize>("El+cQ20DynU");
+    lib.ExportOrbis<&posix_pthread_attr_setinheritsched>("eXbUSpEaTsA");
+    lib.ExportOrbis<&posix_pthread_attr_setschedparam>("DzES9hQF4f4");
+    lib.ExportOrbis<&posix_pthread_attr_setschedpolicy>("4+h9EzwKF4I");
+    lib.ExportOrbis<&posix_pthread_attr_setscope>("YdZfEZfRnPk");
+    lib.ExportOrbis<&posix_pthread_attr_setstack>("Bvn74vj6oLo");
+    lib.ExportOrbis<&posix_pthread_attr_setstackaddr>("F+yfmduIBB8");
+    lib.ExportOrbis<&posix_pthread_attr_setstacksize>("UTXzJbWhhTE");
+    lib.ExportOrbis<&posix_pthread_attr_destroy>("62KCwEMmzcM");
 }
 
 } // namespace Libraries::Kernel

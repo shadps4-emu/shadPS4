@@ -257,11 +257,12 @@ s32 PS4_SYSV_ABI scePngEncQueryMemorySize(const OrbisPngEncCreateParam* param) {
     return sizeof(PngHandler);
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("7aGTPfrqT9s", "libScePngEnc", 1, "libScePngEnc", scePngEncCreate);
-    LIB_FUNCTION("RUrWdwTWZy8", "libScePngEnc", 1, "libScePngEnc", scePngEncDelete);
-    LIB_FUNCTION("xgDjJKpcyHo", "libScePngEnc", 1, "libScePngEnc", scePngEncEncode);
-    LIB_FUNCTION("9030RnBDoh4", "libScePngEnc", 1, "libScePngEnc", scePngEncQueryMemorySize);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libScePngEnc", 1, "libScePngEnc");
+    lib.Export<&scePngEncCreate>("7aGTPfrqT9s");
+    lib.Export<&scePngEncDelete>("RUrWdwTWZy8");
+    lib.Export<&scePngEncEncode>("xgDjJKpcyHo");
+    lib.Export<&scePngEncQueryMemorySize>("9030RnBDoh4");
 };
 
 } // namespace Libraries::PngEnc

@@ -5,8 +5,8 @@
 
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::LibcInternal {
@@ -14,5 +14,5 @@ namespace Libraries::LibcInternal {
 // I won't manage definitons of 3000+ functions, and they don't need to be accessed externally,
 // so everything is just in the .cpp file
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::LibcInternal

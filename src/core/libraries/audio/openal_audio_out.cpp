@@ -106,7 +106,7 @@ public:
         }
 
         UpdateVolumeIfChanged();
-        const u64 current_time = Kernel::sceKernelGetProcessTime();
+        const u64 current_time = Core::GetGuestProcessTime();
 
         // Convert audio data ONCE per call
         if (use_native_float) {
@@ -425,7 +425,7 @@ private:
     }
 
     void UpdateVolumeIfChanged() {
-        const u64 current_time = Kernel::sceKernelGetProcessTime();
+        const u64 current_time = Core::GetGuestProcessTime();
 
         if (current_time - last_volume_check_time < VOLUME_CHECK_INTERVAL_US) {
             return;

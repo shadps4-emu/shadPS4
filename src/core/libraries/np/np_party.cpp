@@ -140,47 +140,42 @@ s32 PS4_SYSV_ABI sceNpPartyUnregisterPrivateHandler() {
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("3e4k2mzLkmc", "libSceNpParty", 1, "libSceNpParty", sceNpPartyCheckCallback);
-    LIB_FUNCTION("nOZRy-slBoA", "libSceNpParty", 1, "libSceNpParty", sceNpPartyCreate);
-    LIB_FUNCTION("XQSUbbnpPBA", "libSceNpParty", 1, "libSceNpParty", sceNpPartyCreateA);
-    LIB_FUNCTION("DRA3ay-1DFQ", "libSceNpParty", 1, "libSceNpParty", sceNpPartyGetId);
-    LIB_FUNCTION("F1P+-wpxQow", "libSceNpParty", 1, "libSceNpParty", sceNpPartyGetMemberInfo);
-    LIB_FUNCTION("v2RYVGrJDkM", "libSceNpParty", 1, "libSceNpParty", sceNpPartyGetMemberInfoA);
-    LIB_FUNCTION("T2UOKf00ZN0", "libSceNpParty", 1, "libSceNpParty", sceNpPartyGetMembers);
-    LIB_FUNCTION("TaNw7W25QJw", "libSceNpParty", 1, "libSceNpParty", sceNpPartyGetMembersA);
-    LIB_FUNCTION("4gOMfNYzllw", "libSceNpParty", 1, "libSceNpParty",
-                 sceNpPartyGetMemberSessionInfo);
-    LIB_FUNCTION("EKi1jx59SP4", "libSceNpParty", 1, "libSceNpParty", sceNpPartyGetMemberVoiceInfo);
-    LIB_FUNCTION("aEzKdJzATZ0", "libSceNpParty", 1, "libSceNpParty", sceNpPartyGetState);
-    LIB_FUNCTION("o7grRhiGHYI", "libSceNpParty", 1, "libSceNpParty", sceNpPartyGetStateAsUser);
-    LIB_FUNCTION("EjyAI+QNgFw", "libSceNpParty", 1, "libSceNpParty", sceNpPartyGetStateAsUserA);
-    LIB_FUNCTION("-lc6XZnQXvM", "libSceNpParty", 1, "libSceNpParty",
-                 sceNpPartyGetVoiceChatPriority);
-    LIB_FUNCTION("lhYCTQmBkds", "libSceNpParty", 1, "libSceNpParty", sceNpPartyInitialize);
-    LIB_FUNCTION("RXNCDw2GDEg", "libSceNpParty", 1, "libSceNpParty", sceNpPartyJoin);
-    LIB_FUNCTION("J8jAi-tfJHc", "libSceNpParty", 1, "libSceNpParty", sceNpPartyLeave);
-    LIB_FUNCTION("kA88gbv71ao", "libSceNpParty", 1, "libSceNpParty", sceNpPartyRegisterHandler);
-    LIB_FUNCTION("+v4fVHMwFWc", "libSceNpParty", 1, "libSceNpParty", sceNpPartyRegisterHandlerA);
-    LIB_FUNCTION("zo4G5WWYpKg", "libSceNpParty", 1, "libSceNpParty",
-                 sceNpPartyRegisterPrivateHandler);
-    LIB_FUNCTION("U6VdUe-PNAY", "libSceNpParty", 1, "libSceNpParty", sceNpPartySendBinaryMessage);
-    LIB_FUNCTION("nazKyHygHhY", "libSceNpParty", 1, "libSceNpParty",
-                 sceNpPartySetVoiceChatPriority);
-    LIB_FUNCTION("-MFiL7hEnPE", "libSceNpParty", 1, "libSceNpParty", sceNpPartyShowInvitationList);
-    LIB_FUNCTION("yARHEYLajs0", "libSceNpParty", 1, "libSceNpParty", sceNpPartyShowInvitationListA);
-    LIB_FUNCTION("oLYkibiHqRA", "libSceNpParty", 1, "libSceNpParty", sceNpPartyTerminate);
-    LIB_FUNCTION("zQ7gIvt11Pc", "libSceNpParty", 1, "libSceNpParty",
-                 sceNpPartyUnregisterPrivateHandler);
-    LIB_FUNCTION("nOZRy-slBoA", "libSceNpPartyCompat", 1, "libSceNpParty", sceNpPartyCreate);
-    LIB_FUNCTION("F1P+-wpxQow", "libSceNpPartyCompat", 1, "libSceNpParty", sceNpPartyGetMemberInfo);
-    LIB_FUNCTION("T2UOKf00ZN0", "libSceNpPartyCompat", 1, "libSceNpParty", sceNpPartyGetMembers);
-    LIB_FUNCTION("o7grRhiGHYI", "libSceNpPartyCompat", 1, "libSceNpParty",
-                 sceNpPartyGetStateAsUser);
-    LIB_FUNCTION("kA88gbv71ao", "libSceNpPartyCompat", 1, "libSceNpParty",
-                 sceNpPartyRegisterHandler);
-    LIB_FUNCTION("-MFiL7hEnPE", "libSceNpPartyCompat", 1, "libSceNpParty",
-                 sceNpPartyShowInvitationList);
-};
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceNpParty", 1, "libSceNpParty");
+    lib.Export<&sceNpPartyCheckCallback>("3e4k2mzLkmc");
+    lib.Export<&sceNpPartyCreate>("nOZRy-slBoA");
+    lib.Export<&sceNpPartyCreateA>("XQSUbbnpPBA");
+    lib.Export<&sceNpPartyGetId>("DRA3ay-1DFQ");
+    lib.Export<&sceNpPartyGetMemberInfo>("F1P+-wpxQow");
+    lib.Export<&sceNpPartyGetMemberInfoA>("v2RYVGrJDkM");
+    lib.Export<&sceNpPartyGetMembers>("T2UOKf00ZN0");
+    lib.Export<&sceNpPartyGetMembersA>("TaNw7W25QJw");
+    lib.Export<&sceNpPartyGetMemberSessionInfo>("4gOMfNYzllw");
+    lib.Export<&sceNpPartyGetMemberVoiceInfo>("EKi1jx59SP4");
+    lib.Export<&sceNpPartyGetState>("aEzKdJzATZ0");
+    lib.Export<&sceNpPartyGetStateAsUser>("o7grRhiGHYI");
+    lib.Export<&sceNpPartyGetStateAsUserA>("EjyAI+QNgFw");
+    lib.Export<&sceNpPartyGetVoiceChatPriority>("-lc6XZnQXvM");
+    lib.Export<&sceNpPartyInitialize>("lhYCTQmBkds");
+    lib.Export<&sceNpPartyJoin>("RXNCDw2GDEg");
+    lib.Export<&sceNpPartyLeave>("J8jAi-tfJHc");
+    lib.Export<&sceNpPartyRegisterHandler>("kA88gbv71ao");
+    lib.Export<&sceNpPartyRegisterHandlerA>("+v4fVHMwFWc");
+    lib.Export<&sceNpPartyRegisterPrivateHandler>("zo4G5WWYpKg");
+    lib.Export<&sceNpPartySendBinaryMessage>("U6VdUe-PNAY");
+    lib.Export<&sceNpPartySetVoiceChatPriority>("nazKyHygHhY");
+    lib.Export<&sceNpPartyShowInvitationList>("-MFiL7hEnPE");
+    lib.Export<&sceNpPartyShowInvitationListA>("yARHEYLajs0");
+    lib.Export<&sceNpPartyTerminate>("oLYkibiHqRA");
+    lib.Export<&sceNpPartyUnregisterPrivateHandler>("zQ7gIvt11Pc");
+
+    auto& lib_compat = module.AddLibrary("libSceNpPartyCompat", 1, "libSceNpParty");
+    lib_compat.Export<&sceNpPartyCreate>("nOZRy-slBoA");
+    lib_compat.Export<&sceNpPartyGetMemberInfo>("F1P+-wpxQow");
+    lib_compat.Export<&sceNpPartyGetMembers>("T2UOKf00ZN0");
+    lib_compat.Export<&sceNpPartyGetStateAsUser>("o7grRhiGHYI");
+    lib_compat.Export<&sceNpPartyRegisterHandler>("kA88gbv71ao");
+    lib_compat.Export<&sceNpPartyShowInvitationList>("-MFiL7hEnPE");
+}
 
 } // namespace Libraries::Np::NpParty
