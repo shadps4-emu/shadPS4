@@ -10,9 +10,9 @@
 #include "common/enum.h"
 #include "common/sx_lock.h"
 #include "common/types.h"
-#include "core/memory/budget.h"
-#include "core/memory/splay_tree.h"
-#include "core/memory/vm_object.h"
+#include "core/kernel/budget.h"
+#include "core/kernel/splay_tree.h"
+#include "core/kernel/vm_object.h"
 
 namespace Vulkan {
 class Rasterizer;
@@ -223,6 +223,10 @@ public:
         return m_wire_future;
     }
 
+    BudgetPtype GetProcessBudget() const {
+        return m_process_budget;
+    }
+
     Tree::iterator Insert(Tree::iterator prev, VAddr start, VAddr end,
                           std::shared_ptr<VmObject> object, u64 offset, MemoryProt prot,
                           MemoryProt max_prot, VmEntryFlags eflags, std::string_view name);
@@ -231,24 +235,25 @@ public:
 
     Tree::iterator ClipEnd(Tree::iterator entry, VAddr addr);
 
-    s32 MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryProt max_prot,
-                  MemoryMapFlags flags, std::shared_ptr<VmObject> object, u64 offset,
-                  std::string_view name);
+    KernelError MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryProt max_prot,
+                          MemoryMapFlags flags, std::shared_ptr<VmObject> object, u64 offset,
+                          std::string_view name);
 
-    s32 FindAddress(VAddr* addr, u64 size, MemoryMapFlags flags, VmObject* object);
+    KernelError FindAddress(VAddr* addr, u64 size, MemoryMapFlags flags, VmObject* object);
 
-    s32 Delete(VAddr start, VAddr end);
+    KernelError Delete(VAddr start, VAddr end);
 
     bool UpgradeLock();
 
     bool UnmapFromGpu(const std::vector<std::pair<VAddr, u64>>& ranges);
 
-    s32 Protect(DmemManager& dmem, VAddr start, VAddr end, MemoryProt new_prot, bool set_max);
+    KernelError Protect(DmemManager& dmem, VAddr start, VAddr end, MemoryProt new_prot,
+                        bool set_max);
 
-    s32 ProtectType(DmemManager& dmem, VAddr start, VAddr end, DmemMemoryType mtype,
-                    MemoryProt new_prot);
+    KernelError ProtectType(DmemManager& dmem, VAddr start, VAddr end, DmemMemoryType mtype,
+                            MemoryProt new_prot);
 
-    s32 Wire(VAddr start, VAddr end, VmMapWireFlags flags);
+    KernelError Wire(VAddr start, VAddr end, VmMapWireFlags flags);
 
     void UnwireRange(Tree::iterator first_entry, VAddr upto_addr, VmMapWireFlags flags);
 
@@ -286,6 +291,10 @@ public:
 
     u32 SdkVersion() const {
         return m_sdk_version;
+    }
+
+    void SetSdkVersion(u32 version) {
+        m_sdk_version = version;
     }
 
     Tree& GetTree() {

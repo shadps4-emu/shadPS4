@@ -42,13 +42,12 @@
 #include <uuid/uuid.h>
 #endif
 #include <common/singleton.h>
-#include <core/linker.h>
+#include <core/kernel/dynlib.h>
 #include "aio.h"
 
 namespace Libraries::Kernel {
 
 static u64 g_stack_chk_guard = 0xDEADBEEF54321ABC; // dummy return
-char const* g_environment[64];
 static const char* g_progname = "eboot.bin";
 
 boost::asio::io_context io_context;
@@ -56,8 +55,6 @@ static std::mutex m_asio_req;
 static std::condition_variable_any cv_asio_req;
 static std::atomic<u32> asio_requests;
 static std::jthread service_thread;
-
-Core::EntryParams entry_params{};
 
 void KernelSignalRequest() {
     std::unique_lock lock{m_asio_req};
@@ -87,11 +84,11 @@ static void KernelServiceThread(std::stop_token stoken) {
 
 static PS4_SYSV_ABI void stack_chk_fail() {
     void* caller = reinterpret_cast<void*>(Core::g_guest_caller_address);
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
-    auto* mod = linker ? linker->FindByAddress(reinterpret_cast<VAddr>(caller)) : nullptr;
+    auto& dl = Core::CurProc().p_dynlib;
+    auto* mod = dl.GetLibByAddr(reinterpret_cast<VAddr>(caller), 1);
     if (mod) {
         LOG_CRITICAL(Lib_Kernel, "called from {:p} (module: {}, offset: {:#x})", caller, mod->name,
-                     reinterpret_cast<VAddr>(caller) - mod->GetBaseAddress());
+                     reinterpret_cast<VAddr>(caller) - mod->relocbase);
     } else {
         LOG_CRITICAL(Lib_Kernel, "called from {:p} (unknown module)", caller);
     }
@@ -210,13 +207,13 @@ s32 PS4_SYSV_ABI kernel_ioctl(s32 fd, u32 cmd, void* arg) {
         g_posix_errno = ENOTTY;
         return -1;
     }
-    s32 result = file->device->ioctl(cmd, arg);
+    const auto result = file->device->ioctl(cmd, arg);
     LOG_TRACE(Lib_Kernel, "ioctl: fd = {:X} cmd = {:X} result = {}", fd, cmd, result);
-    if (result < 0) {
-        ErrSceToPosix(result);
+    if (result != Core::KernelError::Ok) {
+        g_posix_errno = Core::ToErrno(result);
         return -1;
     }
-    return result;
+    return 0;
 }
 
 const char* PS4_SYSV_ABI sceKernelGetFsSandboxRandomWord() {
@@ -264,14 +261,6 @@ s32 PS4_SYSV_ABI sceKernelGetSystemSwVersion(SwVersionStruct* ret) {
                   fake_fw >> 0xc & 0xfff, fake_fw & 0xfff);
     LOG_INFO(Lib_Kernel, "called, returned sw version: {}", ret->text_representation);
     return ORBIS_OK;
-}
-
-s32 PS4_SYSV_ABI getargc() {
-    return entry_params.argc;
-}
-
-const char** PS4_SYSV_ABI getargv() {
-    return entry_params.argv;
 }
 
 s32 PS4_SYSV_ABI get_authinfo(s32 pid, AuthInfoData* p2) {
@@ -2934,105 +2923,109 @@ s32 PS4_SYSV_ABI sceKernelSendNotificationRequest(s32 device, const OrbisNotific
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
+void RegisterLib(HleModuleDefinition& module) {
+    module.entry = HleProcessEntry;
+    module.AddLibrary("libkernel", 1, "libkernel");
+    module.AddLibrary("libkernel_psmkit", 1, "libkernel");
+    module.AddLibrary("libScePosix", 1, "libkernel");
+    module.AddLibrary("libkernel_ps2emu", 1, "libkernel");
+    module.AddLibrary("libSceOpenPsId", 1, "libkernel");
     service_thread = std::jthread{KernelServiceThread};
-
-    static char const** kernel_environ = g_environment;
 
     // Before any socket exists: net ids are file descriptors from the kernel's table.
     Libraries::Net::InstallKernelIntegration();
 
-    Libraries::Kernel::RegisterFileSystem(sym);
-    Libraries::Kernel::RegisterTime(sym);
-    Libraries::Kernel::RegisterThreads(sym);
-    Libraries::Kernel::RegisterKernelEventFlag(sym);
-    Libraries::Kernel::RegisterMemory(sym);
-    Libraries::Kernel::RegisterEventQueue(sym);
-    Libraries::Kernel::RegisterProcess(sym);
-    Libraries::Kernel::RegisterException(sym);
-    Libraries::Kernel::RegisterAio(sym);
-    Libraries::Kernel::RegisterDebug(sym);
-    Libraries::Kernel::RegisterCoredump(sym);
+    Libraries::Kernel::RegisterFileSystem(module);
+    Libraries::Kernel::RegisterTime(module);
+    Libraries::Kernel::RegisterThreads(module);
+    Libraries::Kernel::RegisterKernelEventFlag(module);
+    Libraries::Kernel::RegisterMemory(module);
+    Libraries::Kernel::RegisterEventQueue(module);
+    Libraries::Kernel::RegisterProcess(module);
+    Libraries::Kernel::RegisterException(module);
+    Libraries::Kernel::RegisterAio(module);
+    Libraries::Kernel::RegisterDebug(module);
+    Libraries::Kernel::RegisterCoredump(module);
 
-    LIB_OBJ("f7uOxY9mM1U", "libkernel", 1, "libkernel", &g_stack_chk_guard);
-    LIB_OBJ("+2thxYZ4syk", "libkernel", 1, "libkernel", &kernel_environ);
-    LIB_OBJ("djxxOmW6-aw", "libkernel", 1, "libkernel", &g_progname);
-    LIB_FUNCTION("D4yla3vx4tY", "libkernel", 1, "libkernel", sceKernelError);
-    LIB_FUNCTION("YeU23Szo3BM", "libkernel", 1, "libkernel", sceKernelGetAllowedSdkVersionOnSystem);
-    LIB_FUNCTION("Mv1zUObHvXI", "libkernel", 1, "libkernel", sceKernelGetSystemSwVersion);
-    LIB_FUNCTION("igMefp4SAv0", "libkernel", 1, "libkernel", get_authinfo);
-    LIB_FUNCTION("G-MYv5erXaU", "libkernel", 1, "libkernel", sceKernelGetAppInfo);
-    LIB_FUNCTION("1yca4VvfcNA", "libkernel", 1, "libkernel", sceKernelTitleWorkaroundIsEnabled);
-    LIB_FUNCTION("+g+UP8Pyfmo", "libkernel", 1, "libkernel", sceKernelGetProcessType);
-    LIB_FUNCTION("PfccT7qURYE", "libkernel", 1, "libkernel", kernel_ioctl);
-    LIB_FUNCTION("wW+k21cmbwQ", "libkernel", 1, "libkernel", kernel_ioctl);
-    LIB_FUNCTION("JGfTMBOdUJo", "libkernel", 1, "libkernel", sceKernelGetFsSandboxRandomWord);
-    LIB_FUNCTION("JGfTMBOdUJo", "libkernel_psmkit", 1, "libkernel",
-                 sceKernelGetFsSandboxRandomWord);
-    LIB_FUNCTION("6xVpy0Fdq+I", "libkernel", 1, "libkernel", _sigprocmask);
-    LIB_FUNCTION("Xjoosiw+XPI", "libkernel", 1, "libkernel", sceKernelUuidCreate);
-    LIB_FUNCTION("Ou3iL1abvng", "libkernel", 1, "libkernel", stack_chk_fail);
-    LIB_FUNCTION("9BcDykPmo1I", "libkernel", 1, "libkernel", __Error);
-    LIB_FUNCTION("k+AXqu2-eBc", "libkernel", 1, "libkernel", posix_getpagesize);
-    LIB_FUNCTION("k+AXqu2-eBc", "libScePosix", 1, "libkernel", posix_getpagesize);
-    LIB_FUNCTION("7NwggrWJ5cA", "libkernel", 1, "libkernel", __sys_regmgr_call);
+    auto& lib = module.AddLibrary("libkernel", 1, "libkernel");
+    lib.Export<&g_stack_chk_guard>("f7uOxY9mM1U");
+    lib.Export<&g_progname>("djxxOmW6-aw");
+    lib.Export<&sceKernelError>("D4yla3vx4tY");
+    lib.Export<&sceKernelGetAllowedSdkVersionOnSystem>("YeU23Szo3BM");
+    lib.Export<&sceKernelGetSystemSwVersion>("Mv1zUObHvXI");
+    lib.Export<&get_authinfo>("igMefp4SAv0");
+    lib.Export<&sceKernelGetAppInfo>("G-MYv5erXaU");
+    lib.Export<&sceKernelTitleWorkaroundIsEnabled>("1yca4VvfcNA");
+    lib.Export<&sceKernelGetProcessType>("+g+UP8Pyfmo");
+    lib.Export<&kernel_ioctl>("PfccT7qURYE");
+    lib.Export<&kernel_ioctl>("wW+k21cmbwQ");
+    lib.Export<&sceKernelGetFsSandboxRandomWord>("JGfTMBOdUJo");
+    lib.Export<&_sigprocmask>("6xVpy0Fdq+I");
+    lib.Export<&sceKernelUuidCreate>("Xjoosiw+XPI");
+    lib.Export<&stack_chk_fail>("Ou3iL1abvng");
+    lib.Export<&__Error>("9BcDykPmo1I");
+    lib.Export<&posix_getpagesize>("k+AXqu2-eBc");
+    lib.Export<&__sys_regmgr_call>("7NwggrWJ5cA");
+    lib.Export<&posix_sysconf>("mkawd0NA9ts");
+    lib.Export<&posix_sysctlbyname>("MhC53TKmjVA");
+    lib.Export<&posix_sysctl>("DFmMT80xcNI");
+    lib.Export<&posix_sysctlnametomib>("UkEV4hvMo1E");
+    lib.Export<&sceKernelSendNotificationRequest>("zl7hupSO0C0");
 
-    LIB_FUNCTION("mkawd0NA9ts", "libkernel", 1, "libkernel", posix_sysconf);
-    LIB_FUNCTION("mkawd0NA9ts", "libScePosix", 1, "libkernel", posix_sysconf);
+    auto& lib_psmkit = module.AddLibrary("libkernel_psmkit", 1, "libkernel");
+    lib_psmkit.Export<&sceKernelGetFsSandboxRandomWord>("JGfTMBOdUJo");
 
-    LIB_FUNCTION("MhC53TKmjVA", "libkernel", 1, "libkernel", posix_sysctlbyname);
-    LIB_FUNCTION("lZG-WlKxRqQ", "libScePosix", 1, "libkernel", posix_sysctlbyname);
-    LIB_FUNCTION("DFmMT80xcNI", "libkernel", 1, "libkernel", posix_sysctl);
-    LIB_FUNCTION("ul57hvm6mBc", "libScePosix", 1, "libkernel", posix_sysctl);
-    LIB_FUNCTION("UkEV4hvMo1E", "libkernel", 1, "libkernel", posix_sysctlnametomib);
+    auto& lib_posix = module.AddLibrary("libScePosix", 1, "libkernel");
+    lib_posix.Export<&posix_getpagesize>("k+AXqu2-eBc");
+    lib_posix.Export<&posix_sysconf>("mkawd0NA9ts");
+    lib_posix.Export<&posix_sysctlbyname>("lZG-WlKxRqQ");
+    lib_posix.Export<&posix_sysctl>("ul57hvm6mBc");
 
     // network
-    LIB_FUNCTION("XVL8So3QJUk", "libkernel", 1, "libkernel", Libraries::Net::sys_connect);
-    LIB_FUNCTION("pG70GT5yRo4", "libkernel", 1, "libkernel", Libraries::Net::sys_socketex);
-    LIB_FUNCTION("KuOmgKoqCdY", "libkernel", 1, "libkernel", Libraries::Net::sys_bind);
-    LIB_FUNCTION("6O8EwYOgH9Y", "libkernel", 1, "libkernel", Libraries::Net::sys_getsockopt);
-    LIB_FUNCTION("fFxGkxF2bVo", "libkernel", 1, "libkernel", Libraries::Net::sys_setsockopt);
-    LIB_FUNCTION("pxnCmagrtao", "libkernel", 1, "libkernel", Libraries::Net::sys_listen);
-    LIB_FUNCTION("3e+4Iv7IJ8U", "libkernel", 1, "libkernel", Libraries::Net::sys_accept);
-    LIB_FUNCTION("TUuiYS2kE8s", "libkernel", 1, "libkernel", Libraries::Net::sys_shutdown);
-    LIB_FUNCTION("TU-d9PfIHPM", "libkernel", 1, "libkernel", Libraries::Net::sys_socket);
-    LIB_FUNCTION("MZb0GKT3mo8", "libkernel", 1, "libkernel", Libraries::Net::sys_socketpair);
-    LIB_FUNCTION("MZb0GKT3mo8", "libkernel_ps2emu", 1, "libkernel", Libraries::Net::sys_socketpair);
-    LIB_FUNCTION("K1S8oc61xiM", "libkernel", 1, "libkernel", Libraries::Net::sys_htonl);
-    LIB_FUNCTION("jogUIsOV3-U", "libkernel", 1, "libkernel", Libraries::Net::sys_htons);
-    LIB_FUNCTION("fZOeZIOEmLw", "libkernel", 1, "libkernel", Libraries::Net::sys_send);
-    LIB_FUNCTION("oBr313PppNE", "libkernel", 1, "libkernel", Libraries::Net::sys_sendto);
-    LIB_FUNCTION("Ez8xjo9UF4E", "libkernel", 1, "libkernel", Libraries::Net::sys_recv);
-    LIB_FUNCTION("lUk6wrGXyMw", "libkernel", 1, "libkernel", Libraries::Net::sys_recvfrom);
+    lib.Export<&Libraries::Net::sys_connect>("XVL8So3QJUk");
+    lib.Export<&Libraries::Net::sys_socketex>("pG70GT5yRo4");
+    lib.Export<&Libraries::Net::sys_bind>("KuOmgKoqCdY");
+    lib.Export<&Libraries::Net::sys_getsockopt>("6O8EwYOgH9Y");
+    lib.Export<&Libraries::Net::sys_setsockopt>("fFxGkxF2bVo");
+    lib.Export<&Libraries::Net::sys_listen>("pxnCmagrtao");
+    lib.Export<&Libraries::Net::sys_accept>("3e+4Iv7IJ8U");
+    lib.Export<&Libraries::Net::sys_shutdown>("TUuiYS2kE8s");
+    lib.Export<&Libraries::Net::sys_socket>("TU-d9PfIHPM");
+    lib.Export<&Libraries::Net::sys_socketpair>("MZb0GKT3mo8");
+    lib.Export<&Libraries::Net::sys_htonl>("K1S8oc61xiM");
+    lib.Export<&Libraries::Net::sys_htons>("jogUIsOV3-U");
+    lib.Export<&Libraries::Net::sys_send>("fZOeZIOEmLw");
+    lib.Export<&Libraries::Net::sys_sendto>("oBr313PppNE");
+    lib.Export<&Libraries::Net::sys_recv>("Ez8xjo9UF4E");
+    lib.Export<&Libraries::Net::sys_recvfrom>("lUk6wrGXyMw");
+    lib.Export<&sceKernelGetGPI>("4oXYe9Xmk0Q");
+    lib.Export<&sceKernelSetGPO>("ca7v6Cxulzs");
+    lib.Export<&sceKernelGetOpenPsId>("DLORcroUqbc");
 
-    LIB_FUNCTION("TUuiYS2kE8s", "libScePosix", 1, "libkernel", Libraries::Net::sys_shutdown);
-    LIB_FUNCTION("TU-d9PfIHPM", "libScePosix", 1, "libkernel", Libraries::Net::sys_socket);
-    LIB_FUNCTION("fZOeZIOEmLw", "libScePosix", 1, "libkernel", Libraries::Net::sys_send);
-    LIB_FUNCTION("oBr313PppNE", "libScePosix", 1, "libkernel", Libraries::Net::sys_sendto);
-    LIB_FUNCTION("Ez8xjo9UF4E", "libScePosix", 1, "libkernel", Libraries::Net::sys_recv);
-    LIB_FUNCTION("lUk6wrGXyMw", "libScePosix", 1, "libkernel", Libraries::Net::sys_recvfrom);
-    LIB_FUNCTION("hI7oVeOluPM", "libScePosix", 1, "libkernel", Libraries::Net::sys_recvmsg);
-    LIB_FUNCTION("TXFFFiNldU8", "libScePosix", 1, "libkernel", Libraries::Net::sys_getpeername);
-    LIB_FUNCTION("6O8EwYOgH9Y", "libScePosix", 1, "libkernel", Libraries::Net::sys_getsockopt);
-    LIB_FUNCTION("fFxGkxF2bVo", "libScePosix", 1, "libkernel", Libraries::Net::sys_setsockopt);
-    LIB_FUNCTION("RenI1lL1WFk", "libScePosix", 1, "libkernel", Libraries::Net::sys_getsockname);
-    LIB_FUNCTION("KuOmgKoqCdY", "libScePosix", 1, "libkernel", Libraries::Net::sys_bind);
-    LIB_FUNCTION("5jRCs2axtr4", "libScePosix", 1, "libkernel",
-                 Libraries::Net::sceNetInetNtop); // TODO fix it to sys_ ...
-    LIB_FUNCTION("4n51s0zEf0c", "libScePosix", 1, "libkernel",
-                 Libraries::Net::sceNetInetPton); // TODO fix it to sys_ ...
-    LIB_FUNCTION("XVL8So3QJUk", "libScePosix", 1, "libkernel", Libraries::Net::sys_connect);
-    LIB_FUNCTION("3e+4Iv7IJ8U", "libScePosix", 1, "libkernel", Libraries::Net::sys_accept);
-    LIB_FUNCTION("aNeavPDNKzA", "libScePosix", 1, "libkernel", Libraries::Net::sys_sendmsg);
-    LIB_FUNCTION("pxnCmagrtao", "libScePosix", 1, "libkernel", Libraries::Net::sys_listen);
+    lib_posix.Export<&Libraries::Net::sys_shutdown>("TUuiYS2kE8s");
+    lib_posix.Export<&Libraries::Net::sys_socket>("TU-d9PfIHPM");
+    lib_posix.Export<&Libraries::Net::sys_send>("fZOeZIOEmLw");
+    lib_posix.Export<&Libraries::Net::sys_sendto>("oBr313PppNE");
+    lib_posix.Export<&Libraries::Net::sys_recv>("Ez8xjo9UF4E");
+    lib_posix.Export<&Libraries::Net::sys_recvfrom>("lUk6wrGXyMw");
+    lib_posix.Export<&Libraries::Net::sys_recvmsg>("hI7oVeOluPM");
+    lib_posix.Export<&Libraries::Net::sys_getpeername>("TXFFFiNldU8");
+    lib_posix.Export<&Libraries::Net::sys_getsockopt>("6O8EwYOgH9Y");
+    lib_posix.Export<&Libraries::Net::sys_setsockopt>("fFxGkxF2bVo");
+    lib_posix.Export<&Libraries::Net::sys_getsockname>("RenI1lL1WFk");
+    lib_posix.Export<&Libraries::Net::sys_bind>("KuOmgKoqCdY");
+    lib_posix.Export<&Libraries::Net::sceNetInetNtop>("5jRCs2axtr4");
+    lib_posix.Export<&Libraries::Net::sceNetInetPton>("4n51s0zEf0c");
+    lib_posix.Export<&Libraries::Net::sys_connect>("XVL8So3QJUk");
+    lib_posix.Export<&Libraries::Net::sys_accept>("3e+4Iv7IJ8U");
+    lib_posix.Export<&Libraries::Net::sys_sendmsg>("aNeavPDNKzA");
+    lib_posix.Export<&Libraries::Net::sys_listen>("pxnCmagrtao");
 
-    LIB_FUNCTION("4oXYe9Xmk0Q", "libkernel", 1, "libkernel", sceKernelGetGPI);
-    LIB_FUNCTION("ca7v6Cxulzs", "libkernel", 1, "libkernel", sceKernelSetGPO);
-    LIB_FUNCTION("iKJMWrAumPE", "libkernel", 1, "libkernel", getargc);
-    LIB_FUNCTION("FJmglmTMdr4", "libkernel", 1, "libkernel", getargv);
-    LIB_FUNCTION("DLORcroUqbc", "libkernel", 1, "libkernel", sceKernelGetOpenPsId);
-    LIB_FUNCTION("DLORcroUqbc", "libSceOpenPsId", 1, "libkernel", sceKernelGetOpenPsId);
-    LIB_FUNCTION("zl7hupSO0C0", "libkernel", 1, "libkernel", sceKernelSendNotificationRequest);
+    auto& lib_ps2emu = module.AddLibrary("libkernel_ps2emu", 1, "libkernel");
+    lib_ps2emu.Export<&Libraries::Net::sys_socketpair>("MZb0GKT3mo8");
+
+    auto& lib_openpsid = module.AddLibrary("libSceOpenPsId", 1, "libkernel");
+    lib_openpsid.Export<&sceKernelGetOpenPsId>("DLORcroUqbc");
 }
 
 } // namespace Libraries::Kernel

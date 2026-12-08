@@ -5,8 +5,8 @@
 
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 namespace Libraries::Videodec2 {
 
@@ -311,5 +311,5 @@ s32 PS4_SYSV_ABI sceVideodec2GetHevcPictureInfo(const OrbisVideodec2OutputInfo* 
 s32 PS4_SYSV_ABI sceVideodec2MapDirectMemory(OrbisVideodec2Decoder decoder,
                                              const OrbisVideodec2DirectMemoryInfo* mem_info);
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Videodec2

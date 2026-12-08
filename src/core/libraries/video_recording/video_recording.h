@@ -4,8 +4,8 @@
 #pragma once
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::VideoRecording {
@@ -59,5 +59,5 @@ enum OrbisVideoRecordingUserMeta {
     Debug = 0x8000,
 };
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::VideoRecording

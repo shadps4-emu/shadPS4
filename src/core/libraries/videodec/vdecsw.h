@@ -5,8 +5,8 @@
 
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 namespace Libraries::Vdecsw {
 
@@ -296,5 +296,5 @@ struct OrbisVdecswHevcPictureInfo {
 };
 static_assert(sizeof(OrbisVdecswHevcPictureInfo) == 0xB8);
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Vdecsw

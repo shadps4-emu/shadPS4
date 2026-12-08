@@ -3,6 +3,7 @@
 
 #include <fmt/format.h>
 
+#include "common/assert.h"
 #include "common/logging/log.h"
 #include "core/libraries/kernel/coredump/coredump.h"
 #include "core/libraries/kernel/coredump/coredump_error.h"
@@ -46,14 +47,14 @@ s32 PS4_SYSV_ABI sceCoredumpUnregisterCoredumpHandler() {
     return ORBIS_OK;
 }
 
-void RegisterCoredump(Core::Loader::SymbolsResolver* sym) {
+void RegisterCoredump(HleModuleDefinition& module) {
+    module.AddLibrary("libSceCoredump", 1, "libkernel");
     ASSERT_MSG(sceKernelGetCompiledSdkVersion(&g_sdk_ver) == ORBIS_OK,
                "Failed to retrieve SDK version");
 
-    LIB_FUNCTION("8zLSfEfW5AU", "libSceCoredump", 1, "libkernel",
-                 sceCoredumpRegisterCoredumpHandler);
-    LIB_FUNCTION("fFkhOgztiCA", "libSceCoredump", 1, "libkernel",
-                 sceCoredumpUnregisterCoredumpHandler);
+    auto& lib = module.AddLibrary("libSceCoredump", 1, "libkernel");
+    lib.Export<&sceCoredumpRegisterCoredumpHandler>("8zLSfEfW5AU");
+    lib.Export<&sceCoredumpUnregisterCoredumpHandler>("fFkhOgztiCA");
 }
 
 } // namespace Libraries::Kernel

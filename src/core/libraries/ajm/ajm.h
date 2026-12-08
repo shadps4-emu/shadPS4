@@ -7,8 +7,8 @@
 #include "common/enum.h"
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Ajm {
@@ -260,5 +260,5 @@ int PS4_SYSV_ABI sceAjmModuleRegister(u32 context, AjmCodecType codec_type, s64 
 int PS4_SYSV_ABI sceAjmModuleUnregister(u32 context, AjmCodecType codec_type);
 const char* PS4_SYSV_ABI sceAjmStrError(int error_code);
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Ajm

@@ -3,11 +3,11 @@
 
 #include <algorithm>
 #include <utility>
+#include "core/kernel/address_space.h"
+#include "core/kernel/blockpool.h"
+#include "core/kernel/dmem_map.h"
+#include "core/kernel/vm_map.h"
 #include "core/libraries/kernel/memory.h"
-#include "core/memory/address_space.h"
-#include "core/memory/blockpool.h"
-#include "core/memory/dmem_map.h"
-#include "core/memory/vm_map.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 
 namespace Core {
@@ -129,14 +129,14 @@ static u32 BlockGpuProt(MemoryProt prot) {
     return static_cast<u32>(prot & MemoryProt::GpuReadWrite) >> 4;
 }
 
-s32 Blockpool::Protect(VmMapEntry& entry, u64 start_block, u64 end_block, MemoryProt prot) {
+KernelError Blockpool::Protect(VmMapEntry& entry, u64 start_block, u64 end_block, MemoryProt prot) {
     DmemBlock* blocks = entry.object->blockpool.blocks.data();
 
     // WB Garlic blocks cannot be made writable.
     if (True(prot & (MemoryProt::CpuWrite | MemoryProt::GpuWrite))) {
         for (u64 block = start_block; block < end_block; ++block) {
             if (blocks[block].writeback && !blocks[block].onion) {
-                return ORBIS_KERNEL_ERROR_EACCES;
+                return KernelError::Acces;
             }
         }
     }
@@ -148,7 +148,7 @@ s32 Blockpool::Protect(VmMapEntry& entry, u64 start_block, u64 end_block, Memory
         }
     }
     ProtectCommittedRuns(impl, entry.start - entry.offset, blocks, start_block, end_block, prot);
-    return ORBIS_OK;
+    return KernelError::Ok;
 }
 
 void Blockpool::TypeProtect(VmMapEntry& entry, u64 start_block, u64 end_block, DmemMemoryType mtype,

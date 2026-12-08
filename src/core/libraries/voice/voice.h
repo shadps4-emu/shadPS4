@@ -5,8 +5,8 @@
 
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Voice {
@@ -107,5 +107,5 @@ s32 PS4_SYSV_ABI sceVoiceVADAdjustment(float param1, float param2);
 s32 PS4_SYSV_ABI sceVoiceVADSetVersion(s32 version);
 s32 PS4_SYSV_ABI sceVoiceWriteToIPort(u32 port_id, const void* data, u32* size, s16 unk);
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Voice

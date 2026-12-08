@@ -5,10 +5,11 @@
 
 #include <mutex>
 #include "common/types.h"
+#include "common/va_ctx.h"
 #include "core/libraries/kernel/threads.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::LibcInternal {
@@ -93,5 +94,5 @@ s32 PS4_SYSV_ABI internal__Frprep(OrbisFILE* file);
 u64 PS4_SYSV_ABI internal_fread(char* ptr, u64 size, u64 nmemb, OrbisFILE* file);
 s32 PS4_SYSV_ABI internal_fclose(OrbisFILE* file);
 
-void RegisterlibSceLibcInternalIo(Core::Loader::SymbolsResolver* sym);
+void RegisterlibSceLibcInternalIo(HleModuleDefinition& module);
 } // namespace Libraries::LibcInternal

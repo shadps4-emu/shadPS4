@@ -105,7 +105,7 @@ void GameController::Button(OrbisPadButtonDataOffset button, bool is_pressed) {
 
 void GameController::Axis(Input::Axis axis, int value, bool smooth) {
     std::lock_guard lock{m_state_mutex};
-    const u64 timestamp = Libraries::Kernel::sceKernelGetProcessTime();
+    const u64 timestamp = Core::GetGuestProcessTime();
     m_state.OnAxis(axis, value, timestamp, smooth);
     PushStateLocked(timestamp);
 }
@@ -138,7 +138,7 @@ void GameController::SetTouchpadState(int touch_index, bool touch_down, float x,
     }
 
     std::lock_guard lock{m_state_mutex};
-    const u64 timestamp = Libraries::Kernel::sceKernelGetProcessTime();
+    const u64 timestamp = Core::GetGuestProcessTime();
     const bool was_pressed = m_state.touchpad[0].state || m_state.touchpad[1].state;
     auto& touch = m_state.touchpad[touch_index];
     if (touch_down && !touch.state) {
@@ -206,7 +206,7 @@ void GameController::UpdateOrientationLocked(u64 timestamp) {
 
 void GameController::PushStateLocked(u64 timestamp) {
     if (timestamp == 0) {
-        timestamp = Libraries::Kernel::sceKernelGetProcessTime();
+        timestamp = Core::GetGuestProcessTime();
     }
     m_state.UpdateAxisSmoothing(timestamp);
     m_state.OnGyro(gyro_buf);
