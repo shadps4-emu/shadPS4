@@ -41,6 +41,8 @@ enum OrbisKernelProcessType : s32 {
 
 s32 PS4_SYSV_ABI sceKernelGetProcessType(s32 pid);
 s32 PS4_SYSV_ABI sceKernelGetOpenPsId(void* psid);
+s32 PS4_SYSV_ABI sceKernelGetOpenPsIdForSystem(void* psid);
+s32 PS4_SYSV_ABI sceKernelGetIdPs(void* idps);
 
 struct AuthInfoData {
     u64 paid;
@@ -48,6 +50,8 @@ struct AuthInfoData {
     u64 attrs[4];
     u64 ucred[8];
 };
+
+s32 PS4_SYSV_ABI get_authinfo(s32 pid, AuthInfoData* p2);
 
 enum OrbisKernelTitleWorkaroundBits {
     BUG107292_EXTRA_USB_AUDIO_DEVICE = 0x0,
@@ -133,6 +137,8 @@ struct OrbisKernelAppInfo {
     s32 has_param_sfo;
     OrbisKernelTitleWorkaround title_workaround;
 };
+
+s32 PS4_SYSV_ABI sceKernelGetAppInfo(s32 pid, OrbisKernelAppInfo* app_info);
 
 void RegisterLib(HleModuleDefinition& module);
 

@@ -10,6 +10,7 @@ namespace Libraries::SysModule {
 
 s32 GetModule(s32 id, s32* handle);
 bool IsCalledFromSysModule(VAddr addr);
+bool IsDeferredSystemLleModule(std::string_view module_name);
 bool ShouldHideName(const char* module_name);
 bool IsDebugModule(s32 id);
 u32 ValidateModuleId(s32 id);

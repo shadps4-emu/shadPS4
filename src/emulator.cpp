@@ -634,6 +634,9 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     memory = Core::Memory::Instance();
     controllers = Common::Singleton<Input::GameControllers>::Instance();
     auto& process = Core::CurProc();
+    if (param_sfo_exists) {
+        process.param_sfo = *Common::Singleton<PSF>::Instance();
+    }
     auto& dl = process.p_dynlib;
 
     // Load renderdoc module

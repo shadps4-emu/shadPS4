@@ -81,7 +81,7 @@ s32 PS4_SYSV_ABI sceKernelEnableDmemAliasing() {
 template <typename T>
 static void RedirectVshDirectSearch(T& search_start, T& search_end) {
     if (Core::PrimaryProc().process_type == ORBIS_KERNEL_PROCESS_TYPE_SYSTEM &&
-        Core::CurProc().process_type != ORBIS_KERNEL_PROCESS_TYPE_BIG_APP &&
+        Core::CurProc().process_type == ORBIS_KERNEL_PROCESS_TYPE_SYSTEM &&
         search_start < Core::DmemManager::VSH_DMEM_BASE) {
         search_start = static_cast<T>(Core::DmemManager::VSH_DMEM_BASE);
         search_end =

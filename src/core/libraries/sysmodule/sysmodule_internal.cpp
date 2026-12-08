@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <array>
 #include "common/assert.h"
 #include "common/elf_info.h"
 #include "common/logging/log.h"
@@ -84,6 +86,21 @@ bool IsCalledFromSysModule(VAddr addr) {
         }
     }
     return false;
+}
+
+bool IsDeferredSystemLleModule(std::string_view module_name) {
+    if (module_name.ends_with(".sprx")) {
+        module_name.remove_suffix(5);
+    } else if (module_name.ends_with(".prx")) {
+        module_name.remove_suffix(4);
+    }
+    static constexpr std::array<std::string_view, 4> DeferredModules{
+        "libSceNpCommon",
+        "libSceNpManager",
+        "libSceUserService",
+        "libSceLoginMgrServer",
+    };
+    return std::ranges::contains(DeferredModules, module_name);
 }
 
 bool ShouldHideName(const char* module_name) {
@@ -229,10 +246,8 @@ s32 LoadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
             !game_serial.empty() &&
             ((mnt && mnt->Exists(fmt::format("/system/common/lib/{}/{}", game_serial, mod_name))) ||
              std::filesystem::exists(EmulatorSettings.GetSysModulesDir() / game_serial / mod_name));
-        const bool is_system_lle =
-            proc.process_type == Kernel::ORBIS_KERNEL_PROCESS_TYPE_SYSTEM &&
-            (mod_name == "libSceNpCommon.sprx" || mod_name == "libSceNpManager.sprx" ||
-             mod_name == "libSceUserService.sprx" || mod_name == "libSceLoginMgrServer.sprx");
+        const bool is_system_lle = proc.process_type == Kernel::ORBIS_KERNEL_PROCESS_TYPE_SYSTEM &&
+                                   IsDeferredSystemLleModule(mod_name);
         if (!has_override && !Libraries::IsSystemModuleLleAllowed(mod_name) && !is_system_lle &&
             !Libraries::IsHleLibraryModule(mod_name)) {
             UpdateSysmoduleState(proc, index, 1, AllocStubHandle(proc), true);
@@ -448,13 +463,14 @@ s32 PreloadModulesForLibkernel() {
     ASSERT_MSG(g_libkernel->sceKernelGetCompiledSdkVersion(&sdk_ver) == 0,
                "Failed to get compiled SDK version");
     Kernel::AuthInfoData auth_info{};
-    const bool is_system_process =
-        Kernel::get_authinfo(0, &auth_info) == ORBIS_OK && ((auth_info.caps[0] >> 62) & 1) != 0;
+    const bool skip_system_preload =
+        Kernel::get_authinfo(Core::CurProc().pid, &auth_info) == ORBIS_OK &&
+        ((auth_info.caps[0] >> 62) & 1) != 0;
+    // Bitmask of g_preload_list entries skipped in system processes (libSceSysmodule.sprx @
+    // 0x3259).
     constexpr u64 system_preload_skip_mask = 0x7e8ffdfffe0ULL;
     for (u32 module_index : g_preload_list_3) {
-        // libSceSysmodule.sprx (0x2cb0) skips preloading non-core modules gated by
-        // 0x7e8ffdfffe0 for privileged processes (authinfo caps[0] bit 62).
-        if (is_system_process && module_index < 0x2b &&
+        if (skip_system_preload && module_index < 0x2b &&
             ((system_preload_skip_mask >> module_index) & 1) != 0) {
             continue;
         }

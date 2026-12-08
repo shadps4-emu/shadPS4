@@ -53,7 +53,8 @@ PAddr DmemManager::PartitionEnd(PAddr search_start) const {
     if (m_has_vsh_partition && search_start >= VSH_DMEM_BASE) {
         return std::min<PAddr>(VSH_DMEM_BASE + VSH_DMEM_SIZE, DMEM_MAX_ADDRESS);
     }
-    return std::min<PAddr>(m_total_size, DMEM_MAX_ADDRESS);
+    return std::min<PAddr>(
+        {m_total_size, Core::Memory::Instance()->GetTotalDirectSize(), DMEM_MAX_ADDRESS});
 }
 
 KernelError DmemManager::Allocate(PAddr search_start, PAddr search_end, u64 size, u64 alignment,

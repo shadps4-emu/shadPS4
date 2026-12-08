@@ -183,23 +183,23 @@ int PS4_SYSV_ABI sceAppContentAddcontUnmount(OrbisAppContentMountPoint* mount_po
 int PS4_SYSV_ABI sceAppContentAppParamGetInt(OrbisAppContentAppParamId paramId, s32* out_value) {
     if (out_value == nullptr)
         return ORBIS_APP_CONTENT_ERROR_PARAMETER;
-    auto* param_sfo = Common::Singleton<PSF>::Instance();
+    const auto& param_sfo = Core::CurProc().param_sfo;
     std::optional<s32> value;
     switch (paramId) {
     case ORBIS_APP_CONTENT_APPPARAM_ID_SKU_FLAG:
         value = ORBIS_APP_CONTENT_APPPARAM_SKU_FLAG_FULL;
         break;
     case ORBIS_APP_CONTENT_APPPARAM_ID_USER_DEFINED_PARAM_1:
-        value = param_sfo->GetInteger("USER_DEFINED_PARAM_1");
+        value = param_sfo.GetInteger("USER_DEFINED_PARAM_1");
         break;
     case ORBIS_APP_CONTENT_APPPARAM_ID_USER_DEFINED_PARAM_2:
-        value = param_sfo->GetInteger("USER_DEFINED_PARAM_2");
+        value = param_sfo.GetInteger("USER_DEFINED_PARAM_2");
         break;
     case ORBIS_APP_CONTENT_APPPARAM_ID_USER_DEFINED_PARAM_3:
-        value = param_sfo->GetInteger("USER_DEFINED_PARAM_3");
+        value = param_sfo.GetInteger("USER_DEFINED_PARAM_3");
         break;
     case ORBIS_APP_CONTENT_APPPARAM_ID_USER_DEFINED_PARAM_4:
-        value = param_sfo->GetInteger("USER_DEFINED_PARAM_4");
+        value = param_sfo.GetInteger("USER_DEFINED_PARAM_4");
         break;
     default:
         LOG_ERROR(Lib_AppContent, " paramId = {} paramId is not valid", paramId);
@@ -507,10 +507,10 @@ int PS4_SYSV_ABI sceAppContentInitialize(const OrbisAppContentInitParam* initPar
 
     LOG_WARNING(Lib_AppContent, "(DUMMY) called");
     is_initialized = true;
-    auto* param_sfo = Common::Singleton<PSF>::Instance();
+    const auto& param_sfo = Core::CurProc().param_sfo;
 
     const auto addons_dir = EmulatorSettings.GetAddonInstallDir();
-    if (const auto value = param_sfo->GetString("TITLE_ID"); value.has_value()) {
+    if (const auto value = param_sfo.GetString("TITLE_ID"); value.has_value()) {
         title_id = *value;
     } else {
         UNREACHABLE_MSG("Failed to get TITLE_ID");
@@ -522,14 +522,14 @@ int PS4_SYSV_ABI sceAppContentInitialize(const OrbisAppContentInitParam* initPar
     };
     std::vector<ServiceEntry> services;
 
-    if (const auto content_id = param_sfo->GetString("CONTENT_ID"); content_id.has_value()) {
+    if (const auto content_id = param_sfo.GetString("CONTENT_ID"); content_id.has_value()) {
         services.push_back(
             ServiceEntry{0, std::string(content_id->substr(0, content_id->find_last_of('-')))});
     }
 
     for (u32 i = 1; i <= 7; i++) {
         const auto key = fmt::format("SERVICE_ID_ADDCONT_ADD_{}", i);
-        const auto service_id = param_sfo->GetString(key);
+        const auto service_id = param_sfo.GetString(key);
         if (service_id.has_value() && !service_id->empty()) {
             LOG_INFO(Lib_AppContent, "Linked additional content service {} at slot {}", *service_id,
                      i);
@@ -620,8 +620,8 @@ int PS4_SYSV_ABI sceAppContentTemporaryDataMount2(OrbisAppContentTemporaryDataOp
         return ORBIS_APP_CONTENT_ERROR_PARAMETER;
     }
 
-    auto* param_sfo = Common::Singleton<PSF>::Instance();
-    const auto tid = !title_id.empty() ? title_id : param_sfo->GetString("TITLE_ID").value_or("");
+    const auto& param_sfo = Core::CurProc().param_sfo;
+    const auto tid = !title_id.empty() ? title_id : param_sfo.GetString("TITLE_ID").value_or("");
     const auto mount_temp_dir = Common::FS::GetUserPath(Common::FS::PathType::TempDataDir) / tid;
 
     std::error_code ec;
