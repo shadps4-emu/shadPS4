@@ -45,6 +45,7 @@ class SaveInstance {
 
     PSF param_sfo;
     std::string mount_point;
+    std::string mount_path;
 
     int max_blocks{};
     bool exists{};
