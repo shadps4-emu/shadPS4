@@ -93,6 +93,10 @@ public:
         vo_port = port;
     }
 
+    void SetVoPorts(std::span<Libraries::VideoOut::VideoOutPort> ports) {
+        vo_ports = ports;
+    }
+
     void BindRasterizer(Vulkan::Rasterizer* rasterizer_) {
         rasterizer = rasterizer_;
     }
@@ -228,6 +232,7 @@ private:
 
     Vulkan::Rasterizer* rasterizer{};
     Libraries::VideoOut::VideoOutPort* vo_port{};
+    std::span<Libraries::VideoOut::VideoOutPort> vo_ports{};
     const bool guest_markers_enabled;
     std::jthread process_thread{};
     std::atomic<u32> num_submits{};
