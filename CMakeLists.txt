@@ -567,6 +567,11 @@ set(VIDEOOUT_LIB src/core/libraries/videoout/buffer.h
                  src/core/libraries/videoout/videoout_error.h
 )
 
+set(COMPOSITE_LIB src/core/libraries/composite/composite.cpp
+                  src/core/libraries/composite/composite.h
+                  src/core/libraries/composite/composite_error.h
+)
+
 set(HLE_LIBC_INTERNAL_LIB src/core/libraries/libc_internal/libc_internal.cpp
                  src/core/libraries/libc_internal/libc_internal.h
                  src/core/libraries/libc_internal/libc_internal_ctype.cpp
@@ -1062,6 +1067,7 @@ set(CORE src/core/aerolib/stubs.cpp
          ${PAD_LIB}
          ${SYSTEM_GESTURE_LIB}
          ${VIDEOOUT_LIB}
+         ${COMPOSITE_LIB}
          ${NP_LIBS}
          ${PNG_LIB}
          ${JPEG_LIB}

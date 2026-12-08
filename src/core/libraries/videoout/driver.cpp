@@ -1,12 +1,16 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <optional>
 #include "common/assert.h"
 #include "common/debug.h"
 #include "common/thread.h"
 #include "core/debug_state.h"
 #include "core/emulator_settings.h"
+#include "core/kernel/dynlib.h"
+#include "core/libraries/kernel/process.h"
 #include "core/libraries/kernel/time.h"
+#include "core/libraries/system/systemservice.h"
 #include "core/libraries/videoout/driver.h"
 #include "core/libraries/videoout/videoout_error.h"
 #include "imgui/renderer/imgui_core.h"
@@ -41,68 +45,215 @@ constexpr u32 PixelFormatBpp(PixelFormat pixel_format) {
 }
 
 VideoOutDriver::VideoOutDriver(u32 width, u32 height) {
-    main_port.resolution.full_width = width;
-    main_port.resolution.full_height = height;
-    main_port.resolution.pane_width = width;
-    main_port.resolution.pane_height = height;
+    for (std::size_t i = 0; i < ports.size(); ++i) {
+        auto& port = ports[i];
+        port.handle = static_cast<s32>(i + 1);
+        port.resolution.full_width = width;
+        port.resolution.full_height = height;
+        port.resolution.pane_width = width;
+        port.resolution.pane_height = height;
+    }
+    if (liverpool != nullptr) {
+        liverpool->SetVoPorts(ports);
+    }
     present_thread = std::jthread([&](std::stop_token token) { PresentThread(token); });
 }
 
 VideoOutDriver::~VideoOutDriver() = default;
 
-int VideoOutDriver::Open(const ServiceThreadParams* params) {
-    if (main_port.is_open) {
+int VideoOutDriver::Open(const ServiceThreadParams* params, bool is_compositor) {
+    std::scoped_lock lock{mutex};
+    const auto* proc = is_compositor ? nullptr : Core::TryCurProc();
+    const s32 caller_pid = proc != nullptr ? proc->pid : 0;
+    const s32 caller_app_id = proc != nullptr ? proc->app_id : 0;
+
+    if (is_compositor) {
+        for (const auto& port : ports) {
+            if (port.is_open && port.is_compositor) {
+                return port.handle;
+            }
+        }
+    } else if (caller_pid != 0) {
+        for (const auto& port : ports) {
+            if (port.is_open && !port.is_compositor && port.owner_pid == caller_pid) {
+                return ORBIS_VIDEO_OUT_ERROR_RESOURCE_BUSY;
+            }
+        }
+    }
+
+    VideoOutPort* selected = nullptr;
+    for (auto& port : ports) {
+        if (!port.is_open) {
+            selected = &port;
+            break;
+        }
+    }
+    if (selected == nullptr) {
         return ORBIS_VIDEO_OUT_ERROR_RESOURCE_BUSY;
     }
-    main_port.is_open = true;
-    liverpool->SetVoPort(&main_port);
-    return 1;
+
+    selected->is_open = true;
+    selected->is_compositor = is_compositor;
+    selected->owner_pid = caller_pid;
+    selected->owner_app_id = caller_app_id;
+    if (liverpool != nullptr) {
+        liverpool->SetVoPorts(ports);
+        if (!is_compositor) {
+            liverpool->SetVoPort(selected);
+        }
+    }
+    return selected->handle;
 }
 
-void VideoOutDriver::Close(s32 handle) {
-    std::scoped_lock lock{mutex};
+void VideoOutDriver::ClosePortLocked(VideoOutPort& port,
+                                     std::vector<Vulkan::Frame*>& discarded_frames) {
+    if (!requests.empty()) {
+        std::queue<Request> remaining;
+        while (!requests.empty()) {
+            auto req = requests.front();
+            requests.pop();
+            if (req.port == &port) {
+                if (req.frame != nullptr) {
+                    discarded_frames.push_back(req.frame);
+                }
+            } else {
+                remaining.push(req);
+            }
+        }
+        requests = std::move(remaining);
+    }
 
-    // Mark as closed
-    main_port.is_open = false;
-    main_port.flip_rate = 0;
-    main_port.prev_index = -1;
+    port.is_open = false;
+    port.is_compositor = false;
+    port.owner_pid = 0;
+    port.owner_app_id = 0;
+    port.flip_rate = 0;
+    port.prev_index = -1;
+    port.is_hdr = false;
 
-    // Clear port information
-    std::memset(main_port.buffer_labels.data(), 0, sizeof(main_port.buffer_labels));
-    std::memset(main_port.groups.data(), 0, sizeof(main_port.groups));
-    std::memset(&main_port.vblank_status, 0, sizeof(main_port.vblank_status));
-    main_port.flip_status = FlipStatus{};
+    std::memset(port.buffer_labels.data(), 0, sizeof(port.buffer_labels));
+    std::memset(port.groups.data(), 0, sizeof(port.groups));
+    std::memset(&port.vblank_status, 0, sizeof(port.vblank_status));
+    port.flip_status = FlipStatus{};
 
-    // Re-initialize buffers
-    std::memset(main_port.buffer_slots.data(), 0, sizeof(main_port.buffer_slots));
-    for (auto& buffer : main_port.buffer_slots) {
+    std::memset(port.buffer_slots.data(), 0, sizeof(port.buffer_slots));
+    for (auto& buffer : port.buffer_slots) {
         buffer.group_index = -1;
     }
 
-    // Clear events
-    for (auto event : main_port.flip_events) {
+    for (auto event : port.flip_events) {
         auto equeue = Kernel::GetEqueue(event);
         if (equeue != nullptr) {
-            equeue->RemoveEvent(static_cast<u64>(OrbisVideoOutInternalEventId::Flip),
-                                Kernel::OrbisKernelEvent::Filter::VideoOut);
+            equeue->RemoveEvent(
+                MakeVideoOutEventIdent(OrbisVideoOutInternalEventId::Flip, port.handle),
+                Kernel::OrbisKernelEvent::Filter::VideoOut);
         }
     }
-    main_port.flip_events.clear();
-    for (auto event : main_port.vblank_events) {
+    port.flip_events.clear();
+    for (auto event : port.vblank_events) {
         auto equeue = Kernel::GetEqueue(event);
         if (equeue != nullptr) {
-            equeue->RemoveEvent(static_cast<u64>(OrbisVideoOutInternalEventId::Vblank),
-                                Kernel::OrbisKernelEvent::Filter::VideoOut);
+            equeue->RemoveEvent(
+                MakeVideoOutEventIdent(OrbisVideoOutInternalEventId::Vblank, port.handle),
+                Kernel::OrbisKernelEvent::Filter::VideoOut);
         }
     }
-    main_port.vblank_events.clear();
+    port.vblank_events.clear();
+    port.vo_cv.notify_all();
+    port.vblank_cv.notify_all();
+
+    if (liverpool != nullptr) {
+        VideoOutPort* fallback = &ports[0];
+        for (auto& candidate : ports) {
+            if (candidate.is_open && !candidate.is_compositor) {
+                fallback = &candidate;
+                break;
+            }
+        }
+        liverpool->SetVoPort(fallback);
+    }
+}
+
+void VideoOutDriver::Close(s32 handle) {
+    std::vector<Vulkan::Frame*> discarded_frames;
+    {
+        std::scoped_lock lock{mutex};
+        auto* port = GetPort(handle);
+        if (port == nullptr) {
+            return;
+        }
+        ClosePortLocked(*port, discarded_frames);
+    }
+    for (auto* frame : discarded_frames) {
+        presenter->DiscardFrame(frame);
+    }
+}
+
+void VideoOutDriver::CloseProcessPorts(s32 pid) {
+    if (pid == 0) {
+        return;
+    }
+    std::vector<Vulkan::Frame*> discarded_frames;
+    {
+        std::scoped_lock lock{mutex};
+        for (auto& port : ports) {
+            if (port.is_open && !port.is_compositor && port.owner_pid == pid) {
+                ClosePortLocked(port, discarded_frames);
+            }
+        }
+    }
+    for (auto* frame : discarded_frames) {
+        presenter->DiscardFrame(frame);
+    }
+}
+
+bool VideoOutDriver::HasOpenNonCompositorPortLocked(s32 app_id) const {
+    if (app_id == 0) {
+        return false;
+    }
+    for (const auto& candidate : ports) {
+        if (candidate.is_open && !candidate.is_compositor && candidate.owner_app_id == app_id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool VideoOutDriver::IsOverlayAllowedLocked() const {
+    const s32 focused_app_id = Libraries::Kernel::GetApplicationFocusAppId();
+    if (!HasOpenNonCompositorPortLocked(focused_app_id)) {
+        return false;
+    }
+    return IsCompositorVisible() || Libraries::SystemService::IsImposeScreenOverlaid();
+}
+
+VideoOutDriver::PresentTarget VideoOutDriver::GetPortPresentTargetLocked(
+    const VideoOutPort* port) const {
+    if (port == nullptr || !port->is_open) {
+        return PresentTarget::None;
+    }
+    const s32 focused_app_id = Libraries::Kernel::GetApplicationFocusAppId();
+    if (focused_app_id == 0) {
+        return PresentTarget::Fullscreen;
+    }
+    if (!port->is_compositor) {
+        return port->owner_app_id == focused_app_id ? PresentTarget::Fullscreen
+                                                    : PresentTarget::None;
+    }
+    if (!HasOpenNonCompositorPortLocked(focused_app_id)) {
+        return PresentTarget::Fullscreen;
+    }
+    if (IsCompositorVisible() || Libraries::SystemService::IsImposeScreenOverlaid()) {
+        return PresentTarget::Overlay;
+    }
+    return PresentTarget::None;
 }
 
 VideoOutPort* VideoOutDriver::GetPort(int handle) {
-    if (handle != 1) [[unlikely]] {
+    if (handle < 1 || static_cast<std::size_t>(handle) > ports.size()) [[unlikely]] {
         return nullptr;
     }
-    return &main_port;
+    return &ports[static_cast<std::size_t>(handle - 1)];
 }
 
 int VideoOutDriver::RegisterBuffers(VideoOutPort* port, s32 startIndex, void* const* addresses,
@@ -233,17 +384,27 @@ int VideoOutDriver::ChangeBufferAttribute(VideoOutPort* port, s32 attributeIndex
     return 0;
 }
 
-void VideoOutDriver::Flip(const Request& req) {
-    // Update HDR status before presenting.
-    presenter->SetHDR(req.port->is_hdr);
+void VideoOutDriver::Flip(const Request& req, bool present_frame) {
+    if (req.frame != nullptr) {
+        if (present_frame) {
+            // Update HDR status before presenting.
+            presenter->SetHDR(req.port->is_hdr);
 
-    // Present the frame.
-    presenter->Present(req.frame);
+            // Present the frame.
+            presenter->Present(req.frame);
+        } else {
+            presenter->DiscardFrame(req.frame);
+        }
+    }
 
-    // Update flip status.
+    // Update flip status and snapshot flip event listeners.
     auto* port = req.port;
+    std::vector<Kernel::OrbisKernelEqueue> flip_events;
     {
         std::unique_lock lock{port->port_mutex};
+        if (!port->is_open) {
+            return;
+        }
         auto& flip_status = port->flip_status;
         flip_status.count++;
         flip_status.process_time = Core::GetGuestProcessTime();
@@ -254,14 +415,15 @@ void VideoOutDriver::Flip(const Request& req) {
             --flip_status.gc_queue_num;
         }
         --flip_status.flip_pending_num;
+        flip_events = port->flip_events;
     }
 
     // Trigger flip events for the port.
-    for (auto event : port->flip_events) {
+    for (auto event : flip_events) {
         auto equeue = Kernel::GetEqueue(event);
         if (equeue != nullptr) {
             equeue->TriggerEvent(
-                static_cast<u64>(OrbisVideoOutInternalEventId::Flip),
+                MakeVideoOutEventIdent(OrbisVideoOutInternalEventId::Flip, port->handle),
                 Kernel::OrbisKernelEvent::Filter::VideoOut,
                 reinterpret_cast<void*>(static_cast<u64>(OrbisVideoOutInternalEventId::Flip) |
                                         (req.flip_arg << 16)));
@@ -282,11 +444,13 @@ void VideoOutDriver::DrawBlankFrame() {
     presenter->Present(empty_frame, false, false);
 }
 
-void VideoOutDriver::DrawLastFrame() {
+bool VideoOutDriver::DrawLastFrame() {
     const auto frame = presenter->PrepareLastFrame();
-    if (frame != nullptr) {
-        presenter->Present(frame, true);
+    if (frame == nullptr) {
+        return false;
     }
+    presenter->Present(frame, true);
+    return true;
 }
 
 bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg,
@@ -316,14 +480,26 @@ bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg,
 }
 
 void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_arg, bool is_eop) {
-    Vulkan::Frame* frame;
-    if (index == -1) {
-        frame = presenter->PrepareBlankFrame(false);
-    } else {
-        const auto& buffer = port->buffer_slots[index];
-        ASSERT_MSG(buffer.group_index >= 0, "Trying to flip an unregistered buffer!");
-        const auto& group = port->groups[buffer.group_index];
-        frame = presenter->PrepareFrame(group, buffer.address_left);
+    PresentTarget target = PresentTarget::None;
+    {
+        std::scoped_lock lock{mutex};
+        target = GetPortPresentTargetLocked(port);
+    }
+
+    Vulkan::Frame* frame = nullptr;
+    if (target != PresentTarget::None) {
+        if (index == -1) {
+            if (target == PresentTarget::Fullscreen) {
+                frame = presenter->PrepareBlankFrame(false);
+            }
+        } else {
+            const auto& buffer = port->buffer_slots[index];
+            ASSERT_MSG(buffer.group_index >= 0, "Trying to flip an unregistered buffer!");
+            const auto& group = port->groups[buffer.group_index];
+            frame = (target == PresentTarget::Overlay)
+                        ? presenter->PrepareOverlayFrame(group, buffer.address_left)
+                        : presenter->PrepareFrame(group, buffer.address_left);
+        }
     }
 
     std::scoped_lock lock{mutex};
@@ -333,6 +509,7 @@ void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_
         .flip_arg = flip_arg,
         .index = index,
         .eop = is_eop,
+        .is_overlay = (target == PresentTarget::Overlay),
     });
 }
 
@@ -345,14 +522,9 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
 
     Common::AccurateTimer timer{vblank_period};
 
-    const auto receive_request = [this] -> Request {
-        std::scoped_lock lk{mutex};
-        if (!requests.empty()) {
-            const auto request = requests.front();
-            requests.pop();
-            return request;
-        }
-        return {};
+    struct DispatchItem {
+        Request req;
+        bool present;
     };
 
     while (!token.stop_requested()) {
@@ -364,46 +536,110 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
             continue;
         }
 
-        // Check if it's time to take a request.
-        auto& vblank_status = main_port.vblank_status;
-        if (vblank_status.count % (main_port.flip_rate + 1) == 0) {
-            const auto request = receive_request();
-            if (!request) {
-                if (timer.GetTotalWait().count() < 0) { // Dont draw too fast
-                    if (!main_port.is_open) {
-                        DrawBlankFrame();
-                    } else if (ImGui::Core::MustKeepDrawing()) {
-                        DrawLastFrame();
+        bool any_open = false;
+        bool presented_focused = false;
+        bool overlay_allowed = false;
+        std::optional<std::size_t> latest_overlay_idx;
+        std::vector<DispatchItem> batch;
+        {
+            std::scoped_lock lk{mutex};
+            for (const auto& port : ports) {
+                if (port.is_open) {
+                    any_open = true;
+                    break;
+                }
+            }
+            overlay_allowed = IsOverlayAllowedLocked();
+
+            if (!requests.empty()) {
+                std::queue<Request> deferred;
+                while (!requests.empty()) {
+                    const auto req = requests.front();
+                    requests.pop();
+                    const PresentTarget target = GetPortPresentTargetLocked(req.port);
+                    if (target == PresentTarget::None) {
+                        batch.push_back({req, false});
+                        continue;
+                    }
+                    if (target == PresentTarget::Overlay) {
+                        batch.push_back({req, false});
+                        if (req.is_overlay && req.frame != nullptr) {
+                            latest_overlay_idx = batch.size() - 1;
+                        }
+                        continue;
+                    }
+                    if (req.is_overlay) {
+                        batch.push_back({req, false});
+                        continue;
+                    }
+                    const bool flip_due =
+                        (req.port->vblank_status.count % (req.port->flip_rate + 1)) == 0;
+                    if (!presented_focused && flip_due) {
+                        presented_focused = true;
+                        batch.push_back({req, true});
+                    } else {
+                        deferred.push(req);
                     }
                 }
-            } else {
-                Flip(request);
-                FRAME_END;
+                requests = std::move(deferred);
             }
         }
 
-        {
-            // Needs lock here as can be concurrently read by `sceVideoOutGetVblankStatus`
-            std::scoped_lock lock{main_port.vo_mutex};
+        bool overlay_presented = false;
+        bool cleared_overlay = false;
+        if (!overlay_allowed) {
+            cleared_overlay = presenter->HasOverlayFrame();
+            presenter->ClearOverlayFrame();
+        } else if (latest_overlay_idx.has_value()) {
+            presenter->SetOverlayFrame(batch[*latest_overlay_idx].req.frame);
+            batch[*latest_overlay_idx].req.frame = nullptr;
+            overlay_presented = true;
+        }
 
-            // Trigger flip events for the port
-            for (auto event : main_port.vblank_events) {
+        for (const auto& item : batch) {
+            Flip(item.req, item.present && item.req.frame != nullptr);
+        }
+        if (presented_focused) {
+            FRAME_END;
+        } else if (overlay_presented || cleared_overlay) {
+            if (!any_open || !DrawLastFrame()) {
+                DrawBlankFrame();
+            }
+            FRAME_END;
+        } else if (timer.GetTotalWait().count() < 0) { // Dont draw too fast
+            if (!any_open) {
+                DrawBlankFrame();
+            } else if (ImGui::Core::MustKeepDrawing()) {
+                DrawLastFrame();
+            }
+        }
+
+        for (std::size_t i = 0; i < ports.size(); ++i) {
+            auto& port = ports[i];
+            if (i != 0 && !port.is_open) {
+                continue;
+            }
+            // Needs lock here as can be concurrently read by `sceVideoOutGetVblankStatus`
+            std::scoped_lock lock{port.vo_mutex};
+
+            // Trigger vblank events for the port
+            for (auto event : port.vblank_events) {
                 auto equeue = Kernel::GetEqueue(event);
                 if (equeue != nullptr) {
                     equeue->TriggerEvent(
-                        static_cast<u64>(OrbisVideoOutInternalEventId::Vblank),
+                        MakeVideoOutEventIdent(OrbisVideoOutInternalEventId::Vblank, port.handle),
                         Kernel::OrbisKernelEvent::Filter::VideoOut,
                         reinterpret_cast<void*>(
                             static_cast<u64>(OrbisVideoOutInternalEventId::Vblank) |
-                            (vblank_status.count << 16)));
+                            (port.vblank_status.count << 16)));
                 }
             }
 
             // Update vblank status
-            vblank_status.count++;
-            vblank_status.process_time = Core::GetGuestProcessTime();
-            vblank_status.tsc = Core::ReadGuestTsc();
-            main_port.vblank_cv.notify_all();
+            port.vblank_status.count++;
+            port.vblank_status.process_time = Core::GetGuestProcessTime();
+            port.vblank_status.tsc = Core::ReadGuestTsc();
+            port.vblank_cv.notify_all();
         }
 
         timer.End();
