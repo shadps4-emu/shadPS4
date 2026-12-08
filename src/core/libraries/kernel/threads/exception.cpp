@@ -3,6 +3,7 @@
 
 #include "common/arch.h"
 #include "common/assert.h"
+#include "core/kernel/dynlib.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/posix_error.h"
@@ -230,8 +231,6 @@ void Ucontext::SyncHostFromGuest() {
 #endif
 }
 
-std::array<Sigaction, 128> PosixActions{};
-std::array<OrbisKernelExceptionHandler, 128> sceSigactionCallbacks{};
 Sigset g_sigintr{};
 
 #ifndef _WIN32
@@ -402,12 +401,13 @@ s32 PS4_SYSV_ABI posix_sigaction(s32 sig, Sigaction* act, Sigaction* oact) {
         *__Error() = POSIX_EINVAL;
         return ORBIS_FAIL;
     }
+    auto& actions = Core::CurProc().posix_actions;
     if (oact != nullptr) {
-        *oact = PosixActions[sig - 1];
+        *oact = actions[sig - 1];
     }
 
     if (act != nullptr) {
-        PosixActions[sig - 1] = *act;
+        actions[sig - 1] = *act;
     }
     return ORBIS_OK;
 }
@@ -488,6 +488,7 @@ s32 PS4_SYSV_ABI posix_sigsuspend(const Sigset* sigmask) {
     thr->SetGuestSigmask(*sigmask);
 
     while (!thr->SigsuspendInterrupted().load(std::memory_order_acquire)) {
+        ScopedSafeSuspend safe_suspend;
         thr->SignalSema().acquire();
     }
 
@@ -526,6 +527,7 @@ s32 PS4_SYSV_ABI posix_sigwait(const Sigset* set, s32* sig) {
             return ORBIS_OK;
         }
 
+        ScopedSafeSuspend safe_suspend;
         thread->SignalSema().acquire();
     }
 }
@@ -564,7 +566,7 @@ s32 PS4_SYSV_ABI posix_raise(s32 sig) {
 }
 
 void PS4_SYSV_ABI sceCallbackHandler(int sig, Siginfo* info, Ucontext* context) {
-    auto const cb = sceSigactionCallbacks[sig - 1];
+    auto const cb = Core::CurProc().sce_exception_handlers[sig - 1];
     if (!cb) {
         UNREACHABLE(); // should be impossible unless race conditions perhaps
     }
@@ -584,10 +586,11 @@ s32 PS4_SYSV_ABI sceKernelInstallExceptionHandler(s32 signum, OrbisKernelExcepti
     if (!orbis_allowed_signals.contains(signum)) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
-    if (sceSigactionCallbacks[signum - 1] != nullptr) {
+    auto& callbacks = Core::CurProc().sce_exception_handlers;
+    if (callbacks[signum - 1] != nullptr) {
         return ORBIS_KERNEL_ERROR_EAGAIN;
     }
-    sceSigactionCallbacks[signum - 1] = handler;
+    callbacks[signum - 1] = handler;
     LOG_INFO(Lib_Kernel, "Installing signal handler for {}", signum);
     Sigaction act = {};
     act.sa_flags = POSIX_SA_SIGINFO | POSIX_SA_RESTART;
@@ -606,7 +609,7 @@ s32 PS4_SYSV_ABI sceKernelRemoveExceptionHandler(s32 signum) {
     if (!orbis_allowed_signals.contains(signum)) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
-    sceSigactionCallbacks[signum - 1] = nullptr;
+    Core::CurProc().sce_exception_handlers[signum - 1] = nullptr;
     Sigaction act = {};
     act.__sigaction_handler.handler = reinterpret_cast<SigHandler>(POSIX_SIG_DFL);
     posix_sigemptyset(&act.sa_mask);
