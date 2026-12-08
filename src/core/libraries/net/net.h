@@ -122,10 +122,10 @@ s32 PS4_SYSV_ABI sceNetEpollWait(OrbisNetId eid, OrbisNetEpollEvent* events, s32
 s32* PS4_SYSV_ABI sceNetErrnoLoc();
 s32 PS4_SYSV_ABI sceNetEtherNtostr(const OrbisNetEtherAddr* n, char* str, u64 len);
 s32 PS4_SYSV_ABI sceNetEtherStrton(const char* str, OrbisNetEtherAddr* n);
-s32 PS4_SYSV_ABI sceNetEventCallbackCreate();
-s32 PS4_SYSV_ABI sceNetEventCallbackDestroy();
+s32 PS4_SYSV_ABI sceNetEventCallbackCreate(s32 id, void* cb, void* arg, u32 flags);
+s32 PS4_SYSV_ABI sceNetEventCallbackDestroy(s32 id, u32 flags);
 s32 PS4_SYSV_ABI sceNetEventCallbackGetError();
-s32 PS4_SYSV_ABI sceNetEventCallbackWaitCB();
+s32 PS4_SYSV_ABI sceNetEventCallbackWaitCB(s32 timeout_us, void* arg, u32 flags);
 s32 PS4_SYSV_ABI sceNetFreeAllRouteInfo();
 s32 PS4_SYSV_ABI sceNetGetArpInfo();
 s32 PS4_SYSV_ABI sceNetGetDns6Info(u8* info, s32 flags);

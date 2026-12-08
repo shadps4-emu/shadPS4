@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <vector>
 #include "common/logging/log.h"
 #include "core/emulator_settings.h"
 #include "core/libraries/error_codes.h"
@@ -45,6 +46,35 @@ s32 NetCtlInternal::UnregisterCallback(int cid) {
     return ORBIS_OK;
 }
 
+s32 NetCtlInternal::RegisterIpcCallback(OrbisNetCtlCallback func, void* arg) {
+    std::scoped_lock lock{m_mutex};
+
+    const auto it = std::ranges::find(ipc_callbacks, nullptr, &NetCtlCallback::func);
+    if (it == ipc_callbacks.end()) {
+        return ORBIS_NET_CTL_ERROR_CALLBACK_MAX;
+    }
+
+    const int next_id = std::distance(ipc_callbacks.begin(), it);
+    ipc_callbacks[next_id].func = func;
+    ipc_callbacks[next_id].arg = arg;
+    ipc_callbacks[next_id].last_event = -1;
+    return next_id;
+}
+
+s32 NetCtlInternal::UnregisterIpcCallback(int cid) {
+    std::scoped_lock lock{m_mutex};
+    if (cid < 0 || cid >= static_cast<s32>(ipc_callbacks.size())) {
+        return ORBIS_NET_CTL_ERROR_INVALID_ID;
+    }
+    if (ipc_callbacks[cid].func == nullptr) {
+        return ORBIS_NET_CTL_ERROR_ID_NOT_FOUND;
+    }
+    ipc_callbacks[cid].func = nullptr;
+    ipc_callbacks[cid].arg = nullptr;
+    ipc_callbacks[cid].last_event = -1;
+    return ORBIS_OK;
+}
+
 s32 NetCtlInternal::RegisterNpToolkitCallback(OrbisNetCtlCallbackForNpToolkit func, void* arg) {
     std::scoped_lock lock{m_mutex};
 
@@ -75,29 +105,127 @@ s32 NetCtlInternal::UnregisterNpToolkitCallback(int cid) {
     return ORBIS_OK;
 }
 
-void NetCtlInternal::CheckCallback() {
+void NetCtlInternal::ClearIpcEvent(int event_type) {
     std::scoped_lock lock{m_mutex};
-    const auto event = EmulatorSettings.IsConnectedToNetwork()
-                           ? ORBIS_NET_CTL_EVENT_TYPE_IPOBTAINED
-                           : ORBIS_NET_CTL_EVENT_TYPE_DISCONNECTED;
-    for (auto& entry : callbacks) {
-        if (entry.func != nullptr && entry.last_event != event) {
-            entry.last_event = event;
-            entry.func(event, entry.arg);
+    if (event_type >= 1 && event_type <= 6) {
+        pending_ipc_events &= ~(1U << event_type);
+    }
+}
+
+void NetCtlInternal::Connect() {
+    std::scoped_lock lock{m_mutex};
+    if (EmulatorSettings.IsConnectedToNetwork()) {
+        state_override = ORBIS_NET_CTL_STATE_IPOBTAINED;
+        last_error = ORBIS_OK;
+        pending_ipc_events |= (1U << ORBIS_NET_CTL_EVENT_TYPE_IPC_INT_IPOBTAINED);
+    } else {
+        state_override = ORBIS_NET_CTL_STATE_DISCONNECTED;
+        last_error = ORBIS_NET_CTL_ERROR_NETWORK_DISABLED;
+        pending_ipc_events |= (1U << ORBIS_NET_CTL_EVENT_TYPE_IPC_INT_DISCONNECTED);
+    }
+}
+
+void NetCtlInternal::Disconnect() {
+    std::scoped_lock lock{m_mutex};
+    const int prev_state = state_override.value_or(EmulatorSettings.IsConnectedToNetwork()
+                                                       ? ORBIS_NET_CTL_STATE_IPOBTAINED
+                                                       : ORBIS_NET_CTL_STATE_DISCONNECTED);
+    state_override = ORBIS_NET_CTL_STATE_DISCONNECTED;
+    last_error = ORBIS_OK;
+    pending_ipc_events |= (1U << ORBIS_NET_CTL_EVENT_TYPE_IPC_INT_DISCONNECT_REQ_FINISHED);
+    if (prev_state != ORBIS_NET_CTL_STATE_DISCONNECTED) {
+        pending_ipc_events |= (1U << ORBIS_NET_CTL_EVENT_TYPE_IPC_INT_DISCONNECTED);
+    }
+}
+
+int NetCtlInternal::GetState() {
+    std::scoped_lock lock{m_mutex};
+    return state_override.value_or(EmulatorSettings.IsConnectedToNetwork()
+                                       ? ORBIS_NET_CTL_STATE_IPOBTAINED
+                                       : ORBIS_NET_CTL_STATE_DISCONNECTED);
+}
+
+int NetCtlInternal::GetResult(int event_type) {
+    std::scoped_lock lock{m_mutex};
+    if (event_type == ORBIS_NET_CTL_EVENT_TYPE_IPC_INT_DISCONNECTED) {
+        return last_error;
+    }
+    return ORBIS_OK;
+}
+
+void NetCtlInternal::CheckCallback() {
+    struct PendingCall {
+        OrbisNetCtlCallback func;
+        void* arg;
+        int event;
+    };
+    std::vector<PendingCall> to_invoke;
+    {
+        std::scoped_lock lock{m_mutex};
+        const u32 ipc_events = pending_ipc_events;
+        pending_ipc_events = 0;
+        if (ipc_events != 0) {
+            constexpr std::array<int, 5> kEventOrder = {
+                ORBIS_NET_CTL_EVENT_TYPE_IPC_INT_DISCONNECT_REQ_FINISHED,
+                ORBIS_NET_CTL_EVENT_TYPE_IPC_INT_CONNECTING,
+                ORBIS_NET_CTL_EVENT_TYPE_IPC_INT_DISCONNECTED,
+                ORBIS_NET_CTL_EVENT_TYPE_IPC_INT_IPOBTAINING,
+                ORBIS_NET_CTL_EVENT_TYPE_IPC_INT_IPOBTAINED,
+            };
+            for (const int ev : kEventOrder) {
+                if ((ipc_events & (1U << ev)) == 0) {
+                    continue;
+                }
+                for (auto& entry : ipc_callbacks) {
+                    if (entry.func != nullptr) {
+                        entry.last_event = ev;
+                        to_invoke.push_back({entry.func, entry.arg, ev});
+                    }
+                }
+            }
         }
+        const int state = state_override.value_or(EmulatorSettings.IsConnectedToNetwork()
+                                                      ? ORBIS_NET_CTL_STATE_IPOBTAINED
+                                                      : ORBIS_NET_CTL_STATE_DISCONNECTED);
+        const int event = (state == ORBIS_NET_CTL_STATE_IPOBTAINED)
+                              ? ORBIS_NET_CTL_EVENT_TYPE_IPOBTAINED
+                              : ORBIS_NET_CTL_EVENT_TYPE_DISCONNECTED;
+        for (auto& entry : callbacks) {
+            if (entry.func != nullptr && entry.last_event != event) {
+                entry.last_event = event;
+                to_invoke.push_back({entry.func, entry.arg, event});
+            }
+        }
+    }
+    for (const auto& call : to_invoke) {
+        call.func(call.event, call.arg);
     }
 }
 
 void NetCtlInternal::CheckNpToolkitCallback() {
-    std::scoped_lock lock{m_mutex};
-    const auto event = EmulatorSettings.IsConnectedToNetwork()
-                           ? ORBIS_NET_CTL_EVENT_TYPE_IPOBTAINED
-                           : ORBIS_NET_CTL_EVENT_TYPE_DISCONNECTED;
-    for (auto& entry : nptool_callbacks) {
-        if (entry.func != nullptr && entry.last_event != event) {
-            entry.last_event = event;
-            entry.func(event, entry.arg);
+    struct PendingCall {
+        OrbisNetCtlCallbackForNpToolkit func;
+        void* arg;
+        int event;
+    };
+    std::vector<PendingCall> to_invoke;
+    {
+        std::scoped_lock lock{m_mutex};
+        const int state = state_override.value_or(EmulatorSettings.IsConnectedToNetwork()
+                                                      ? ORBIS_NET_CTL_STATE_IPOBTAINED
+                                                      : ORBIS_NET_CTL_STATE_DISCONNECTED);
+        const int event = (state == ORBIS_NET_CTL_STATE_IPOBTAINED)
+                              ? ORBIS_NET_CTL_EVENT_TYPE_IPOBTAINED
+                              : ORBIS_NET_CTL_EVENT_TYPE_DISCONNECTED;
+        for (auto& entry : nptool_callbacks) {
+            if (entry.func != nullptr && entry.last_event != event) {
+                entry.last_event = event;
+                to_invoke.push_back({entry.func, entry.arg, event});
+            }
         }
+    }
+    for (const auto& call : to_invoke) {
+        call.func(call.event, call.arg);
     }
 }
 
