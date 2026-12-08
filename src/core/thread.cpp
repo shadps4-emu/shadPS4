@@ -129,6 +129,25 @@ void NativeThread::Exit() {
 #endif
 }
 
+void NativeThread::Join() {
+    if (!native_handle) {
+        return;
+    }
+#ifdef _WIN64
+    if (GetCurrentThreadId() != tid) {
+        WaitForSingleObject(native_handle, INFINITE);
+    }
+    CloseHandle(native_handle);
+    native_handle = nullptr;
+#else
+    const pthread_t handle = reinterpret_cast<pthread_t>(native_handle);
+    native_handle = 0;
+    if (pthread_equal(pthread_self(), handle) == 0) {
+        pthread_join(handle, nullptr);
+    }
+#endif
+}
+
 void NativeThread::Initialize() {
 #ifdef ARCH_X86_64
     // Set MXCSR and FPUCW registers to the values used by Orbis.
