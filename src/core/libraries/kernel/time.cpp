@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <ctime>
+#include <mutex>
 #include <thread>
 
 #include "common/assert.h"
@@ -630,11 +631,14 @@ namespace Core {
 using namespace Libraries::Kernel;
 
 void InitializeGuestClock() {
-    Libraries::Kernel::clock = std::make_unique<Common::NativeClock>();
-    initial_host_uptime = Libraries::Kernel::clock->GetUptime();
-    initial_ptc = ReadGuestTsc();
-    network_boottime = std::chrono::system_clock::now();
-    initial_uptime = std::chrono::steady_clock::now();
+    static std::once_flag once;
+    std::call_once(once, [] {
+        Libraries::Kernel::clock = std::make_unique<Common::NativeClock>();
+        initial_host_uptime = Libraries::Kernel::clock->GetUptime();
+        initial_ptc = ReadGuestTsc();
+        network_boottime = std::chrono::system_clock::now();
+        initial_uptime = std::chrono::steady_clock::now();
+    });
 }
 
 u64 GetGuestProcessTime() {
