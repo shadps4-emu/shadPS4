@@ -3,8 +3,8 @@
 
 #include "common/logging/log.h"
 #include "core/file_sys/devices/blockpool_device.h"
+#include "core/kernel/kernel.h"
 #include "core/libraries/kernel/file_system.h"
-#include "core/memory/kernel.h"
 
 namespace Core::Devices {
 
@@ -12,36 +12,36 @@ std::shared_ptr<BaseDevice> BlockpoolDevice::Create(u32 handle, const char*, s32
     return std::make_shared<BlockpoolDevice>(handle);
 }
 
-s32 BlockpoolDevice::ioctl(u32 cmd, void* args) {
+KernelError BlockpoolDevice::ioctl(u32 cmd, void* args) {
     if (cmd == GetBlockStats) {
         LOG_INFO(Kernel_Fs, "cmd GetBlockStats", cmd);
         auto* memory = Core::Memory::Instance();
         auto& blockpool = memory->GetBlockpool();
         auto* data = reinterpret_cast<BlockStats*>(args);
         *data = blockpool.GetBlockStats();
-        return ORBIS_OK;
+        return KernelError::Ok;
     }
     if (cmd != PoolExpand) {
         LOG_ERROR(Kernel_Fs, "unexpected cmd {:#x}", cmd);
-        return ORBIS_KERNEL_ERROR_ENOTTY;
+        return KernelError::NotTy;
     }
     auto* data = reinterpret_cast<PoolExpandArgs*>(args);
     const auto flags = static_cast<MemoryMapFlags>(data->flags);
     if (!Common::Is64KBAligned(data->size) || True(flags & ~MemoryMapFlags::AlignmentMask)) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     }
     u32 alignment{};
     if (data->flags == 0) {
         alignment = 64_KB;
     } else if (GetMapAlignment(flags) < 16) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     } else {
         alignment = 1u << GetMapAlignment(flags);
     }
     if (data->size == 0) {
-        return ORBIS_OK;
+        return KernelError::Ok;
     } else if (data->size >> 63) {
-        return ORBIS_KERNEL_ERROR_ENOMEM;
+        return KernelError::NoMem;
     }
     const u64 start = std::max<s64>(data->start, 0);
     const u64 end = std::min<s64>(data->end, 0x1000000000);
@@ -49,12 +49,12 @@ s32 BlockpoolDevice::ioctl(u32 cmd, void* args) {
     auto& blockpool = memory->GetBlockpool();
     auto& dmem = memory->GetDmemManager();
     PAddr dmem_addr;
-    if (dmem.Allocate(start, end, data->size, alignment, 3, &dmem_addr) != ORBIS_OK) {
-        return ORBIS_KERNEL_ERROR_ENOMEM;
+    if (dmem.Allocate(start, end, data->size, alignment, 3, &dmem_addr) != KernelError::Ok) {
+        return KernelError::NoMem;
     }
     blockpool.Expand(dmem_addr, data->size);
     data->start = dmem_addr;
-    return 0;
+    return KernelError::Ok;
 }
 
 s32 BlockpoolDevice::fstat(Libraries::Kernel::OrbisKernelStat* sb) {

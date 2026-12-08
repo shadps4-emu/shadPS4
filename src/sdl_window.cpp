@@ -18,6 +18,7 @@
 #include "core/debug_state.h"
 #include "core/devtools/layer.h"
 #include "core/emulator_settings.h"
+#include "core/libraries/ime/ime_keyboard.h"
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/pad/pad.h"
 #include "core/libraries/system/userservice.h"
@@ -181,6 +182,7 @@ WindowSDL::WindowSDL(s32 width_, s32 height_, Input::GameControllers* controller
     window_info.type = WindowSystemType::Metal;
     window_info.render_surface = SDL_Metal_GetLayer(SDL_Metal_CreateView(window));
 #endif
+    Libraries::Ime::InitializeImeKeyboard();
     // input handler init-s
     Input::ControllerOutput::LinkJoystickAxes();
     Input::ParseInputConfig(std::string(Common::ElfInfo::Instance().GameSerial()));
@@ -206,10 +208,16 @@ void WindowSDL::WaitEvent() {
     SDL_Event event;
 
     if (!SDL_WaitEvent(&event)) {
+        controllers.FlushPendingNotifications();
         return;
     }
+    controllers.FlushPendingNotifications();
 
-    if (Libraries::Mouse::PushSDLEvent(event) || Libraries::Keyboard::PushSDLEvent(event)) {
+    if (Libraries::Ime::ProcessImeKeyboardEvent(event)) {
+        return;
+    }
+    if (Libraries::Mouse::PushSDLEvent(event) ||
+        (!Libraries::Ime::IsImeKeyboardActive() && Libraries::Keyboard::PushSDLEvent(event))) {
         return;
     }
 
@@ -241,6 +249,9 @@ void WindowSDL::WaitEvent() {
     case SDL_EVENT_GAMEPAD_ADDED:
     case SDL_EVENT_GAMEPAD_REMOVED:
         controllers.TryOpenSDLControllers();
+        break;
+    case SDL_EVENT_JOYSTICK_BATTERY_UPDATED:
+        controllers.OnGamepadBatteryEvent(event.jbattery.which);
         break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
     case SDL_EVENT_GAMEPAD_BUTTON_UP:

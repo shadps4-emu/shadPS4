@@ -187,6 +187,10 @@ private:
 
     void DemuxerThread(std::stop_token stop);
     void VideoDecoderThread(std::stop_token stop);
+    static void* PS4_SYSV_ABI DemuxerThreadEntry(void* arg);
+    static void* PS4_SYSV_ABI VideoDecoderThreadEntry(void* arg);
+    static void* PS4_SYSV_ABI AudioDecoderThreadEntry(void* arg);
+
     void AudioDecoderThread(std::stop_token stop);
 
     bool HasRunningThreads() const;
@@ -240,9 +244,12 @@ private:
     EventCV m_video_buffers_cv{};
 
     std::mutex m_state_mutex{};
-    Kernel::Thread m_demuxer_thread{};
-    Kernel::Thread m_video_decoder_thread{};
-    Kernel::Thread m_audio_decoder_thread{};
+    Kernel::PthreadT m_demuxer_thread{};
+    std::stop_source m_demuxer_stop;
+    Kernel::PthreadT m_video_decoder_thread{};
+    std::stop_source m_video_decoder_stop;
+    Kernel::PthreadT m_audio_decoder_thread{};
+    std::stop_source m_audio_decoder_stop;
 
     AVFormatContextPtr m_avformat_context{nullptr, &ReleaseAVFormatContext};
     AVCodecContextPtr m_video_codec_context{nullptr, &ReleaseAVCodecContext};

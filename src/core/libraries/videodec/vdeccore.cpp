@@ -4,6 +4,7 @@
 #include "vdeccore.h"
 
 #include <condition_variable>
+#include <cstring>
 #include <deque>
 #include <mutex>
 #include <thread>
@@ -277,10 +278,10 @@ static s32 PS4_SYSV_ABI sceVdecCoreQueryInstanceSize(const OrbisVdecCoreConfigIn
                                                      u64* reserved_size) {
     LOG_DEBUG(Lib_Videodec, "sceVdecCoreQueryInstanceSize called");
     if (!config) {
-        return ORBIS_VDEC_CORE_ERROR_INVALID_ARGUMENT;
+        return ORBIS_VDEC_CORE_ERROR_API_FAIL;
     }
     if (static_cast<u32>(config->codec_type) > 4) {
-        return ORBIS_VDEC_CORE_ERROR_INVALID_CODEC_TYPE;
+        return ORBIS_VDEC_CORE_ERROR_CODEC_TYPE;
     }
     if (instance_size) {
         *instance_size = 0x40000;
@@ -297,13 +298,13 @@ static s32 PS4_SYSV_ABI sceVdecCoreQueryInstanceSize(const OrbisVdecCoreConfigIn
 static s32 PS4_SYSV_ABI sceVdecCoreQueryFrameBufferInfo(const OrbisVdecCoreConfigInfo* config,
                                                         SceVdecCoreFrameBufferInfo* fb_info) {
     if (!fb_info || !config) {
-        return ORBIS_VDEC_CORE_ERROR_INVALID_ARGUMENT;
+        return ORBIS_VDEC_CORE_ERROR_API_FAIL;
     }
     if (static_cast<u32>(config->codec_type) > 4) {
-        return ORBIS_VDEC_CORE_ERROR_INVALID_CODEC_TYPE;
+        return ORBIS_VDEC_CORE_ERROR_CODEC_TYPE;
     }
     if (config->max_dpb_frame_count < -1 || config->max_dpb_frame_count > 16) {
-        return ORBIS_VDEC_CORE_ERROR_INVALID_ARGUMENT;
+        return ORBIS_VDEC_CORE_ERROR_API_FAIL;
     }
     const u32 width = config->max_frame_width ? static_cast<u32>(config->max_frame_width) : 1920;
     const u32 height = config->max_frame_height ? static_cast<u32>(config->max_frame_height) : 1080;
@@ -339,17 +340,17 @@ static s32 PS4_SYSV_ABI sceVdecCoreCreateDecoder(const OrbisVdecCoreConfigInfo* 
                                                  VdecCoreDecoder** out_decoder) {
     LOG_INFO(Lib_Videodec, "sceVdecCoreCreateDecoder called");
     if (!config || !out_decoder) {
-        return ORBIS_VDEC_CORE_ERROR_INVALID_ARGUMENT;
+        return ORBIS_VDEC_CORE_ERROR_API_FAIL;
     }
     if (config->decoder_type > OrbisVdecCoreDecoderType::Vdec2Special2) {
         LOG_ERROR(Lib_Videodec, "VdecCore: invalid decoder_type={}",
                   static_cast<u32>(config->decoder_type));
-        return ORBIS_VDEC_CORE_ERROR_INVALID_ARGUMENT;
+        return ORBIS_VDEC_CORE_ERROR_API_FAIL;
     }
     if (static_cast<u32>(config->codec_type) > 4) {
         LOG_ERROR(Lib_Videodec, "VdecCore: unsupported codec_type={}",
                   static_cast<u32>(config->codec_type));
-        return ORBIS_VDEC_CORE_ERROR_INVALID_CODEC_TYPE;
+        return ORBIS_VDEC_CORE_ERROR_CODEC_TYPE;
     }
 
     const u32 width = config->max_frame_width ? static_cast<u32>(config->max_frame_width) : 1920;
@@ -406,7 +407,7 @@ static s32 PS4_SYSV_ABI sceVdecCoreCreateDecoder(const OrbisVdecCoreConfigInfo* 
 static s32 PS4_SYSV_ABI sceVdecCoreDeleteDecoder(VdecCoreDecoder* decoder) {
     LOG_INFO(Lib_Videodec, "sceVdecCoreDeleteDecoder called");
     if (!decoder) {
-        return ORBIS_VDEC_CORE_ERROR_INVALID_ARGUMENT;
+        return ORBIS_VDEC_CORE_ERROR_API_FAIL;
     }
     decoder->worker_thread.request_stop();
     decoder->cv_input.notify_all();
@@ -439,7 +440,7 @@ static s32 PS4_SYSV_ABI sceVdecCoreDeleteDecoder(VdecCoreDecoder* decoder) {
 static s32 PS4_SYSV_ABI sceVdecCoreResetDecoder(VdecCoreDecoder* decoder, void* reset_param) {
     LOG_INFO(Lib_Videodec, "sceVdecCoreResetDecoder called");
     if (!decoder) {
-        return ORBIS_VDEC_CORE_ERROR_INVALID_ARGUMENT;
+        return ORBIS_VDEC_CORE_ERROR_API_FAIL;
     }
     auto sync_done = std::make_shared<std::atomic<bool>>(false);
     {
@@ -455,14 +456,14 @@ static s32 PS4_SYSV_ABI sceVdecCoreSetDecodeInput(VdecCoreDecoder* decoder,
                                                   const SceVdecCoreInputData* input_data,
                                                   void* reserved, u32* out_status) {
     if (!decoder || !input_data) {
-        return ORBIS_VDEC_CORE_ERROR_INVALID_ARGUMENT;
+        return ORBIS_VDEC_CORE_ERROR_API_FAIL;
     }
     if (out_status) {
         out_status[0] = 1;
         out_status[1] = 1;
     }
     if (!input_data->au_data || input_data->au_size == 0) {
-        return ORBIS_VDEC_CORE_ERROR_INVALID_ARGUMENT;
+        return ORBIS_VDEC_CORE_ERROR_API_FAIL;
     }
 
     LOG_TRACE(Lib_Videodec, "VdecCore: SetDecodeInput size={}, pts={}, dts={}, user_data={:#x}",
@@ -475,11 +476,11 @@ static s32 PS4_SYSV_ABI sceVdecCoreSetDecodeInput(VdecCoreDecoder* decoder,
 
     AVPacket* packet = av_packet_alloc();
     if (!packet) {
-        return ORBIS_VDEC_CORE_ERROR_FATAL;
+        return ORBIS_VDEC_CORE_ERROR_INPUT_AU;
     }
     if (av_new_packet(packet, static_cast<int>(input_data->au_size)) < 0) {
         av_packet_free(&packet);
-        return ORBIS_VDEC_CORE_ERROR_FATAL;
+        return ORBIS_VDEC_CORE_ERROR_INPUT_AU;
     }
     std::memcpy(packet->data, input_data->au_data, input_data->au_size);
     packet->pts = pts;
@@ -501,7 +502,7 @@ static s32 PS4_SYSV_ABI sceVdecCoreSetDecodeInput(VdecCoreDecoder* decoder,
 
 static s32 PS4_SYSV_ABI sceVdecCoreSyncDecode(VdecCoreDecoder* decoder, u32* out_count) {
     if (!decoder) {
-        return ORBIS_VDEC_CORE_ERROR_INVALID_ARGUMENT;
+        return ORBIS_VDEC_CORE_ERROR_API_FAIL;
     }
     std::unique_lock lock(decoder->mutex);
     decoder->cv_output.wait(lock, [&]() {
@@ -521,7 +522,7 @@ static s32 PS4_SYSV_ABI sceVdecCoreGetDecodeOutput(VdecCoreDecoder* decoder,
                                                    SceVdecCoreOutputInfo* output_info,
                                                    void* reserved) {
     if (!decoder || !output_info) {
-        return ORBIS_VDEC_CORE_ERROR_INVALID_ARGUMENT;
+        return ORBIS_VDEC_CORE_ERROR_API_FAIL;
     }
 
     AVFrame* frame = nullptr;
@@ -539,7 +540,7 @@ static s32 PS4_SYSV_ABI sceVdecCoreGetDecodeOutput(VdecCoreDecoder* decoder,
             output_info->pictures[1].frame_buffer = nullptr;
             output_info->luma_buffer = nullptr;
             output_info->chroma_buffer = nullptr;
-            return ORBIS_VDEC_CORE_ERROR_NO_PICTURE;
+            return ORBIS_VDEC_CORE_ERROR_INVALID_SEQUENCE;
         }
 
         frame = decoder->frame_queue.front();
@@ -644,7 +645,7 @@ static s32 PS4_SYSV_ABI sceVdecCoreFlushDecodeOutput(VdecCoreDecoder* decoder, u
                                                      void* reserved) {
     LOG_INFO(Lib_Videodec, "sceVdecCoreFlushDecodeOutput called");
     if (!decoder) {
-        return ORBIS_VDEC_CORE_ERROR_INVALID_ARGUMENT;
+        return ORBIS_VDEC_CORE_ERROR_API_FAIL;
     }
     auto sync_done = std::make_shared<std::atomic<bool>>(false);
     {
@@ -663,7 +664,7 @@ static s32 PS4_SYSV_ABI sceVdecCoreMapMemoryBlock(VdecCoreDecoder* decoder,
                                                   const SceVdecCoreMemoryBlock* blocks, u32 count) {
     LOG_INFO(Lib_Videodec, "sceVdecCoreMapMemoryBlock called with count={}", count);
     if (!decoder) {
-        return ORBIS_VDEC_CORE_ERROR_INVALID_ARGUMENT;
+        return ORBIS_VDEC_CORE_ERROR_API_FAIL;
     }
     std::lock_guard lock(decoder->mutex);
     if (blocks && count > 0) {
@@ -696,7 +697,7 @@ static s32 PS4_SYSV_ABI
 sceVdecCoreQueryComputeResourceInfo(OrbisVdecCoreComputeResourceInfo* info) {
     LOG_DEBUG(Lib_Videodec, "sceVdecCoreQueryComputeResourceInfo called");
     if (!info) {
-        return ORBIS_VDEC_CORE_ERROR_INVALID_ARGUMENT;
+        return ORBIS_VDEC_CORE_ERROR_API_FAIL;
     }
     info->memory_type = 0;
     info->size = 0x10000;
@@ -740,7 +741,7 @@ static s32 PS4_SYSV_ABI sceVdecCoreSyncDecodeWptr(VdecCoreDecoder* decoder, u32*
 static s32 PS4_SYSV_ABI sceVdecCoreTrySyncDecode(VdecCoreDecoder* decoder, u32* out_count) {
     LOG_DEBUG(Lib_Videodec, "sceVdecCoreTrySyncDecode called");
     if (!decoder) {
-        return ORBIS_VDEC_CORE_ERROR_INVALID_ARGUMENT;
+        return ORBIS_VDEC_CORE_ERROR_API_FAIL;
     }
     std::lock_guard lock(decoder->mutex);
     if (!decoder->frame_queue.empty()) {
@@ -767,38 +768,28 @@ static s32 PS4_SYSV_ABI sceVdecCoreTrySyncDecodeWptr(VdecCoreDecoder* decoder, u
     return sceVdecCoreTrySyncDecode(decoder, out_count);
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("Zsh1K8YTD1E", "libSceVdecCore", 1, "libSceVdecCore",
-                 sceVdecCoreQueryInstanceSize);
-    LIB_FUNCTION("UxV5adxfBFg", "libSceVdecCore", 1, "libSceVdecCore",
-                 sceVdecCoreQueryFrameBufferInfo);
-    LIB_FUNCTION("wnWMkCYv0m4", "libSceVdecCore", 1, "libSceVdecCore", sceVdecCoreCreateDecoder);
-    LIB_FUNCTION("D0RWslNmK9s", "libSceVdecCore", 1, "libSceVdecCore", sceVdecCoreDeleteDecoder);
-    LIB_FUNCTION("nFn-3CWQEyo", "libSceVdecCore", 1, "libSceVdecCore", sceVdecCoreResetDecoder);
-    LIB_FUNCTION("F4nrEfi-M84", "libSceVdecCore", 1, "libSceVdecCore", sceVdecCoreSetDecodeInput);
-    LIB_FUNCTION("OyxRC7GT4Es", "libSceVdecCore", 1, "libSceVdecCore", sceVdecCoreSyncDecode);
-    LIB_FUNCTION("K4sH-0WUfuc", "libSceVdecCore", 1, "libSceVdecCore", sceVdecCoreGetDecodeOutput);
-    LIB_FUNCTION("b0xbD0x+02M", "libSceVdecCore", 1, "libSceVdecCore",
-                 sceVdecCoreFlushDecodeOutput);
-    LIB_FUNCTION("7YW9rloMLYo", "libSceVdecCore", 1, "libSceVdecCore", sceVdecCoreMapMemoryBlock);
-
-    LIB_FUNCTION("bWPuW6TnMjk", "libSceVdecCore", 1, "libSceVdecCore", sceVdecCoreAnalyzeStream);
-    LIB_FUNCTION("zwcpjJ7WUgQ", "libSceVdecCore", 1, "libSceVdecCore",
-                 sceVdecCoreQueryComputeResourceInfo);
-    LIB_FUNCTION("HPpz-oyX4vM", "libSceVdecCore", 1, "libSceVdecCore",
-                 sceVdecCoreInitializeComputeResource);
-    LIB_FUNCTION("DHQXNKiY-Dw", "libSceVdecCore", 1, "libSceVdecCore",
-                 sceVdecCoreFinalizeComputeResource);
-    LIB_FUNCTION("hF8Pz0rtPLU", "libSceVdecCore", 1, "libSceVdecCore",
-                 sceVdecCoreSetDecodeOutputSw);
-    LIB_FUNCTION("1hE5Sdn4U3U", "libSceVdecCore", 1, "libSceVdecCore",
-                 sceVdecCoreSyncDecodeOutputSw);
-    LIB_FUNCTION("WMhw0IVNNC8", "libSceVdecCore", 1, "libSceVdecCore",
-                 sceVdecCoreTrySyncDecodeOutputSw);
-    LIB_FUNCTION("JFcSDC6AD+k", "libSceVdecCore", 1, "libSceVdecCore", sceVdecCoreSyncDecodeWptr);
-    LIB_FUNCTION("iQRVLJQ+OYs", "libSceVdecCore", 1, "libSceVdecCore", sceVdecCoreTrySyncDecode);
-    LIB_FUNCTION("T9yCBYaGDew", "libSceVdecCore", 1, "libSceVdecCore",
-                 sceVdecCoreTrySyncDecodeWptr);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceVdecCore", 1, "libSceVdecCore");
+    lib.Export<&sceVdecCoreQueryInstanceSize>("Zsh1K8YTD1E");
+    lib.Export<&sceVdecCoreQueryFrameBufferInfo>("UxV5adxfBFg");
+    lib.Export<&sceVdecCoreCreateDecoder>("wnWMkCYv0m4");
+    lib.Export<&sceVdecCoreDeleteDecoder>("D0RWslNmK9s");
+    lib.Export<&sceVdecCoreResetDecoder>("nFn-3CWQEyo");
+    lib.Export<&sceVdecCoreSetDecodeInput>("F4nrEfi-M84");
+    lib.Export<&sceVdecCoreSyncDecode>("OyxRC7GT4Es");
+    lib.Export<&sceVdecCoreGetDecodeOutput>("K4sH-0WUfuc");
+    lib.Export<&sceVdecCoreFlushDecodeOutput>("b0xbD0x+02M");
+    lib.Export<&sceVdecCoreMapMemoryBlock>("7YW9rloMLYo");
+    lib.Export<&sceVdecCoreAnalyzeStream>("bWPuW6TnMjk");
+    lib.Export<&sceVdecCoreQueryComputeResourceInfo>("zwcpjJ7WUgQ");
+    lib.Export<&sceVdecCoreInitializeComputeResource>("HPpz-oyX4vM");
+    lib.Export<&sceVdecCoreFinalizeComputeResource>("DHQXNKiY-Dw");
+    lib.Export<&sceVdecCoreSetDecodeOutputSw>("hF8Pz0rtPLU");
+    lib.Export<&sceVdecCoreSyncDecodeOutputSw>("1hE5Sdn4U3U");
+    lib.Export<&sceVdecCoreTrySyncDecodeOutputSw>("WMhw0IVNNC8");
+    lib.Export<&sceVdecCoreSyncDecodeWptr>("JFcSDC6AD+k");
+    lib.Export<&sceVdecCoreTrySyncDecode>("iQRVLJQ+OYs");
+    lib.Export<&sceVdecCoreTrySyncDecodeWptr>("T9yCBYaGDew");
 }
 
 } // namespace Libraries::VdecCore

@@ -421,29 +421,22 @@ Libraries::CommonDialog::Error PS4_SYSV_ABI sceInvitationDialogInitialize() {
     return Libraries::CommonDialog::Error::OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("WWtCL5lzi7Y", "libSceInvitationDialog", 1, "libSceInvitationDialog",
-                 sceInvitationDialogClose);
-    LIB_FUNCTION("8XKR6wa64iQ", "libSceInvitationDialog", 1, "libSceInvitationDialog",
-                 sceInvitationDialogGetResult);
-    LIB_FUNCTION("WuuUhuKOxwQ", "libSceInvitationDialog", 1, "libSceInvitationDialog",
-                 sceInvitationDialogGetResultA);
-    LIB_FUNCTION("EiF92YDNHRA", "libSceInvitationDialog", 1, "libSceInvitationDialog",
-                 sceInvitationDialogGetStatus);
-    LIB_FUNCTION("XvA5KS56wcs", "libSceInvitationDialog", 1, "libSceInvitationDialog",
-                 sceInvitationDialogInitialize);
-    LIB_FUNCTION("0zU0G+wiVLA", "libSceInvitationDialog", 1, "libSceInvitationDialog",
-                 sceInvitationDialogOpen);
-    LIB_FUNCTION("sAxbHhAWMXM", "libSceInvitationDialog", 1, "libSceInvitationDialog",
-                 sceInvitationDialogOpenA);
-    LIB_FUNCTION("B6HVJtDYxEE", "libSceInvitationDialog", 1, "libSceInvitationDialog",
-                 sceInvitationDialogTerminate);
-    LIB_FUNCTION("9+g9iOq+7kg", "libSceInvitationDialog", 1, "libSceInvitationDialog",
-                 sceInvitationDialogUpdateStatus);
-    LIB_FUNCTION("8XKR6wa64iQ", "libSceInvitationDialogCompat", 1, "libSceInvitationDialog",
-                 sceInvitationDialogGetResult);
-    LIB_FUNCTION("0zU0G+wiVLA", "libSceInvitationDialogCompat", 1, "libSceInvitationDialog",
-                 sceInvitationDialogOpen);
-};
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceInvitationDialog", 1, "libSceInvitationDialog");
+    lib.Export<&sceInvitationDialogClose>("WWtCL5lzi7Y");
+    lib.Export<&sceInvitationDialogGetResult>("8XKR6wa64iQ");
+    lib.Export<&sceInvitationDialogGetResultA>("WuuUhuKOxwQ");
+    lib.Export<&sceInvitationDialogGetStatus>("EiF92YDNHRA");
+    lib.Export<&sceInvitationDialogInitialize>("XvA5KS56wcs");
+    lib.Export<&sceInvitationDialogOpen>("0zU0G+wiVLA");
+    lib.Export<&sceInvitationDialogOpenA>("sAxbHhAWMXM");
+    lib.Export<&sceInvitationDialogTerminate>("B6HVJtDYxEE");
+    lib.Export<&sceInvitationDialogUpdateStatus>("9+g9iOq+7kg");
+
+    auto& lib_compat =
+        module.AddLibrary("libSceInvitationDialogCompat", 1, "libSceInvitationDialog");
+    lib_compat.Export<&sceInvitationDialogGetResult>("8XKR6wa64iQ");
+    lib_compat.Export<&sceInvitationDialogOpen>("0zU0G+wiVLA");
+}
 
 } // namespace Libraries::InvitationDialog
