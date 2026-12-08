@@ -49,6 +49,10 @@ KernelError DmemDevice::ioctl(u32 cmd, void* args) {
         auto* info = reinterpret_cast<::Libraries::Kernel::OrbisQueryInfo*>(data->query_info);
         return dmem.Query(data->addr, data->flags & 1, &info->start, &info->end, &info->memoryType);
     }
+    case ProtectMemory: {
+        auto* data = reinterpret_cast<ProtectMemoryArgs*>(args);
+        return dmem.Protect(data->start, data->size, data->pid, data->prot);
+    }
     default:
         LOG_WARNING(Kernel_Fs, "Unhandled ioctl {:#x}", cmd);
     }

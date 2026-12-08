@@ -4,6 +4,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,8 +16,16 @@ namespace Core::Directories {
 
 class NormalDirectory final : public BaseDirectory {
 public:
+    struct VirtualEntry {
+        std::string name;
+        u8 d_type;
+    };
+
     static std::shared_ptr<BaseDirectory> Create(std::string_view guest_path);
+    static std::shared_ptr<BaseDirectory> CreateVirtual(std::string_view guest_path,
+                                                        std::vector<VirtualEntry> entries);
     explicit NormalDirectory(std::string_view guest_path);
+    NormalDirectory(std::string_view guest_path, std::vector<VirtualEntry> entries);
     ~NormalDirectory() override = default;
 
     virtual s64 read(void* buf, u64 nbytes) override;
@@ -35,6 +44,7 @@ private:
 #pragma pack(pop)
 
     std::string guest_directory{};
+    std::optional<std::vector<VirtualEntry>> virtual_entries{};
     bool dirents_built = false;
 
     void RebuildDirents(void);
