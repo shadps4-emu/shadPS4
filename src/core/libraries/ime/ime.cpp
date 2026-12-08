@@ -47,17 +47,13 @@ void ReleaseImeFrontend(ImeFrontend frontend) {
 
 static const LibkernelImports* g_libkernel{};
 const RtcImports* g_rtc{};
-static std::atomic<bool> g_imports_bound{};
 
 const LibkernelImports* Libkernel() {
-    if (!g_imports_bound.load(std::memory_order_acquire)) {
-        auto& process = Core::CurProc();
-        const auto* definition = process.hle_modules.FindModule("libSceIme");
-        ASSERT(definition && g_libkernel);
-        const auto error = process.p_dynlib.BindHleModuleImports(*definition);
-        ASSERT(error == Core::KernelError::Ok);
-        g_imports_bound.store(true, std::memory_order_release);
-    }
+    auto& process = Core::CurProc();
+    const auto* definition = process.hle_modules.FindModule("libSceIme");
+    ASSERT(definition && g_libkernel);
+    const auto error = process.p_dynlib.BindHleModuleImports(*definition);
+    ASSERT(error == Core::KernelError::Ok);
     return g_libkernel;
 }
 

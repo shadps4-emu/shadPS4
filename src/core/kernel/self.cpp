@@ -121,9 +121,11 @@ static BudgetPtype ClassifyModule(std::string_view path, u64 type, BudgetPtype p
         return process_budget;
     }
     const auto sandbox = std::string{"/"} + Libraries::Kernel::sceKernelGetFsSandboxRandomWord();
-    const bool system_path = path.starts_with("/system/") ||
-                             path.starts_with(sandbox + "/common/lib/") ||
-                             path.starts_with(sandbox + "/priv/lib/");
+    const bool system_path =
+        path.starts_with("/system/") || path.starts_with("/system_ex/") ||
+        path.starts_with("/sys/") || path.starts_with(sandbox + "/common/lib/") ||
+        path.starts_with(sandbox + "/priv/lib/") || path.starts_with(sandbox + "/common_ex/lib/") ||
+        path.starts_with(sandbox + "/priv_ex/lib/");
     const auto slash = path.find_last_of("/\\");
     const auto filename = slash == std::string_view::npos ? path : path.substr(slash + 1);
     if (system_path && (filename == "libc.sprx" || filename == "libSceFios2.sprx")) {
@@ -401,6 +403,12 @@ static KernelError LoadSelfImage(Image& obj, SelfImageKind kind, bool wire = fal
         }
     }
 
+    obj.mapsize = imgp.max_addr - imgp.min_addr;
+    const u64 reservation_size = obj.mapsize + SelfPatches::TrampolineSize;
+    if (reservation_size < obj.mapsize) {
+        return KernelError::NoExec;
+    }
+
     if (!shared && stack) {
         if (const KernelError error = ExecMapMainStack(*obj.memory, *stack);
             error != KernelError::Ok) {
@@ -414,14 +422,15 @@ static KernelError LoadSelfImage(Image& obj, SelfImageKind kind, bool wire = fal
         }
     };
 
-    obj.mapsize = imgp.max_addr - imgp.min_addr;
-
     auto& vm_map = obj.memory->GetVmMap();
 #ifdef ARCH_X86_64
     auto& address_space = obj.memory->GetAddressSpace();
 #endif
 
-    const auto process_budget = vm_map.GetProcessBudget();
+    const auto* cur_proc = TryCurProc();
+    const auto process_budget = (cur_proc != nullptr && cur_proc->p_dynlib.is_system_proc)
+                                    ? BudgetPtype::System
+                                    : vm_map.GetProcessBudget();
     const auto budget =
         shared ? ClassifyModule(obj.lib_path, obj.elf.GetSelfProgramType() & 0xf, process_budget)
                : process_budget;
@@ -429,7 +438,7 @@ static KernelError LoadSelfImage(Image& obj, SelfImageKind kind, bool wire = fal
         if (budget == BudgetPtype::System) {
             obj.rtld_flags |= RtldFlags::System;
         }
-        if (path.starts_with("/app0/sce_module/") || path.contains("/lib/libc.sprx") ||
+        if (path.contains("/app0/sce_module/") || path.contains("/lib/libc.sprx") ||
             path.contains("/lib/libSceFios2.sprx")) {
             obj.rtld_flags |= RtldFlags::AppModule;
         }
@@ -444,20 +453,13 @@ static KernelError LoadSelfImage(Image& obj, SelfImageKind kind, bool wire = fal
     if (fixed) {
         flags |= MemoryMapFlags::Fixed | MemoryMapFlags::NoOverwrite;
     }
-    const KernelError result = vm_map.MapMemory(&image_base, obj.mapsize, MemoryProt::NoAccess,
+    // The CPU patcher places trampolines immediately after the image.
+    const KernelError result = vm_map.MapMemory(&image_base, reservation_size, MemoryProt::NoAccess,
                                                 MemoryProt::NoAccess, flags, nullptr, 0, obj.name);
     if (result != KernelError::Ok) {
         unmap_stack();
         return result;
     }
-#ifdef ARCH_X86_64
-    if (const KernelError error = SelfPatches::ReserveTrampoline(image_base, obj.mapsize, vm_map);
-        error != KernelError::Ok) {
-        obj.memory->UnmapMemory(image_base, obj.mapsize);
-        unmap_stack();
-        return error;
-    }
-#endif
     obj.image_base = image_base;
     obj.relocbase = image_base - imgp.min_addr;
     const auto unmap_image = [&] {
@@ -722,6 +724,17 @@ KernelError ExecSelfImgact(Proc& process, const std::filesystem::path& path, Exe
     }
 
     process.p_dynlib.CopyExecutableSdkVersion();
+    if (process.auth_id == 0) {
+        if (const u64 self_auth_id = image.main_object->elf.GetSelfAuthId(); self_auth_id != 0) {
+            process.auth_id = self_auth_id;
+        } else if (path.generic_string().starts_with("/system_ex/")) {
+            process.auth_id = 0x380000000000000fULL;
+        } else if (path.generic_string().starts_with("/system/") ||
+                   process.process_type == 2 /* ORBIS_KERNEL_PROCESS_TYPE_SYSTEM */ ||
+                   process.p_dynlib.is_system_proc) {
+            process.auth_id = 0x3800000000000001ULL;
+        }
+    }
     return KernelError::Ok;
 }
 
