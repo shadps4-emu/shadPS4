@@ -207,13 +207,13 @@ s32 PS4_SYSV_ABI kernel_ioctl(s32 fd, u32 cmd, void* arg) {
         g_posix_errno = ENOTTY;
         return -1;
     }
-    s32 result = file->device->ioctl(cmd, arg);
+    const auto result = file->device->ioctl(cmd, arg);
     LOG_TRACE(Lib_Kernel, "ioctl: fd = {:X} cmd = {:X} result = {}", fd, cmd, result);
-    if (result < 0) {
-        ErrSceToPosix(result);
+    if (result != Core::KernelError::Ok) {
+        g_posix_errno = Core::ToErrno(result);
         return -1;
     }
-    return result;
+    return 0;
 }
 
 const char* PS4_SYSV_ABI sceKernelGetFsSandboxRandomWord() {

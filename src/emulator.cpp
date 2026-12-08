@@ -762,9 +762,9 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
 
     std::jthread init_thread{[&, this]() {
         ExecveImage image{};
-        const s32 exec_error = KernExecve(process, guest_eboot_path, args, env_vars, image);
-        if (exec_error != ORBIS_OK) {
-            LOG_CRITICAL(Loader, "kern_execve failed for {}: {:#x}", guest_eboot_path, exec_error);
+        const auto exec_error = KernExecve(process, guest_eboot_path, args, env_vars, image);
+        if (exec_error != KernelError::Ok) {
+            LOG_CRITICAL(Loader, "kern_execve failed for {}: {}", guest_eboot_path, exec_error);
             std::quick_exit(0);
         }
 

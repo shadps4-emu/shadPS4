@@ -1164,7 +1164,7 @@ static std::pair<bool, u64> TryPatch(u8* code, PatchModule* module, bool allow_t
                          page += GUEST_PAGE_SIZE) {
                         u32 protection{};
                         if (memory->QueryProtection(page, nullptr, nullptr, &protection) !=
-                                ORBIS_OK ||
+                                KernelError::Ok ||
                             (protection & static_cast<u32>(MemoryProt::CpuExec)) == 0) {
                             return std::make_pair(false, instruction.length);
                         }

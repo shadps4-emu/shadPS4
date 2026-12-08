@@ -6,7 +6,7 @@
 #include <array>
 #include <mutex>
 #include "common/types.h"
-#include "core/libraries/kernel/orbis_error.h"
+#include "core/kernel/errno.h"
 
 namespace Core {
 
@@ -64,17 +64,17 @@ struct BudgetState {
         return mlock_limit[idx] > mlock_used[idx] ? mlock_limit[idx] - mlock_used[idx] : 0;
     }
 
-    s32 ReserveWire(BudgetPtype ptype, u64 size) {
+    KernelError ReserveWire(BudgetPtype ptype, u64 size) {
         if (ptype == BudgetPtype::Invalid) {
-            return 0;
+            return KernelError::Ok;
         }
         std::scoped_lock lock{mutex};
         const u8 idx = static_cast<u8>(ptype);
         if (mlock_limit[idx] < mlock_used[idx] || mlock_limit[idx] - mlock_used[idx] < size) {
-            return ORBIS_KERNEL_ERROR_ENOMEM;
+            return KernelError::NoMem;
         }
         mlock_used[idx] += size;
-        return 0;
+        return KernelError::Ok;
     }
 
     void ReleaseWire(BudgetPtype ptype, u64 size) {

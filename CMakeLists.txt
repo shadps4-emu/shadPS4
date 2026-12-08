@@ -1066,6 +1066,7 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/kernel/budget.h
          src/core/kernel/dmem_map.cpp
          src/core/kernel/dmem_map.h
+         src/core/kernel/errno.h
          src/core/kernel/kernel.cpp
          src/core/kernel/kernel.h
          src/core/kernel/flexible_pool.h

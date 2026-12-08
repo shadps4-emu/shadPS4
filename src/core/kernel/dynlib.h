@@ -322,9 +322,9 @@ struct ExecImageParams {
     OrbisKernelModuleInfo info{};
 };
 
-s32 AcquirePerFileInfoObj(LibraryInfo& obj);
+KernelError AcquirePerFileInfoObj(LibraryInfo& obj);
 void ReleasePerFileInfoObj(LibraryInfo& obj);
-s32 DigestDynamic(LibraryInfo& obj);
+KernelError DigestDynamic(LibraryInfo& obj);
 
 struct SymDef;
 struct SymLook;
@@ -349,14 +349,14 @@ public:
     DynlibsInfo(const DynlibsInfo&) = delete;
     DynlibsInfo& operator=(const DynlibsInfo&) = delete;
 
-    s32 LoadNeededSharedObjects();
-    s32 LoadRelocate();
-    s32 LoadHleModule(const Libraries::HleModuleDefinition& definition, LibraryInfo*& object,
-                      u32 flags);
-    s32 BindHleModuleImports(const Libraries::HleModuleDefinition& definition);
-    s32 LoadPrx(std::string_view path, LibraryInfo*& obj, u32 flags);
+    KernelError LoadNeededSharedObjects();
+    KernelError LoadRelocate();
+    KernelError LoadHleModule(const Libraries::HleModuleDefinition& definition,
+                              LibraryInfo*& object, u32 flags);
+    KernelError BindHleModuleImports(const Libraries::HleModuleDefinition& definition);
+    KernelError LoadPrx(std::string_view path, LibraryInfo*& obj, u32 flags);
     s32 AllocHandle();
-    s32 UnloadPrx(s32 handle);
+    KernelError UnloadPrx(s32 handle);
     LibraryInfo* GetLibByAddr(VAddr address, u32 segment_flags);
     LibraryInfo* FindObjByHandle(s32 handle);
     void* Dlsym(s32 handle, std::string_view name, bool encoded = false);
@@ -364,10 +364,11 @@ public:
     void DebugDump();
     void DiscardExecObject();
     void AbortExec();
-    s32 ProcInitializeStep1(ExecImageParams& image, LibraryInfo*& object);
-    s32 ProcInitializeStep2();
+    KernelError ProcInitializeStep1(ExecImageParams& image, LibraryInfo*& object);
+    KernelError ProcInitializeStep2();
     void CopyExecutableSdkVersion();
-    s32 ProcInitializeStep3(const Libraries::HleModuleRegistry& hle_modules, VAddr& entry_addr);
+    KernelError ProcInitializeStep3(const Libraries::HleModuleRegistry& hle_modules,
+                                    VAddr& entry_addr);
 
     MemoryManager* p_vmspace;
     Common::SxLock sx_bind;
@@ -401,12 +402,13 @@ private:
     static bool ParseMangledSymbol(const LibraryInfo& obj, std::string_view name,
                                    std::string_view& nid, std::string_view& library,
                                    std::string_view& module);
-    s32 RelocateObject(LibraryInfo* root);
-    s32 ChangeRelroProtectionAll(MemoryProt protection);
-    s32 RelocateOneObject(LibraryInfo& obj, bool relocate_jmp_slots);
-    s32 RelocEntry(LibraryInfo& object, const elf_relocation& rela, u32 index,
-                   std::span<SymDef> cache = {});
-    s32 RelocJmpSlot(LibraryInfo& object, u32 index, bool from_fault, std::span<SymDef> cache = {});
+    KernelError RelocateObject(LibraryInfo* root);
+    KernelError ChangeRelroProtectionAll(MemoryProt protection);
+    KernelError RelocateOneObject(LibraryInfo& obj, bool relocate_jmp_slots);
+    KernelError RelocEntry(LibraryInfo& object, const elf_relocation& rela, u32 index,
+                           std::span<SymDef> cache = {});
+    KernelError RelocJmpSlot(LibraryInfo& object, u32 index, bool from_fault,
+                             std::span<SymDef> cache = {});
     void* DoDlsym(LibraryInfo& object, std::string_view name, bool encoded,
                   std::string_view libname = {});
     bool ResolveStub(LibraryInfo& object, u32 symbol_index, u64& address);
@@ -417,22 +419,23 @@ private:
     void UnlinkObject(LibraryInfo& obj);
     void UnloadObject(LibraryInfo& obj);
     LibraryInfo* DoLoadObject(std::string_view requested_path, std::string_view resolved_path,
-                              s32& error, bool wire = false);
+                              KernelError& error, bool wire = false);
     LibraryInfo* PreloadPrxModules(std::string_view requested_path, LibraryInfo* caller,
-                                   PreloadFlags flags, bool relative, s32& error);
-    s32 AssignStaticTls(LibraryInfo& object);
-    LibraryInfo* CreateHleModule(const Libraries::HleModuleDefinition& definition, s32& error);
-    s32 BindHleImports(const Libraries::HleModuleDefinition* definition);
-    s32 RelocNonPlt(LibraryInfo& obj);
-    s32 RelocJmpSlots(LibraryInfo& obj);
-    s32 UnlinkNonPltRelocEach(LibraryInfo& obj, LibraryInfo& root);
-    s32 UnlinkPltRelocEach(LibraryInfo& obj, LibraryInfo& root);
+                                   PreloadFlags flags, bool relative, KernelError& error);
+    KernelError AssignStaticTls(LibraryInfo& object);
+    LibraryInfo* CreateHleModule(const Libraries::HleModuleDefinition& definition,
+                                 KernelError& error);
+    KernelError BindHleImports(const Libraries::HleModuleDefinition* definition);
+    KernelError RelocNonPlt(LibraryInfo& obj);
+    KernelError RelocJmpSlots(LibraryInfo& obj);
+    KernelError UnlinkNonPltRelocEach(LibraryInfo& obj, LibraryInfo& root);
+    KernelError UnlinkPltRelocEach(LibraryInfo& obj, LibraryInfo& root);
     void UnlinkImportedSymbols(LibraryInfo& root);
     bool SymLookGlobal(SymLook& req, DoneList& done);
     SymDef SymLookDefault(SymLook& req);
     SymDef FindSymDef(LibraryInfo& obj, u32 symnum, bool in_plt, std::span<SymDef> cache = {});
-    s32 RelocateTextOrDataSegment(const LibraryInfo& obj, const void* src, VAddr dst,
-                                  size_t size) const;
+    KernelError RelocateTextOrDataSegment(const LibraryInfo& obj, const void* src, VAddr dst,
+                                          size_t size) const;
     bool ResolveLazyPlt(void* context);
     void LoadCustomModules();
 };
@@ -447,20 +450,20 @@ struct Proc {
 
 Proc& CurProc();
 
-s32 SysDynlibGetList(Proc& process, s32* handles, u64 capacity, u64* count);
-s32 SysDynlibGetList2(Proc& process, s32* handles, u64 capacity, u64* count);
-s32 SysDynlibGetProcParam(Proc& process, VAddr* address, u64* size);
-s32 SysDynlibDlsym(Proc& process, s32 handle, const char* symbol, void** address);
-s32 SysDynlibLoadPrx(Proc& process, const char* path, u32 flags, s32* handle);
-s32 SysDynlibUnloadPrx(Proc& process, s32 handle);
-s32 SysDynlibLoadHle(Proc& process, const Libraries::HleModuleDefinition& definition, s32* handle,
-                     u32 flags = 0);
-s32 SysDynlibGetObjMember(Proc& process, s32 handle, u32 member, VAddr* value);
-s32 SysDynlibGetInfo(Proc& process, s32 handle, OrbisKernelModuleInfo* info);
-s32 SysDynlibGetInfo2(Proc& process, s32 handle, OrbisKernelModuleInfo* info);
-s32 SysDynlibGetInfoEx(Proc& process, s32 handle, u32 flags, OrbisKernelModuleInfoEx* info);
-s32 SysDynlibProcessNeededAndRelocate(Proc& process);
-s32 SysDynlibDoCopyRelocations(Proc& process);
-s32 SysGetProcTypeInfo(Proc& process, void* info);
+KernelError SysDynlibGetList(Proc& process, s32* handles, u64 capacity, u64* count);
+KernelError SysDynlibGetList2(Proc& process, s32* handles, u64 capacity, u64* count);
+KernelError SysDynlibGetProcParam(Proc& process, VAddr* address, u64* size);
+KernelError SysDynlibDlsym(Proc& process, s32 handle, const char* symbol, void** address);
+KernelError SysDynlibLoadPrx(Proc& process, const char* path, u32 flags, s32* handle);
+KernelError SysDynlibUnloadPrx(Proc& process, s32 handle);
+KernelError SysDynlibLoadHle(Proc& process, const Libraries::HleModuleDefinition& definition,
+                             s32* handle, u32 flags = 0);
+KernelError SysDynlibGetObjMember(Proc& process, s32 handle, u32 member, VAddr* value);
+KernelError SysDynlibGetInfo(Proc& process, s32 handle, OrbisKernelModuleInfo* info);
+KernelError SysDynlibGetInfo2(Proc& process, s32 handle, OrbisKernelModuleInfo* info);
+KernelError SysDynlibGetInfoEx(Proc& process, s32 handle, u32 flags, OrbisKernelModuleInfoEx* info);
+KernelError SysDynlibProcessNeededAndRelocate(Proc& process);
+KernelError SysDynlibDoCopyRelocations(Proc& process);
+KernelError SysGetProcTypeInfo(Proc& process, void* info);
 
 } // namespace Core

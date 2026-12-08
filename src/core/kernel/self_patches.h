@@ -8,6 +8,7 @@
 #include <vector>
 #include "common/arch.h"
 #include "common/types.h"
+#include "core/kernel/errno.h"
 
 namespace Dwarf {
 struct EHHeaderInfo;
@@ -27,8 +28,8 @@ void SetMainImage(std::string_view name, VAddr image_base, u64 image_size);
 static constexpr u64 TrampolineSize = 8_MB;
 
 bool UseStaticPatching();
-s32 ReserveTrampoline(VAddr relocbase, u64 mapsize, VmMap& vm_map);
-s32 RegisterPatchModule(VAddr image_base, u64 mapsize, AddressSpace& address_space);
+KernelError ReserveTrampoline(VAddr relocbase, u64 mapsize, VmMap& vm_map);
+KernelError RegisterPatchModule(VAddr image_base, u64 mapsize, AddressSpace& address_space);
 void UnregisterPatchModule(VAddr image_base);
 void TrackExecutableSegment(VAddr segment_addr, u64 segment_size,
                             std::vector<std::pair<VAddr, u64>>& executable_segments);
