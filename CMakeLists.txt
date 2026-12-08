@@ -484,6 +484,8 @@ set(SYSTEM_LIBS src/core/libraries/system/commondialog.cpp
                 src/core/libraries/disc_map/disc_map.cpp
                 src/core/libraries/disc_map/disc_map.h
                 src/core/libraries/disc_map/disc_map_codes.h
+                src/core/libraries/fs_internal_for_vsh/fs_internal_for_vsh.cpp
+                src/core/libraries/fs_internal_for_vsh/fs_internal_for_vsh.h
                 src/core/libraries/ngs2/ngs2.cpp
                 src/core/libraries/ngs2/ngs2.h
                 src/core/libraries/ngs2/ngs2_error.h
@@ -992,8 +994,18 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/file_sys/devices/console_device.h
          src/core/file_sys/devices/deci_tty_device.cpp
          src/core/file_sys/devices/deci_tty_device.h
+         src/core/file_sys/devices/devact_device.cpp
+         src/core/file_sys/devices/devact_device.h
+         src/core/file_sys/devices/devctl_device.cpp
+         src/core/file_sys/devices/devctl_device.h
+         src/core/file_sys/devices/dipsw_device.cpp
+         src/core/file_sys/devices/dipsw_device.h
          src/core/file_sys/devices/dmem_device.cpp
          src/core/file_sys/devices/dmem_device.h
+         src/core/file_sys/devices/ext_storage_device.cpp
+         src/core/file_sys/devices/ext_storage_device.h
+         src/core/file_sys/devices/npdrm_device.cpp
+         src/core/file_sys/devices/npdrm_device.h
          src/core/file_sys/devices/random_device.cpp
          src/core/file_sys/devices/random_device.h
          src/core/file_sys/devices/rng_device.cpp
@@ -1002,6 +1014,8 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/file_sys/devices/urandom_device.h
          src/core/file_sys/devices/srandom_device.cpp
          src/core/file_sys/devices/srandom_device.h
+         src/core/file_sys/devices/srtc_device.cpp
+         src/core/file_sys/devices/srtc_device.h
          src/core/file_sys/devices/zero_device.cpp
          src/core/file_sys/devices/zero_device.h
          src/core/file_sys/directories/base_directory.cpp

@@ -24,6 +24,14 @@ public:
         CheckedReleaseMemory = 0x80108015,
         AvailableMemorySize = 0xc0208016,
         MemoryQuery = 0x80288012,
+        ProtectMemory = 0xc018800f,
+    };
+
+    struct ProtectMemoryArgs {
+        PAddr start;
+        u64 size;
+        s32 pid;
+        u32 prot;
     };
 
     struct GetMemoryTypeArgs {
