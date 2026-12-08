@@ -1706,7 +1706,7 @@ int PS4_SYSV_ABI sceShellCoreUtilWriteSmrHddDummyData() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI Func_1E5CA5A71FA7F028() {
+int PS4_SYSV_ABI sceShellCoreUtilNpDebugSpecialNotification() {
     LOG_ERROR(Lib_SystemService, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -2291,7 +2291,7 @@ int PS4_SYSV_ABI sceSystemServiceLaunchWebApp() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI Func_B8495C766861FDCF() {
+int PS4_SYSV_ABI sceSystemServicePushEventToWebApp() {
     LOG_ERROR(Lib_SystemService, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -2666,12 +2666,12 @@ int PS4_SYSV_ABI sceSystemServiceReenableVoiceRecognition() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI Func_6B1CDB955F0EBD65() {
+int PS4_SYSV_ABI sceSystemServiceDisableYouTubeAccountLinkNotification() {
     LOG_ERROR(Lib_SystemService, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI Func_CB5E885E225F69F0() {
+int PS4_SYSV_ABI sceSystemServiceEnableYouTubeAccountLinkNotification() {
     LOG_ERROR(Lib_SystemService, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -2681,939 +2681,581 @@ void PushSystemServiceEvent(const OrbisSystemServiceEvent& event) {
     g_event_queue.push(event);
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    ASSERT_MSG(Libraries::Kernel::sceKernelGetCompiledSdkVersion(&g_sdk_version) == 0,
-               "Failed to retrieve SDK version");
+void RegisterLib(HleModuleDefinition& module) {
+    g_sdk_version = Core::GetGuestCompiledSdkVersion();
 
-    LIB_FUNCTION("alZfRdr2RP8", "libSceAppMessaging", 1, "libSceSystemService",
-                 sceAppMessagingClearEventFlag);
-    LIB_FUNCTION("jKgAUl6cLy0", "libSceAppMessaging", 1, "libSceSystemService",
-                 sceAppMessagingReceiveMsg);
-    LIB_FUNCTION("+zuv20FsXrA", "libSceAppMessaging", 1, "libSceSystemService",
-                 sceAppMessagingSendMsg);
-    LIB_FUNCTION("HIwEvx4kf6o", "libSceAppMessaging", 1, "libSceSystemService",
-                 sceAppMessagingSendMsgToShellCore);
-    LIB_FUNCTION("5ygy1IPUh5c", "libSceAppMessaging", 1, "libSceSystemService",
-                 sceAppMessagingSendMsgToShellUI);
-    LIB_FUNCTION("hdoMbMFIDdE", "libSceAppMessaging", 1, "libSceSystemService",
-                 sceAppMessagingSetEventFlag);
-    LIB_FUNCTION("iKNXKsUtOjY", "libSceAppMessaging", 1, "libSceSystemService",
-                 sceAppMessagingTryGetEventFlag);
-    LIB_FUNCTION("ZVRXXqj1n80", "libSceAppMessaging", 1, "libSceSystemService",
-                 sceAppMessagingTryReceiveMsg);
-    LIB_FUNCTION("yOiZq+9-ZMQ", "libSceAppMessaging", 1, "libSceSystemService",
-                 Func_C8E899ABEF7F64C4);
-    LIB_FUNCTION("90unWbnI0qE", "libSceAppMessaging", 1, "libSceSystemService",
-                 Func_F74BA759B9C8D2A1);
-    LIB_FUNCTION("V350H0h35IU", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilAcquireCpuBudgetOfExtraAudioDevices);
-    LIB_FUNCTION("GmKMHwvxLlo", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilAcquireCpuBudgetOfImeForBigApp);
-    LIB_FUNCTION("mC3BKJFlbNI", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilAcquireCpuBudgetOfInGameStore);
-    LIB_FUNCTION("4dWfNKOT1sg", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilActivateCdlg);
-    LIB_FUNCTION("j72lst7BFuc", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilAddLocalProcess);
-    LIB_FUNCTION("u1JVDP28ycg", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilBlockAppSuspend);
-    LIB_FUNCTION("MxXZ-poqGNs", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilBlockingGetEventForDaemon);
-    LIB_FUNCTION("93MnzhkAAgk", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilContinueApp);
-    LIB_FUNCTION("uaqZvga3Fkg", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilCrashSyscore);
-    LIB_FUNCTION("4oofFQudfx0", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilDeactivateCdlg);
-    LIB_FUNCTION("GHUqRrCB2hM", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilDeclareReadyForSuspend);
-    LIB_FUNCTION("GkcNZBoiDcs", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilDisableSuspendNotification);
-    LIB_FUNCTION("AGnsy1zV34o", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilEnableSuspendNotification);
-    LIB_FUNCTION("UukL0EXLQls", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilFinishSpecialResume);
-    LIB_FUNCTION("vquYrvImjPg", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilForceKillApp);
-    LIB_FUNCTION("NS-XWAN9uoc", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilForceKillLocalProcess);
-    LIB_FUNCTION("i-esdF3Kz-g", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilGetApp0DirPath);
-    LIB_FUNCTION("vbMEQcz6O8g", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilGetAppCategory);
-    LIB_FUNCTION("i+1kluDITlQ", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilGetAppFocusedAppStatus);
-    LIB_FUNCTION("MVF+elex8Sw", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilGetAppId);
-    LIB_FUNCTION("Wu+zDz8VIFk", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilGetAppIdOfBigApp);
-    LIB_FUNCTION("ppWFdoDMMSs", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilGetAppIdOfMiniApp);
-    LIB_FUNCTION("oYQC9Quj6No", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilGetAppLaunchedUser);
-    LIB_FUNCTION("DxRki7T2E44", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilGetAppStatus);
-    LIB_FUNCTION("cyO5ShJxdnE", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilGetAppStatusListForShellUIReboot);
-    LIB_FUNCTION("g0wTG9KImzI", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilGetAppTitleId);
-    LIB_FUNCTION("1AQf7o8gpHc", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilGetAppType);
-    LIB_FUNCTION("7yXjWLWJFHU", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilGetCdlgExec);
-    LIB_FUNCTION("CgVdl9Sp1G0", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilGetCoredumpState);
-    LIB_FUNCTION("deCYc7iaC5Q", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilGetDbgExecutablePath);
-    LIB_FUNCTION("yUh0BIPbhVo", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilGetEventForDaemon);
-    LIB_FUNCTION("ZucoOmNsb7w", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilGetEventForShellUI);
-    LIB_FUNCTION("ojmvNKQZNUw", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilGetGpuCrashFullDumpAppStatus);
-    LIB_FUNCTION("wGobSSrBM4s", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilGetLocalProcessStatusList);
-    LIB_FUNCTION("HRXjUojlG70", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilGetParentSocket);
-    LIB_FUNCTION("kOd75qDlxBM", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilGetResultKillApp);
-    LIB_FUNCTION("LZs6hfPMnso", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilGetResultLaunchAppByTitleId);
-    LIB_FUNCTION("f-Q8Nd33FBc", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilInitialize);
-    LIB_FUNCTION("PyNH7p4LVw8", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilIsActiveCdlg);
-    LIB_FUNCTION("IGrJsPNL6n4", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilIsAppLaunched);
-    LIB_FUNCTION("teGoPWnEgd4", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilIsAppSuspended);
-    LIB_FUNCTION("iUsONHVCDbQ", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilIsCpuBudgetOfExtraAudioDevicesAvailable);
-    LIB_FUNCTION("i4tm7MB0ZK0", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilIsPs2Emu);
-    LIB_FUNCTION("Ry4u8KxkVY4", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilIsShellUiFgAndGameBgCpuMode);
-    LIB_FUNCTION("gNn+EZtm1i0", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilKickCoredumpOnlyProcMem);
-    LIB_FUNCTION("SZ2uH5Abws8", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilKillApp);
-    LIB_FUNCTION("RBlEzB--JeA", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilKillAppWithReason);
-    LIB_FUNCTION("IhlLdSAX+Jk", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilKillLocalProcess);
-    LIB_FUNCTION("+nRJUD-7qCk", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilLaunchApp);
-    LIB_FUNCTION("wwpRNgW81Cs", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilLoadExec);
-    LIB_FUNCTION("+8LJld9LIt4", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilNotifyCoredumpRequestEnd);
-    LIB_FUNCTION("HKZmLmGfkd4", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilNotifyCoredumpRequestProgress);
-    LIB_FUNCTION("-3moAnxKYkc", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilNotifyVshReady);
-    LIB_FUNCTION("P563r-eGAh4", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilRaiseException);
-    LIB_FUNCTION("CJ45DLRQOD8", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilRaiseExceptionLocalProcess);
-    LIB_FUNCTION("Qn5JIRI6ZNU", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilRegisterCdlgSharedMemoryName);
-    LIB_FUNCTION("V25-9U+YauY", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilRegisterDaemon);
-    LIB_FUNCTION("awS+eYVuXJA", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilRegisterShellUI);
-    LIB_FUNCTION("QvUYLdPhylQ", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilReleaseCpuBudgetOfExtraAudioDevices);
-    LIB_FUNCTION("1PQhPdyNCj8", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilReleaseCpuBudgetOfImeForBigApp);
-    LIB_FUNCTION("QsLhZ+8WvSM", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilReleaseCpuBudgetOfInGameStore);
-    LIB_FUNCTION("lD-k3hDhlqA", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilResumeApp);
-    LIB_FUNCTION("XaC9s-Nr2u4", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilResumeLocalProcess);
-    LIB_FUNCTION("v7DYuX0G5TQ", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilSetAppFocus);
-    LIB_FUNCTION("3mHuKF7fsd8", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilSetCdlgExec);
-    LIB_FUNCTION("X8gYbyLG1wk", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilSetControllerFocus);
-    LIB_FUNCTION("NJYAQeP3z7c", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilSetControllerFocusPermission);
-    LIB_FUNCTION("3+64z-ckBS8", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilStartKillApp);
-    LIB_FUNCTION("r07vD4SP2sc", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilStartLaunchAppByTitleId);
-    LIB_FUNCTION("Y8onQYjuvOU", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilSuspendApp);
-    LIB_FUNCTION("8vYXkdXmh-Q", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilSuspendBackgroundApp);
-    LIB_FUNCTION("rd+-SzL202E", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilSuspendLocalProcess);
-    LIB_FUNCTION("Kt1k5aBzrcE", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilSystemSuspend);
-    LIB_FUNCTION("cCod+B3EdhI", "libSceLncUtil", 1, "libSceSystemService", sceLncUtilTerminate);
-    LIB_FUNCTION("msW-hp1U0zo", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilTryBlockAppSuspend);
-    LIB_FUNCTION("iRZduYIV1hs", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilUnblockAppSuspend);
-    LIB_FUNCTION("aVRNp1nOOKY", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilUnregisterCdlgSharedMemoryName);
-    LIB_FUNCTION("BnMaW5wfnlQ", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilUnregisterDaemon);
-    LIB_FUNCTION("cqui4JUJtbY", "libSceLncUtil", 1, "libSceSystemService",
-                 sceLncUtilUnregisterShellUI);
-    LIB_FUNCTION("f-WtMqIKo20", "libSceSystemServiceActivateHevcSoft", 1, "libSceSystemService",
-                 sceSystemServiceActivateHevcSoft);
-    LIB_FUNCTION("s6ucQ90BW3g", "libSceSystemServiceActivateHevcSoft", 1, "libSceSystemService",
-                 sceSystemServiceActivateHevcSoftAbort);
-    LIB_FUNCTION("MyDvxh8+ckI", "libSceSystemServiceActivateHevcSoft", 1, "libSceSystemService",
-                 sceSystemServiceActivateHevcSoftGetStatus);
-    LIB_FUNCTION("ytMU6x1nlmU", "libSceSystemServiceActivateHevcSoft", 1, "libSceSystemService",
-                 sceSystemServiceActivateHevcSoftInit);
-    LIB_FUNCTION("djVe06YjzkI", "libSceSystemServiceActivateHevcSoft", 1, "libSceSystemService",
-                 sceSystemServiceActivateHevcSoftIsActivated);
-    LIB_FUNCTION("PNO2xlDVdzg", "libSceSystemServiceActivateHevcSoft", 1, "libSceSystemService",
-                 sceSystemServiceActivateHevcSoftStart);
-    LIB_FUNCTION("P-awBIrXrTQ", "libSceSystemServiceActivateHevcSoft", 1, "libSceSystemService",
-                 sceSystemServiceActivateHevcSoftTerm);
-    LIB_FUNCTION("5SfMtsW8h7A", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilAccessibilityZoomLock);
-    LIB_FUNCTION("Uku2JpZmoqc", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilAccessibilityZoomUnlock);
-    LIB_FUNCTION("qVBNhnqUz-4", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilAcquireBgmCpuBudget);
-    LIB_FUNCTION("TfVHoRVX2HM", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilAcquireRemotePlayCpuBudget);
-    LIB_FUNCTION("fBuukeGZ2FE", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilAcquireSharePlayCpuBudget);
-    LIB_FUNCTION("mpkohyVqCRM", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilActivateAbort);
-    LIB_FUNCTION("fkcM5YcqjV8", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilActivateGetStatus);
-    LIB_FUNCTION("x5hqKRKziYU", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilActivateInit);
-    LIB_FUNCTION("jktCMQNgyFc", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilActivateIsActivated);
-    LIB_FUNCTION("xIMClZZz50k", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilActivateRecordActivation);
-    LIB_FUNCTION("MRVnLsn-GRI", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilActivateStart);
-    LIB_FUNCTION("CZrOHqt6oCY", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilActivateStartAsync);
-    LIB_FUNCTION("ibXh+Mc4wbs", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilActivateTerm);
-    LIB_FUNCTION("wtNEh1E9ALA", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilChangeRunLevel);
-    LIB_FUNCTION("v81dfnaMfUY", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilChangeToStaffModeForIDU);
-    LIB_FUNCTION("9VDzY7m1NN8", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilCheckerAbort);
-    LIB_FUNCTION("AgYSGAQGtXs", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilCleanupCrashReport);
-    LIB_FUNCTION("l5bdg4tUTGc", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilClearAppData);
-    LIB_FUNCTION("RnY2HTwqz3A", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilClearPsnAccountInfo);
-    LIB_FUNCTION("SYSL4KtzcAU", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilCrashReportRequestCancel);
-    LIB_FUNCTION("KTCPKqvFTok", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilDeclareBeginOfExternalStorageAppMove);
-    LIB_FUNCTION("F20xA1NsG9s", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilDeclareEndOfExternalStorageAppMove);
-    LIB_FUNCTION("XlcBqhyaJyI", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilDeleteDiscInstalledTitleWorkaroundFile);
-    LIB_FUNCTION("yO7OIU45UnQ", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilDeleteDownloadedHidConfigFile);
-    LIB_FUNCTION("4SgLbJPUxNw", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilDeleteDownloadedNetEvConfigFile);
-    LIB_FUNCTION("ctTYL9lomv8", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilDeleteDownloadedTitleWorkaroundFile);
-    LIB_FUNCTION("gYXxtLzFU8Y", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilDeleteSmrHddDummyData);
-    LIB_FUNCTION("0QN4BUnzF14", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilDoFsck);
-    LIB_FUNCTION("WN1v3xYoGDw", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilDownloadHidConfigFileFromServer);
-    LIB_FUNCTION("A3wbbLmrQV4", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilDownloadNetEvConfigFileFromServer);
-    LIB_FUNCTION("5YNnX5Pfquo", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilDownloadTitleWorkaroundFileFromServer);
-    LIB_FUNCTION("9plZCCRm9x4", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilEnterPowerLockSection);
-    LIB_FUNCTION("SOmyRqRpKIM", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilExecuteCrashReport);
-    LIB_FUNCTION("+jVaKSG0nHk", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilExfatFormatExternalHdd);
-    LIB_FUNCTION("0g6-uh4JTP8", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilExitMiniApp);
-    LIB_FUNCTION("dtx5tcGFVII", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilExitMiniAppWithValue);
-    LIB_FUNCTION("F-g-G0oJegs", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilFillUpSpaceOnSmrHdd);
-    LIB_FUNCTION("UG9I-iHI-ME", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilFormatExternalHdd);
-    LIB_FUNCTION("LlFmfrkpjW0", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilFormatHddForRestore);
-    LIB_FUNCTION("FmjFl9Nvwcw", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilFreeUpSpaceOnSmrHdd);
-    LIB_FUNCTION("WISL-JH-6Ic", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetAppData);
-    LIB_FUNCTION("XGxXS135WR8", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetAppEnableTTS);
-    LIB_FUNCTION("V9b3HfN19vM", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetAppEnterButtonAssign);
-    LIB_FUNCTION("u474-bA7ul0", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetAppLaunchedParamInt);
-    LIB_FUNCTION("kyFOaxSaP0A", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetAppLaunchedParamIntByBudgetType);
-    LIB_FUNCTION("f5Z7FIeoHdw", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetAppLaunchedParamString);
-    LIB_FUNCTION("dZ3RfDzgmCY", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetAppLaunchedParamStringByBudgetType);
-    LIB_FUNCTION("ZIKGk+35UDU", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetAppLaunchTypeInfo);
-    LIB_FUNCTION("5gIVIzipgsw", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetAutoPowerDownRemainingSeconds);
-    LIB_FUNCTION("lAvSrKAjxCA", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetBasicProductShape);
-    LIB_FUNCTION("EwfSRaPlCE4", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetCheckerString);
-    LIB_FUNCTION("gAyT42nwElM", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetCheckerStringEx);
-    LIB_FUNCTION("Mg3P1Z4Xavs", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetCloudClientStatus);
-    LIB_FUNCTION("FcAheKO8u7c", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetCrashReportCoreFileSetSize);
-    LIB_FUNCTION("jCJ+gks483A", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetCrashReportFilterInfoStart);
-    LIB_FUNCTION("-ROAAenn4Xg", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetCrashReportInfoForBoot);
-    LIB_FUNCTION("V9LadIvu5Ko", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetCrashReportInfoForBootStart);
-    LIB_FUNCTION("J5OPALFNdFE", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetCrashReportInfoStart);
-    LIB_FUNCTION("368es-zmQuc", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreutilGetCrashReportProcessInformation);
-    LIB_FUNCTION("NTttBlD2Xbk", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetCrashReportResult);
-    LIB_FUNCTION("4YQ-w9Xwn7s", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetCrashReportStatus);
-    LIB_FUNCTION("L6R0jU7yTTQ", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetCrashReportUploadStatus);
-    LIB_FUNCTION("oINHTqU1qvY", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetDeviceIndexBehavior);
-    LIB_FUNCTION("vPxKoc5MyxQ", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetDeviceIndexBehaviorWithTimeout);
-    LIB_FUNCTION("rkV5b-p490g", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetEffectiveTotalSizeOfUserPartition);
-    LIB_FUNCTION("guf+xcMoCas", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetFreeSizeOfAvContentsTmp);
-    LIB_FUNCTION("ZbY5LxmH6uA", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetFreeSizeOfUserPartition);
-    LIB_FUNCTION("1qbUFXlBXFw", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetFsckProgress);
-    LIB_FUNCTION("-g0pBZ2JdAc", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetGameLiveStreamingStatus);
-    LIB_FUNCTION("g8T4x0GD9Wo", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetGnmCompositorOnScreenProfilerFlag);
-    LIB_FUNCTION("beQ90Sx6c8g", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetGpuLoadEmulationMode);
-    LIB_FUNCTION("ns8HVzVqaNo", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetGpuLoadEmulationModeByAppId);
-    LIB_FUNCTION("kn3vBOTg-ok", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetHidConfigFileInfoString);
-    LIB_FUNCTION("97L0D3+iBDE", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetHidConfigFileString);
-    LIB_FUNCTION("NZWLG-imDlU", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetHidConfigName);
-    LIB_FUNCTION("RM1Xb5Hcq4w", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetHidConfigNum);
-    LIB_FUNCTION("93trbeNjx7c", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetIDUMode);
-    LIB_FUNCTION("Ac3I81u9ky4", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetImposeMenuFlagForPs2Emu);
-    LIB_FUNCTION("39lewWn5+G0", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetManifestFileStatus);
-    LIB_FUNCTION("kuErIHXWIpc", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetNeedSizeOfAppContent);
-    LIB_FUNCTION("wFvgq-KXT0Q", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetNetEvConfigFileInfoString);
-    LIB_FUNCTION("m5OsHQx9Ni4", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetOptimizationStatus);
-    LIB_FUNCTION("qEUJBsB7yMk", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetOutOfVrPlayZoneWarning);
-    LIB_FUNCTION("lgbdvT36kTE", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetPapcGamePcl);
-    LIB_FUNCTION("bTmtBchzFps", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetPbtcUserInfoList);
-    LIB_FUNCTION("lXlP+jhO8QI", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetPlatformPrivacyDefinitionEventData);
-    LIB_FUNCTION("CKTyfq2tb7k", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetPlatformPrivacySetting);
-    LIB_FUNCTION("VxWJ7DUrEIQ", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetProgressOfFormatExternalHdd);
-    LIB_FUNCTION("3M1tCF9VfoE", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetProgressOfFsck);
-    LIB_FUNCTION("x6STXhIEG0M", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetPsnAccountInfo);
-    LIB_FUNCTION("1G3xnMBZpYI", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetPsStoreIconLayout);
-    LIB_FUNCTION("zS6ZPLgQJcA", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetPsStoreIconState);
-    LIB_FUNCTION("9coQ7gTfwhA", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetRegion);
-    LIB_FUNCTION("ai7LcBcf6Rs", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetRemotePlayStatus);
-    LIB_FUNCTION("HeZzL2xbRJY", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetRunLevel);
-    LIB_FUNCTION("L5mESo+Iq+k", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetSharePlayStatus);
-    LIB_FUNCTION("hQClZK9mdkk", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetShellUIVMStats);
-    LIB_FUNCTION("fRurGDbUulc", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetSmrHddInfoString);
-    LIB_FUNCTION("nG+HNBwQ4sw", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetSocialScreenStatus);
-    LIB_FUNCTION("WH6O4hriE-0", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetSplashScreenState);
-    LIB_FUNCTION("PPQxiE4lbyY", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetSupportSiteURL);
-    LIB_FUNCTION("9i+R1rj6Trk", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetSuspendConfirmationDialogFlag);
-    LIB_FUNCTION("WKxOVIkISxA", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetSystemBGState);
-    LIB_FUNCTION("W5HtGRCZ1iE", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetSystemBGWaveColor);
-    LIB_FUNCTION("D-6S9JHI6A0", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetSystemBGWaveState);
-    LIB_FUNCTION("ZGbkd2hWhJU", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetTitleWorkaroundFileInfoString);
-    LIB_FUNCTION("vq8ubGb2XjQ", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetTitleWorkaroundFileString);
-    LIB_FUNCTION("fORZmlh1TQo", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetUIStatus);
-    LIB_FUNCTION("E4I7uCoWbkM", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetUserFocus);
-    LIB_FUNCTION("plK52OfeEIc", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetUserIdOfMorpheusUser);
-    LIB_FUNCTION("VbEHW7RrJ+w", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGetVersionNumberOfCameraCalibrationData);
-    LIB_FUNCTION("0y01ndm0BA8", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilGoBackToKratosCurrentSessionGame);
-    LIB_FUNCTION("oh68H-4hEAE", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilHideBlocksFromUser);
-    LIB_FUNCTION("DviyPC-JJ1k", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilIncrementVersionNumberOfCameraCalibrationData);
-    LIB_FUNCTION("2b-b5AouLv4", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilIsAccessibilityZoomLocked);
-    LIB_FUNCTION("soq7GTbVMkw", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilIsBgmCpuBudgetAcquired);
-    LIB_FUNCTION("vYHJtZyhhEI", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilIsBgmCpuBudgetAvailable);
-    LIB_FUNCTION("-Lpr5gHkHkc", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilIsBgmPlaying);
-    LIB_FUNCTION("mpeGML7ulA8", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilIsExternalStorageAppMoveInProgress);
-    LIB_FUNCTION("PGsAGnnRstY", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilIsEyeToEyeDistanceAdjusted);
-    LIB_FUNCTION("KyQY2KfMxKw", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilIsGameLiveStreamingOnAir);
-    LIB_FUNCTION("izo3BrmWZDM", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilIsImposeScreenOverlaid);
-    LIB_FUNCTION("wCbG33VsbqQ", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilIsInSystemSuspendBlackList);
-    LIB_FUNCTION("mTZxVC3pebc", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilIsInternalKratosUser);
-    LIB_FUNCTION("44PCVgTBBCw", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilIsKilledOrSuspendedByLogout);
-    LIB_FUNCTION("KH0InA0uStg", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilIsNeededCrashReport);
-    LIB_FUNCTION("3JNHzrEDnrk", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilIsPowerSaveAlertRequested);
-    LIB_FUNCTION("CWcxjT6X+1c", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilIsRemotePlayCpuBudgetAcquired);
-    LIB_FUNCTION("WIEUJ61AwvU", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilIsScreenSaverOn);
-    LIB_FUNCTION("gWMlFq4N9Lw", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilIsSharePlayCpuBudgetAcquired);
-    LIB_FUNCTION("GEZ9sIz3wuM", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilIsShowCrashReport);
-    LIB_FUNCTION("vzWoetyaUuA", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilIsTemperatureDanger);
-    LIB_FUNCTION("4dsNPwVODKM", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilIsTitleWorkaroundEnabled);
-    LIB_FUNCTION("IHHSdVBTwBc", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilIsUsbMassStorageMounted);
-    LIB_FUNCTION("GYUk4t27Myw", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilLaunchByUri);
-    LIB_FUNCTION("nENvUAsAKdY", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilLeavePowerLockSection);
-    LIB_FUNCTION("2rOYe6lVCVQ", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilLog);
-    LIB_FUNCTION("-Sp1aaqI1SQ", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilMakeManifestFile);
-    LIB_FUNCTION("aCkM+OaGv3g", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilMountAppRight);
-    LIB_FUNCTION("juqlPZWkJGc", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilMountDownloadDataForShellUI);
-    LIB_FUNCTION("qNe8uNe3EpQ", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilMountHddForBackup);
-    LIB_FUNCTION("bRCLw49N4hE", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilMountHddForRestore);
-    LIB_FUNCTION("1e7CmFlJveU", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilNavigateToAnotherApp);
-    LIB_FUNCTION("n9xRQPtUP0g", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilNavigateToGoHome);
-    LIB_FUNCTION("Mi9-CweviUo", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilNavigateToLaunchedApp);
-    LIB_FUNCTION("V-5cjs+9kI0", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilNotificationCancelForIDU);
-    LIB_FUNCTION("VQRWOxYGays", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilNotificationRequestedForIDU);
-    LIB_FUNCTION("roUQwCYYegE", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilNotifyBgmCoreTermination);
-    LIB_FUNCTION("4CzZUVleMcE", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilNotifyFarsightUIDone);
-    LIB_FUNCTION("awBTm0vNaos", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilNotifyFsReadError);
-    LIB_FUNCTION("dk-PIxWMp8k", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilNotifyPsnAccountInfoReceived);
-    LIB_FUNCTION("IldAc7Eq5-c", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilNotifyYouTubeAccountLinkStatusChanged);
-    LIB_FUNCTION("Tgs5zOUfQSc", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilPfAuthClientConsoleTokenClearCache);
-    LIB_FUNCTION("pb2XPMV5beI", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilPostActivityForPsNow);
-    LIB_FUNCTION("-hrMXdpZuDU", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilPostErrorLog);
-    LIB_FUNCTION("fCeSFo0IM-w", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilPostLaunchConfirmResult);
-    LIB_FUNCTION("cZCJTMamDOE", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilPostPsmEventToShellUI);
-    LIB_FUNCTION("PGHjjtZxKvs", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilPreNotifyOfGameLiveStreaming);
-    LIB_FUNCTION("K-QFvDXYSbg", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilPreNotifyOfRemotePlay);
-    LIB_FUNCTION("HBA-tCWUXP8", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilPreNotifyOfSharePlay);
-    LIB_FUNCTION("EFhM9SF2aSQ", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilReleaseBgmCpuBudget);
-    LIB_FUNCTION("cfJZThTSxQ0", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilReleaseRemotePlayCpuBudget);
-    LIB_FUNCTION("jKnwOdgck5g", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilReleaseSharePlayCpuBudget);
-    LIB_FUNCTION("yO-ekZ5toaQ", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilReportSessionErrorToGaikaiController);
-    LIB_FUNCTION("lF96Sr8Jf0s", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilReportUnexpectedFatalErrorToSystemTelemetry);
-    LIB_FUNCTION("-yYPJb0ejO8", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilRequestCameraCalibration);
-    LIB_FUNCTION("8+CmlQdq7u8", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilRequestEjectDevice);
-    LIB_FUNCTION("+2paAsKqXOQ", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilRequestRebootApp);
-    LIB_FUNCTION("7JgSJnaByIs", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilRequestShutdown);
-    LIB_FUNCTION("IzQN+F5q3wg", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilResetAutoPowerDownTimer);
-    LIB_FUNCTION("7yUQmZWoqVg", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilResetBgdcConfig);
-    LIB_FUNCTION("xKSgaSVX1io", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetAppData);
-    LIB_FUNCTION("dS1+1D1LRHs", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetBgmProhibition);
-    LIB_FUNCTION("l96YlUEtMPk", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetDeviceIndexBehavior);
-    LIB_FUNCTION("bC8vo608P2E", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetGameLiveStreamingOnAirFlag);
-    LIB_FUNCTION("K33+EwitWlo", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetGameLiveStreamingStatus);
-    LIB_FUNCTION("m65uKv7IAkI", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetGnmCompositorOnScreenProfilerFlag);
-    LIB_FUNCTION("MeboioVomns", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetGpuLoadEmulationMode);
-    LIB_FUNCTION("zd4oVXWGD2Y", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetGpuLoadEmulationModeByAppId);
-    LIB_FUNCTION("4Pd0g-lGEM0", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetIDUMode);
-    LIB_FUNCTION("TJp3kdSGsIw", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetImposeStatusFlag);
-    LIB_FUNCTION("qtjjorW1V94", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetPsStoreIconLayout);
-    LIB_FUNCTION("g787tMBA1TE", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetPsStoreIconState);
-    LIB_FUNCTION("jqj5vbglbZU", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetRemotePlayStatus);
-    LIB_FUNCTION("l22TAIbbtFw", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetSharePlayStatus);
-    LIB_FUNCTION("IWSCO20RwIY", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetSkipUpdateCheck);
-    LIB_FUNCTION("nA5rRwLrgIU", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetSocialScreenStatus);
-    LIB_FUNCTION("2Pms7iCE-Fo", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetSplashScreenState);
-    LIB_FUNCTION("kfyuElAEnis", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetSystemBGState);
-    LIB_FUNCTION("Ujz25JX-jPM", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetSystemBGWaveColor);
-    LIB_FUNCTION("GB19cfR-Tis", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetSystemBGWaveState);
-    LIB_FUNCTION("atiUTsTFJ3k", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetUIStatus);
-    LIB_FUNCTION("-9djWj1NU4E", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSetUserFocus);
-    LIB_FUNCTION("lW+8pdTQMmg", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilShowCriticalErrorDialog);
-    LIB_FUNCTION("0ptZiu0jBJs", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilShowErrorDialog);
-    LIB_FUNCTION("chZFHnGa9x4", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilShowErrorDialogWithFormatArgs);
-    LIB_FUNCTION("yxiUUPJoyYI", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilShowErrorDialogWithParam);
-    LIB_FUNCTION("GjOxjIVZA1Y", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilShowPsUnderLockIndicator);
-    LIB_FUNCTION("R013D1VIETQ", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilSignalUserInput);
-    LIB_FUNCTION("nu542EmGFD4", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilStartOptimization);
-    LIB_FUNCTION("HhBo--ix7Lg", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilStartPsNowGame);
-    LIB_FUNCTION("kozqEeuRwrk", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilStopOptimization);
-    LIB_FUNCTION("9dvVBukqOsw", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilStopPsNowGame);
-    LIB_FUNCTION("dbwyzALlKOQ", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilTestBusTransferSpeed);
-    LIB_FUNCTION("DWVv0MlE1sw", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilTickHeartBeat);
-    LIB_FUNCTION("VxRZE4CZQw8", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilTriggerPapcRecalculation);
-    LIB_FUNCTION("CSl1MAdUbYs", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilTriggerPapcUpdate);
-    LIB_FUNCTION("lcp9E77DAB4", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilTurnOffScreenSaver);
-    LIB_FUNCTION("T9xeifEUF3w", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilUnmountAppRight);
-    LIB_FUNCTION("qqL5VYwFLgo", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilUnmountDownloadDataForShellUI);
-    LIB_FUNCTION("YvCj4cb1-jU", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilUnmountHddForBackup);
-    LIB_FUNCTION("oeyHRt5PP+Q", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilUnmountHddForRestore);
-    LIB_FUNCTION("JTctYix8NXU", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 sceShellCoreUtilWriteSmrHddDummyData);
-    LIB_FUNCTION("Hlylpx+n8Cg", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 Func_1E5CA5A71FA7F028);
-    LIB_FUNCTION("bUNkT3XDg0Y", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 Func_6D43644F75C38346);
-    LIB_FUNCTION("c5+4Scso9EU", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 Func_739FB849CB28F445);
-    LIB_FUNCTION("sgYo-zXHQRE", "libSceShellCoreUtil", 1, "libSceSystemService",
-                 Func_B20628FF35C74111);
-    LIB_FUNCTION("jPKapVQLX70", "libSceSystemService_jvm", 1, "libSceSystemService",
-                 sceSystemServiceAddLocalProcessForJvm);
-    LIB_FUNCTION("zqjkZ5VKFSg", "libSceSystemService_jvm", 1, "libSceSystemService",
-                 sceSystemServiceGetParentSocketForJvm);
-    LIB_FUNCTION("2TJ5KzC73gY", "libSceSystemService_jvm", 1, "libSceSystemService",
-                 sceSystemServiceKillLocalProcessForJvm);
-    LIB_FUNCTION("0z7srulNt7U", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceAcquireFb0);
-    LIB_FUNCTION("0cl8SuwosPQ", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceAddLocalProcess);
-    LIB_FUNCTION("cltshBrDLC0", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceAddLocalProcessForPsmKit);
-    LIB_FUNCTION("FI+VqGdttvI", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceChangeAcpClock);
-    LIB_FUNCTION("ec72vt3WEQo", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceChangeCpuClock);
-    LIB_FUNCTION("Z5RgV4Chwxg", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceChangeGpuClock);
-    LIB_FUNCTION("LFo00RWzqRU", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceChangeMemoryClock);
-    LIB_FUNCTION("MyBXslDE+2o", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceChangeMemoryClockToBaseMode);
-    LIB_FUNCTION("qv+X8gozqF4", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceChangeMemoryClockToDefault);
-    LIB_FUNCTION("fOsE5pTieqY", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceChangeMemoryClockToMultiMediaMode);
-    LIB_FUNCTION("5MLppFJZyX4", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceChangeNumberOfGpuCu);
-    LIB_FUNCTION("lgTlIAEJ33M", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceChangeSamuClock);
-    LIB_FUNCTION("BQUi7AW+2tQ", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceChangeUvdClock);
-    LIB_FUNCTION("fzguXBQzNvI", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceChangeVceClock);
-    LIB_FUNCTION("x1UB9bwDSOw", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceDisableMusicPlayer);
-    LIB_FUNCTION("Mr1IgQaRff0", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceDisablePersonalEyeToEyeDistanceSetting);
-    LIB_FUNCTION("PQ+SjXAg3EM", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceDisableSuspendConfirmationDialog);
-    LIB_FUNCTION("O3irWUQ2s-g", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceEnablePersonalEyeToEyeDistanceSetting);
-    LIB_FUNCTION("Rn32O5PDlmo", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceEnableSuspendConfirmationDialog);
-    LIB_FUNCTION("xjE7xLfrLUk", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceGetAppFocusedAppStatus);
-    LIB_FUNCTION("f4oDTxAJCHE", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceGetAppIdOfBigApp);
-    LIB_FUNCTION("BBSmGrxok5o", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceGetAppIdOfMiniApp);
-    LIB_FUNCTION("t5ShV0jWEFE", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceGetAppStatus);
-    LIB_FUNCTION("YLbhAXS20C0", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceGetAppType);
-    LIB_FUNCTION("1n37q1Bvc5Y", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceGetDisplaySafeAreaInfo);
-    LIB_FUNCTION("JFg3az5ITN4", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceGetEventForDaemon);
-    LIB_FUNCTION("4imyVMxX5-8", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceGetGpuLoadEmulationMode);
-    LIB_FUNCTION("mPpPxv5CZt4", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceGetHdrToneMapLuminance);
-    LIB_FUNCTION("ZNIuJjqdtgI", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceGetLocalProcessStatusList);
-    LIB_FUNCTION("UMIlrOlGNQU", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceGetParentSocket);
-    LIB_FUNCTION("4ZYuSI8i2aM", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceGetParentSocketForPsmKit);
-    LIB_FUNCTION("gbUBqHCEgAI", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceGetPSButtonEvent);
-    LIB_FUNCTION("jA629PcMCKU", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceGetRenderingMode);
-    LIB_FUNCTION("rPo6tV8D9bM", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceGetStatus);
-    LIB_FUNCTION("VrvpoJEoSSU", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceGetTitleWorkaroundInfo);
-    LIB_FUNCTION("s4OcLqLsKn0", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceGetVersionNumberOfCameraCalibrationData);
-    LIB_FUNCTION("Vo5V8KAwCmk", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceHideSplashScreen);
-    LIB_FUNCTION("d-15YTCUMVU", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceIsAppSuspended);
-    LIB_FUNCTION("SYqaqLuQU6w", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceIsBgmPlaying);
-    LIB_FUNCTION("O4x1B7aXRYE", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceIsEyeToEyeDistanceAdjusted);
-    LIB_FUNCTION("bMDbofWFNfQ", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceIsScreenSaverOn);
-    LIB_FUNCTION("KQFyDkgAjVs", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceIsShellUiFgAndGameBgCpuMode);
-    LIB_FUNCTION("N4RkyJh7FtA", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceKillApp);
-    LIB_FUNCTION("6jpZY0WUwLM", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceKillLocalProcess);
-    LIB_FUNCTION("7cTc7seJLfQ", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceKillLocalProcessForPsmKit);
-    LIB_FUNCTION("l4FB3wNa-Ac", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceLaunchApp);
-    LIB_FUNCTION("wX9wVFaegaM", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceLaunchEventDetails);
-    LIB_FUNCTION("G5AwzWnHxks", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceLaunchTournamentList);
-    LIB_FUNCTION("wIc92b0x6hk", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceLaunchTournamentsTeamProfile);
-    LIB_FUNCTION("-+3hY+y8bNo", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceLaunchWebBrowser);
-    LIB_FUNCTION("JoBqSQt1yyA", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceLoadExec);
-    LIB_FUNCTION("9ScDVErRRgw", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceNavigateToAnotherApp);
-    LIB_FUNCTION("e4E3MIEAS2A", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceNavigateToGoBack);
-    LIB_FUNCTION("ZeubLhPDitw", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceNavigateToGoBackWithValue);
-    LIB_FUNCTION("x2-o9eBw3ZU", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceNavigateToGoHome);
-    LIB_FUNCTION("fZo48un7LK4", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceParamGetInt);
-    LIB_FUNCTION("SsC-m-S9JTA", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceParamGetString);
-    LIB_FUNCTION("XbbJC3E+L5M", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServicePowerTick);
-    LIB_FUNCTION("2xenlv7M-UU", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceRaiseExceptionLocalProcess);
-    LIB_FUNCTION("656LMQSrg6U", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceReceiveEvent);
-    LIB_FUNCTION("9kPCz7Or+1Y", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceReenableMusicPlayer);
-    LIB_FUNCTION("Pi3K47Xw0ss", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceRegisterDaemon);
-    LIB_FUNCTION("Oms065qIClY", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceReleaseFb0);
-    LIB_FUNCTION("3s8cHiCBKBE", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceReportAbnormalTermination);
-    LIB_FUNCTION("3ZFpzcRqYsk", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceRequestCameraCalibration);
-    LIB_FUNCTION("P71fvnHyFTQ", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceRequestToChangeRenderingMode);
-    LIB_FUNCTION("tMuzuZcUIcA", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceResumeLocalProcess);
-    LIB_FUNCTION("DNE77sfNw5Y", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceSetControllerFocusPermission);
-    LIB_FUNCTION("eLWnPuja+Y8", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceSetGpuLoadEmulationMode);
-    LIB_FUNCTION("Xn-eH9-Fu60", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceSetOutOfVrPlayAreaFlag);
-    LIB_FUNCTION("sgRPNJjrWjg", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceSetOutOfVrPlayZoneWarning);
-    LIB_FUNCTION("w9wlKcHrmm8", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceShowControllerSettings);
-    LIB_FUNCTION("tPfQU2pD4-M", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceShowDisplaySafeAreaSettings);
-    LIB_FUNCTION("f8eZvJ8hV6o", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceShowEyeToEyeDistanceSetting);
-    LIB_FUNCTION("vY1-RZtvvbk", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceSuspendBackgroundApp);
-    LIB_FUNCTION("kTiAx7e2zU4", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceSuspendLocalProcess);
-    LIB_FUNCTION("zlXqkzPY-ds", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceTickVideoPlayback);
-    LIB_FUNCTION("vOhqz-IMiW4", "libSceSystemService", 1, "libSceSystemService",
-                 sceSystemServiceTurnOffScreenSaver);
-    LIB_FUNCTION("kDGjRMtUDxo", "libSceSystemService", 1, "libSceSystemService",
-                 Func_9031A344CB540F1A);
-    LIB_FUNCTION("qdTPJWjquDc", "libSceSystemService", 1, "libSceSystemService",
-                 Func_A9D4CF2568EAB837);
-    LIB_FUNCTION("f34qn7XA3QE", "libSceSystemServiceWebApp", 1, "libSceSystemService",
-                 sceSystemServiceLaunchWebApp);
-    LIB_FUNCTION("uElcdmhh-c8", "libSceSystemServiceWebApp", 1, "libSceSystemService",
-                 Func_B8495C766861FDCF);
-    LIB_FUNCTION("0TDfP7R4fiQ", "libSceSystemServiceDbg", 1, "libSceSystemService",
-                 sceSystemServiceGetDbgExecutablePath);
-    LIB_FUNCTION("+2uXfrrQCyk", "libSceSystemServiceActivateHevc", 1, "libSceSystemService",
-                 sceSystemServiceActivateHevc);
-    LIB_FUNCTION("VXA8STT529w", "libSceSystemServiceActivateHevc", 1, "libSceSystemService",
-                 sceSystemServiceActivateHevcAbort);
-    LIB_FUNCTION("-9LzYPdangA", "libSceSystemServiceActivateHevc", 1, "libSceSystemService",
-                 sceSystemServiceActivateHevcGetStatus);
-    LIB_FUNCTION("BgjPgbXKYjE", "libSceSystemServiceActivateHevc", 1, "libSceSystemService",
-                 sceSystemServiceActivateHevcInit);
-    LIB_FUNCTION("2HHfdrT+rnQ", "libSceSystemServiceActivateHevc", 1, "libSceSystemService",
-                 sceSystemServiceActivateHevcIsActivated);
-    LIB_FUNCTION("E9FdusyklCA", "libSceSystemServiceActivateHevc", 1, "libSceSystemService",
-                 sceSystemServiceActivateHevcStart);
-    LIB_FUNCTION("tImUgGSSHpc", "libSceSystemServiceActivateHevc", 1, "libSceSystemService",
-                 sceSystemServiceActivateHevcTerm);
-    LIB_FUNCTION("F-nn3DvNKww", "libSceSystemServiceActivateMpeg2", 1, "libSceSystemService",
-                 sceSystemServiceActivateMpeg2Abort);
-    LIB_FUNCTION("W-U8F5o2SHg", "libSceSystemServiceActivateMpeg2", 1, "libSceSystemService",
-                 sceSystemServiceActivateMpeg2GetStatus);
-    LIB_FUNCTION("PkRTWNBI4IQ", "libSceSystemServiceActivateMpeg2", 1, "libSceSystemService",
-                 sceSystemServiceActivateMpeg2Init);
-    LIB_FUNCTION("aVZb961bWBU", "libSceSystemServiceActivateMpeg2", 1, "libSceSystemService",
-                 sceSystemServiceActivateMpeg2IsActivated);
-    LIB_FUNCTION("-7zMNJ1Ap1c", "libSceSystemServiceActivateMpeg2", 1, "libSceSystemService",
-                 sceSystemServiceActivateMpeg2Start);
-    LIB_FUNCTION("JjIspXDbL6o", "libSceSystemServiceActivateMpeg2", 1, "libSceSystemService",
-                 sceSystemServiceActivateMpeg2Term);
-    LIB_FUNCTION("eBFzDYThras", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrCancelShutdownTimer);
-    LIB_FUNCTION("Ap5dJ0zHRVY", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrEnterMediaPlaybackMode);
-    LIB_FUNCTION("Laac0S4FuhE", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrEnterStandby);
-    LIB_FUNCTION("rSquvOtwQmk", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrExtendShutdownTimer);
-    LIB_FUNCTION("FzjISMWw5Xg", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrExtendShutdownTimerForPostAutoUpdateProcess);
-    LIB_FUNCTION("ze0ky5Q1yE8", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrGetCurrentState);
-    LIB_FUNCTION("wlxvESTUplk", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrGetTriggerCode);
-    LIB_FUNCTION("cmjuYpVujQs", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrIsBdDriveReady);
-    LIB_FUNCTION("texLPLDXDso", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrIsGpuPerformanceNormal);
-    LIB_FUNCTION("asLBe0esmIY", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrIsShellUIShutdownInProgress);
-    LIB_FUNCTION("j3IrOCL+DmM", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrIsStandbyModeEnabled);
-    LIB_FUNCTION("88y5DztlXBE", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrLeaveMediaPlaybackMode);
-    LIB_FUNCTION("H2f6ZwIqLJg", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrNotifySystemSuspendResumeProgress);
-    LIB_FUNCTION("uR1wFHXX1XQ", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrReboot);
-    LIB_FUNCTION("gPx1b36zyMY", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrSendCecOneTouchPlayCommand);
-    LIB_FUNCTION("PcJ5DLzZXSs", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrStartRebootTimer);
-    LIB_FUNCTION("7qf7mhzOQPo", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrStartShutdownTimer);
-    LIB_FUNCTION("ZwhQSHTqGpE", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrStartStadbyTimer);
-    LIB_FUNCTION("YWftBq50hcA", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrStartVshAutoUpdateTimer);
-    LIB_FUNCTION("ypl-BoZZKOM", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrTickMusicPlayback);
-    LIB_FUNCTION("GvqPsPX4EUI", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrTickPartyChat);
-    LIB_FUNCTION("gK3EX6ZKtKc", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrTurnOff);
-    LIB_FUNCTION("U1dZXAjkBVo", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrVshAutoUpdate);
-    LIB_FUNCTION("geg26leOsvw", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrWaitVshAutoUpdateVerifyDone);
-    LIB_FUNCTION("6gtqLPVTdJY", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 sceSystemStateMgrWakeUp);
-    LIB_FUNCTION("ifJiF5witJ4", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 Func_89F262179C22B49E);
-    LIB_FUNCTION("rIqPq0oWlrg", "libSceSystemStateMgr", 1, "libSceSystemService",
-                 Func_AC8A8FAB4A1696B8);
-    LIB_FUNCTION("rTa0Vp-4nKA", "libSceSystemServiceAppLaunchLink", 1, "libSceSystemService",
-                 sceSystemServiceInvokeAppLaunchLink);
-    LIB_FUNCTION("uhD7g7zXIQo", "libSceSystemServiceClosedCaption", 1, "libSceSystemService",
-                 sceSystemServiceShowClosedCaptionAdvancedSettings);
-    LIB_FUNCTION("5W6LurzMZaY", "libSceSystemServiceClosedCaption", 1, "libSceSystemService",
-                 sceSystemServiceShowClosedCaptionSettings);
-    LIB_FUNCTION("Mr1IgQaRff0", "libSceSystemServiceEyeToEyeDistance", 1, "libSceSystemService",
-                 sceSystemServiceDisablePersonalEyeToEyeDistanceSetting);
-    LIB_FUNCTION("O3irWUQ2s-g", "libSceSystemServiceEyeToEyeDistance", 1, "libSceSystemService",
-                 sceSystemServiceEnablePersonalEyeToEyeDistanceSetting);
-    LIB_FUNCTION("nT-7-iG55M8", "libSceSystemServicePowerSaveLevel", 1, "libSceSystemService",
-                 sceSystemServiceSetPowerSaveLevel);
-    LIB_FUNCTION("gD4wh2+nuuU", "libSceSystemServiceForShellCoreOnly", 1, "libSceSystemService",
-                 sceSystemServiceInitializeForShellCore);
-    LIB_FUNCTION("fBGD-HNimSk", "libSceSystemServicePadspkRouting", 1, "libSceSystemService",
-                 Func_7C1183FC73629929);
-    LIB_FUNCTION("45QrFvUkrjg", "libSceSystemServicePartyVoice", 1, "libSceSystemService",
-                 sceSystemServiceDisablePartyVoice);
-    LIB_FUNCTION("hU3bSlF2OKs", "libSceSystemServicePartyVoice", 1, "libSceSystemService",
-                 sceSystemServiceReenablePartyVoice);
-    LIB_FUNCTION("5u2WeL-PR2w", "libSceSystemServicePlatformPrivacy", 1, "libSceSystemService",
-                 sceSystemServiceGetPlatformPrivacyDefinitionData);
-    LIB_FUNCTION("t5K+IeMVD1Q", "libSceSystemServicePlatformPrivacy", 1, "libSceSystemService",
-                 sceSystemServiceGetPlatformPrivacyDefinitionVersion);
-    LIB_FUNCTION("hvoLYhc4cq0", "libSceSystemServicePlatformPrivacy", 1, "libSceSystemService",
-                 sceSystemServiceGetPlatformPrivacySetting);
-    LIB_FUNCTION("EqcPA3ugRP8", "libSceSystemServiceSuspend", 1, "libSceSystemService",
-                 sceSystemServiceDeclareReadyForSuspend);
-    LIB_FUNCTION("Mi0qwCb+rvo", "libSceSystemServiceSuspend", 1, "libSceSystemService",
-                 sceSystemServiceDisableSuspendNotification);
-    LIB_FUNCTION("a5Kjjq6HgcU", "libSceSystemServiceSuspend", 1, "libSceSystemService",
-                 sceSystemServiceEnableSuspendNotification);
-    LIB_FUNCTION("d4imyunHryo", "libSceSystemServicePowerControl", 1, "libSceSystemService",
-                 sceSystemServiceRequestPowerOff);
-    LIB_FUNCTION("oEJqGsNtFIw", "libSceSystemServicePowerControl", 1, "libSceSystemService",
-                 sceSystemServiceRequestReboot);
-    LIB_FUNCTION("tIdXUhSLyOU", "libSceSystemServicePs2Emu", 1, "libSceSystemService",
-                 sceSystemServiceAddLocalProcessForPs2Emu);
-    LIB_FUNCTION("qhPJ1EfqLjQ", "libSceSystemServicePs2Emu", 1, "libSceSystemService",
-                 sceSystemServiceGetParentSocketForPs2Emu);
-    LIB_FUNCTION("fKqJTnoZ8C8", "libSceSystemServicePs2Emu", 1, "libSceSystemService",
-                 sceSystemServiceKillLocalProcessForPs2Emu);
-    LIB_FUNCTION("YtDk7X3FF08", "libSceSystemServicePs2Emu", 1, "libSceSystemService",
-                 sceSystemServiceShowImposeMenuForPs2Emu);
-    LIB_FUNCTION("DILuzcvXjGQ", "libSceSystemServiceVideoToken", 1, "libSceSystemService",
-                 sceSystemServiceSaveVideoToken);
-    LIB_FUNCTION("cltshBrDLC0", "libSceSystemServicePsmKit", 1, "libSceSystemService",
-                 sceSystemServiceAddLocalProcessForPsmKit);
-    LIB_FUNCTION("4ZYuSI8i2aM", "libSceSystemServicePsmKit", 1, "libSceSystemService",
-                 sceSystemServiceGetParentSocketForPsmKit);
-    LIB_FUNCTION("7cTc7seJLfQ", "libSceSystemServicePsmKit", 1, "libSceSystemService",
-                 sceSystemServiceKillLocalProcessForPsmKit);
-    LIB_FUNCTION("Zj5FGJQPFxs", "libSceSystemServiceStore", 1, "libSceSystemService",
-                 sceSystemServiceLaunchStore);
-    LIB_FUNCTION("3nn7rnOdt1g", "libSceSystemServiceTelemetry", 1, "libSceSystemService",
-                 sceSystemServiceTelemetrySetData);
-    LIB_FUNCTION("G5AwzWnHxks", "libSceSystemServiceTournamentMlg", 1, "libSceSystemService",
-                 sceSystemServiceLaunchTournamentList);
-    LIB_FUNCTION("xn-HgPW29x4", "libSceSystemServiceTournamentMlg", 1, "libSceSystemService",
-                 Func_C67FC780F5B6F71E);
-    LIB_FUNCTION("YNoDjc1BPJI", "libSceSystemServiceUdsApp", 1, "libSceSystemService",
-                 sceSystemServiceLaunchUdsApp);
-    LIB_FUNCTION("AmTvo3RT5ss", "libSceSystemServiceVideoServiceWebApp", 1, "libSceSystemService",
-                 sceSystemServiceLoadExecVideoServiceWebApp);
-    LIB_FUNCTION("d3OnoKtNjGg", "libSceSystemServiceVoiceRecognition", 1, "libSceSystemService",
-                 sceSystemServiceDisableVoiceRecognition);
-    LIB_FUNCTION("c-aFKhn74h0", "libSceSystemServiceVoiceRecognition", 1, "libSceSystemService",
-                 sceSystemServiceReenableVoiceRecognition);
-    LIB_FUNCTION("-+3hY+y8bNo", "libSceSystemServiceWebBrowser", 1, "libSceSystemService",
-                 sceSystemServiceLaunchWebBrowser);
-    LIB_FUNCTION("axzblV8OvWU", "libSceSystemServiceYouTubeAccountLinkStatus", 1,
-                 "libSceSystemService", Func_6B1CDB955F0EBD65);
-    LIB_FUNCTION("y16IXiJfafA", "libSceSystemServiceYouTubeAccountLinkStatus", 1,
-                 "libSceSystemService", Func_CB5E885E225F69F0);
+    auto& lib_appmessaging = module.AddLibrary("libSceAppMessaging", 1, "libSceSystemService");
+    lib_appmessaging.Export<&sceAppMessagingClearEventFlag>("alZfRdr2RP8");
+    lib_appmessaging.Export<&sceAppMessagingReceiveMsg>("jKgAUl6cLy0");
+    lib_appmessaging.Export<&sceAppMessagingSendMsg>("+zuv20FsXrA");
+    lib_appmessaging.Export<&sceAppMessagingSendMsgToShellCore>("HIwEvx4kf6o");
+    lib_appmessaging.Export<&sceAppMessagingSendMsgToShellUI>("5ygy1IPUh5c");
+    lib_appmessaging.Export<&sceAppMessagingSetEventFlag>("hdoMbMFIDdE");
+    lib_appmessaging.Export<&sceAppMessagingTryGetEventFlag>("iKNXKsUtOjY");
+    lib_appmessaging.Export<&sceAppMessagingTryReceiveMsg>("ZVRXXqj1n80");
+    lib_appmessaging.Export<&Func_C8E899ABEF7F64C4>("yOiZq+9-ZMQ");
+    lib_appmessaging.Export<&Func_F74BA759B9C8D2A1>("90unWbnI0qE");
+
+    auto& lib_lncutil = module.AddLibrary("libSceLncUtil", 1, "libSceSystemService");
+    lib_lncutil.Export<&sceLncUtilAcquireCpuBudgetOfExtraAudioDevices>("V350H0h35IU");
+    lib_lncutil.Export<&sceLncUtilAcquireCpuBudgetOfImeForBigApp>("GmKMHwvxLlo");
+    lib_lncutil.Export<&sceLncUtilAcquireCpuBudgetOfInGameStore>("mC3BKJFlbNI");
+    lib_lncutil.Export<&sceLncUtilActivateCdlg>("4dWfNKOT1sg");
+    lib_lncutil.Export<&sceLncUtilAddLocalProcess>("j72lst7BFuc");
+    lib_lncutil.Export<&sceLncUtilBlockAppSuspend>("u1JVDP28ycg");
+    lib_lncutil.Export<&sceLncUtilBlockingGetEventForDaemon>("MxXZ-poqGNs");
+    lib_lncutil.Export<&sceLncUtilContinueApp>("93MnzhkAAgk");
+    lib_lncutil.Export<&sceLncUtilCrashSyscore>("uaqZvga3Fkg");
+    lib_lncutil.Export<&sceLncUtilDeactivateCdlg>("4oofFQudfx0");
+    lib_lncutil.Export<&sceLncUtilDeclareReadyForSuspend>("GHUqRrCB2hM");
+    lib_lncutil.Export<&sceLncUtilDisableSuspendNotification>("GkcNZBoiDcs");
+    lib_lncutil.Export<&sceLncUtilEnableSuspendNotification>("AGnsy1zV34o");
+    lib_lncutil.Export<&sceLncUtilFinishSpecialResume>("UukL0EXLQls");
+    lib_lncutil.Export<&sceLncUtilForceKillApp>("vquYrvImjPg");
+    lib_lncutil.Export<&sceLncUtilForceKillLocalProcess>("NS-XWAN9uoc");
+    lib_lncutil.Export<&sceLncUtilGetApp0DirPath>("i-esdF3Kz-g");
+    lib_lncutil.Export<&sceLncUtilGetAppCategory>("vbMEQcz6O8g");
+    lib_lncutil.Export<&sceLncUtilGetAppFocusedAppStatus>("i+1kluDITlQ");
+    lib_lncutil.Export<&sceLncUtilGetAppId>("MVF+elex8Sw");
+    lib_lncutil.Export<&sceLncUtilGetAppIdOfBigApp>("Wu+zDz8VIFk");
+    lib_lncutil.Export<&sceLncUtilGetAppIdOfMiniApp>("ppWFdoDMMSs");
+    lib_lncutil.Export<&sceLncUtilGetAppLaunchedUser>("oYQC9Quj6No");
+    lib_lncutil.Export<&sceLncUtilGetAppStatus>("DxRki7T2E44");
+    lib_lncutil.Export<&sceLncUtilGetAppStatusListForShellUIReboot>("cyO5ShJxdnE");
+    lib_lncutil.Export<&sceLncUtilGetAppTitleId>("g0wTG9KImzI");
+    lib_lncutil.Export<&sceLncUtilGetAppType>("1AQf7o8gpHc");
+    lib_lncutil.Export<&sceLncUtilGetCdlgExec>("7yXjWLWJFHU");
+    lib_lncutil.Export<&sceLncUtilGetCoredumpState>("CgVdl9Sp1G0");
+    lib_lncutil.Export<&sceLncUtilGetDbgExecutablePath>("deCYc7iaC5Q");
+    lib_lncutil.Export<&sceLncUtilGetEventForDaemon>("yUh0BIPbhVo");
+    lib_lncutil.Export<&sceLncUtilGetEventForShellUI>("ZucoOmNsb7w");
+    lib_lncutil.Export<&sceLncUtilGetGpuCrashFullDumpAppStatus>("ojmvNKQZNUw");
+    lib_lncutil.Export<&sceLncUtilGetLocalProcessStatusList>("wGobSSrBM4s");
+    lib_lncutil.Export<&sceLncUtilGetParentSocket>("HRXjUojlG70");
+    lib_lncutil.Export<&sceLncUtilGetResultKillApp>("kOd75qDlxBM");
+    lib_lncutil.Export<&sceLncUtilGetResultLaunchAppByTitleId>("LZs6hfPMnso");
+    lib_lncutil.Export<&sceLncUtilInitialize>("f-Q8Nd33FBc");
+    lib_lncutil.Export<&sceLncUtilIsActiveCdlg>("PyNH7p4LVw8");
+    lib_lncutil.Export<&sceLncUtilIsAppLaunched>("IGrJsPNL6n4");
+    lib_lncutil.Export<&sceLncUtilIsAppSuspended>("teGoPWnEgd4");
+    lib_lncutil.Export<&sceLncUtilIsCpuBudgetOfExtraAudioDevicesAvailable>("iUsONHVCDbQ");
+    lib_lncutil.Export<&sceLncUtilIsPs2Emu>("i4tm7MB0ZK0");
+    lib_lncutil.Export<&sceLncUtilIsShellUiFgAndGameBgCpuMode>("Ry4u8KxkVY4");
+    lib_lncutil.Export<&sceLncUtilKickCoredumpOnlyProcMem>("gNn+EZtm1i0");
+    lib_lncutil.Export<&sceLncUtilKillApp>("SZ2uH5Abws8");
+    lib_lncutil.Export<&sceLncUtilKillAppWithReason>("RBlEzB--JeA");
+    lib_lncutil.Export<&sceLncUtilKillLocalProcess>("IhlLdSAX+Jk");
+    lib_lncutil.Export<&sceLncUtilLaunchApp>("+nRJUD-7qCk");
+    lib_lncutil.Export<&sceLncUtilLoadExec>("wwpRNgW81Cs");
+    lib_lncutil.Export<&sceLncUtilNotifyCoredumpRequestEnd>("+8LJld9LIt4");
+    lib_lncutil.Export<&sceLncUtilNotifyCoredumpRequestProgress>("HKZmLmGfkd4");
+    lib_lncutil.Export<&sceLncUtilNotifyVshReady>("-3moAnxKYkc");
+    lib_lncutil.Export<&sceLncUtilRaiseException>("P563r-eGAh4");
+    lib_lncutil.Export<&sceLncUtilRaiseExceptionLocalProcess>("CJ45DLRQOD8");
+    lib_lncutil.Export<&sceLncUtilRegisterCdlgSharedMemoryName>("Qn5JIRI6ZNU");
+    lib_lncutil.Export<&sceLncUtilRegisterDaemon>("V25-9U+YauY");
+    lib_lncutil.Export<&sceLncUtilRegisterShellUI>("awS+eYVuXJA");
+    lib_lncutil.Export<&sceLncUtilReleaseCpuBudgetOfExtraAudioDevices>("QvUYLdPhylQ");
+    lib_lncutil.Export<&sceLncUtilReleaseCpuBudgetOfImeForBigApp>("1PQhPdyNCj8");
+    lib_lncutil.Export<&sceLncUtilReleaseCpuBudgetOfInGameStore>("QsLhZ+8WvSM");
+    lib_lncutil.Export<&sceLncUtilResumeApp>("lD-k3hDhlqA");
+    lib_lncutil.Export<&sceLncUtilResumeLocalProcess>("XaC9s-Nr2u4");
+    lib_lncutil.Export<&sceLncUtilSetAppFocus>("v7DYuX0G5TQ");
+
+    lib_lncutil.Export<&sceLncUtilSetCdlgExec>("3mHuKF7fsd8");
+    lib_lncutil.Export<&sceLncUtilSetControllerFocus>("X8gYbyLG1wk");
+    lib_lncutil.Export<&sceLncUtilSetControllerFocusPermission>("NJYAQeP3z7c");
+    lib_lncutil.Export<&sceLncUtilStartKillApp>("3+64z-ckBS8");
+    lib_lncutil.Export<&sceLncUtilStartLaunchAppByTitleId>("r07vD4SP2sc");
+    lib_lncutil.Export<&sceLncUtilSuspendApp>("Y8onQYjuvOU");
+    lib_lncutil.Export<&sceLncUtilSuspendBackgroundApp>("8vYXkdXmh-Q");
+    lib_lncutil.Export<&sceLncUtilSuspendLocalProcess>("rd+-SzL202E");
+    lib_lncutil.Export<&sceLncUtilSystemSuspend>("Kt1k5aBzrcE");
+    lib_lncutil.Export<&sceLncUtilTerminate>("cCod+B3EdhI");
+    lib_lncutil.Export<&sceLncUtilTryBlockAppSuspend>("msW-hp1U0zo");
+    lib_lncutil.Export<&sceLncUtilUnblockAppSuspend>("iRZduYIV1hs");
+    lib_lncutil.Export<&sceLncUtilUnregisterCdlgSharedMemoryName>("aVRNp1nOOKY");
+    lib_lncutil.Export<&sceLncUtilUnregisterDaemon>("BnMaW5wfnlQ");
+    lib_lncutil.Export<&sceLncUtilUnregisterShellUI>("cqui4JUJtbY");
+
+    auto& lib_activatehevcsoft =
+        module.AddLibrary("libSceSystemServiceActivateHevcSoft", 1, "libSceSystemService");
+    lib_activatehevcsoft.Export<&sceSystemServiceActivateHevcSoft>("f-WtMqIKo20");
+    lib_activatehevcsoft.Export<&sceSystemServiceActivateHevcSoftAbort>("s6ucQ90BW3g");
+    lib_activatehevcsoft.Export<&sceSystemServiceActivateHevcSoftGetStatus>("MyDvxh8+ckI");
+    lib_activatehevcsoft.Export<&sceSystemServiceActivateHevcSoftInit>("ytMU6x1nlmU");
+    lib_activatehevcsoft.Export<&sceSystemServiceActivateHevcSoftIsActivated>("djVe06YjzkI");
+    lib_activatehevcsoft.Export<&sceSystemServiceActivateHevcSoftStart>("PNO2xlDVdzg");
+    lib_activatehevcsoft.Export<&sceSystemServiceActivateHevcSoftTerm>("P-awBIrXrTQ");
+
+    auto& lib_shellcoreutil = module.AddLibrary("libSceShellCoreUtil", 1, "libSceSystemService");
+    lib_shellcoreutil.Export<&sceShellCoreUtilAccessibilityZoomLock>("5SfMtsW8h7A");
+    lib_shellcoreutil.Export<&sceShellCoreUtilAccessibilityZoomUnlock>("Uku2JpZmoqc");
+    lib_shellcoreutil.Export<&sceShellCoreUtilAcquireBgmCpuBudget>("qVBNhnqUz-4");
+    lib_shellcoreutil.Export<&sceShellCoreUtilAcquireRemotePlayCpuBudget>("TfVHoRVX2HM");
+    lib_shellcoreutil.Export<&sceShellCoreUtilAcquireSharePlayCpuBudget>("fBuukeGZ2FE");
+    lib_shellcoreutil.Export<&sceShellCoreUtilActivateAbort>("mpkohyVqCRM");
+    lib_shellcoreutil.Export<&sceShellCoreUtilActivateGetStatus>("fkcM5YcqjV8");
+    lib_shellcoreutil.Export<&sceShellCoreUtilActivateInit>("x5hqKRKziYU");
+    lib_shellcoreutil.Export<&sceShellCoreUtilActivateIsActivated>("jktCMQNgyFc");
+    lib_shellcoreutil.Export<&sceShellCoreUtilActivateRecordActivation>("xIMClZZz50k");
+    lib_shellcoreutil.Export<&sceShellCoreUtilActivateStart>("MRVnLsn-GRI");
+    lib_shellcoreutil.Export<&sceShellCoreUtilActivateStartAsync>("CZrOHqt6oCY");
+    lib_shellcoreutil.Export<&sceShellCoreUtilActivateTerm>("ibXh+Mc4wbs");
+    lib_shellcoreutil.Export<&sceShellCoreUtilChangeRunLevel>("wtNEh1E9ALA");
+    lib_shellcoreutil.Export<&sceShellCoreUtilChangeToStaffModeForIDU>("v81dfnaMfUY");
+    lib_shellcoreutil.Export<&sceShellCoreUtilCheckerAbort>("9VDzY7m1NN8");
+    lib_shellcoreutil.Export<&sceShellCoreUtilCleanupCrashReport>("AgYSGAQGtXs");
+    lib_shellcoreutil.Export<&sceShellCoreUtilClearAppData>("l5bdg4tUTGc");
+    lib_shellcoreutil.Export<&sceShellCoreUtilClearPsnAccountInfo>("RnY2HTwqz3A");
+    lib_shellcoreutil.Export<&sceShellCoreUtilCrashReportRequestCancel>("SYSL4KtzcAU");
+    lib_shellcoreutil.Export<&sceShellCoreUtilDeclareBeginOfExternalStorageAppMove>("KTCPKqvFTok");
+    lib_shellcoreutil.Export<&sceShellCoreUtilDeclareEndOfExternalStorageAppMove>("F20xA1NsG9s");
+    lib_shellcoreutil.Export<&sceShellCoreUtilDeleteDiscInstalledTitleWorkaroundFile>(
+        "XlcBqhyaJyI");
+    lib_shellcoreutil.Export<&sceShellCoreUtilDeleteDownloadedHidConfigFile>("yO7OIU45UnQ");
+    lib_shellcoreutil.Export<&sceShellCoreUtilDeleteDownloadedNetEvConfigFile>("4SgLbJPUxNw");
+    lib_shellcoreutil.Export<&sceShellCoreUtilDeleteDownloadedTitleWorkaroundFile>("ctTYL9lomv8");
+    lib_shellcoreutil.Export<&sceShellCoreUtilDeleteSmrHddDummyData>("gYXxtLzFU8Y");
+    lib_shellcoreutil.Export<&sceShellCoreUtilDoFsck>("0QN4BUnzF14");
+    lib_shellcoreutil.Export<&sceShellCoreUtilDownloadHidConfigFileFromServer>("WN1v3xYoGDw");
+    lib_shellcoreutil.Export<&sceShellCoreUtilDownloadNetEvConfigFileFromServer>("A3wbbLmrQV4");
+    lib_shellcoreutil.Export<&sceShellCoreUtilDownloadTitleWorkaroundFileFromServer>("5YNnX5Pfquo");
+    lib_shellcoreutil.Export<&sceShellCoreUtilEnterPowerLockSection>("9plZCCRm9x4");
+    lib_shellcoreutil.Export<&sceShellCoreUtilExecuteCrashReport>("SOmyRqRpKIM");
+    lib_shellcoreutil.Export<&sceShellCoreUtilExfatFormatExternalHdd>("+jVaKSG0nHk");
+    lib_shellcoreutil.Export<&sceShellCoreUtilExitMiniApp>("0g6-uh4JTP8");
+    lib_shellcoreutil.Export<&sceShellCoreUtilExitMiniAppWithValue>("dtx5tcGFVII");
+    lib_shellcoreutil.Export<&sceShellCoreUtilFillUpSpaceOnSmrHdd>("F-g-G0oJegs");
+    lib_shellcoreutil.Export<&sceShellCoreUtilFormatExternalHdd>("UG9I-iHI-ME");
+    lib_shellcoreutil.Export<&sceShellCoreUtilFormatHddForRestore>("LlFmfrkpjW0");
+    lib_shellcoreutil.Export<&sceShellCoreUtilFreeUpSpaceOnSmrHdd>("FmjFl9Nvwcw");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetAppData>("WISL-JH-6Ic");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetAppEnableTTS>("XGxXS135WR8");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetAppEnterButtonAssign>("V9b3HfN19vM");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetAppLaunchedParamInt>("u474-bA7ul0");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetAppLaunchedParamIntByBudgetType>("kyFOaxSaP0A");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetAppLaunchedParamString>("f5Z7FIeoHdw");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetAppLaunchedParamStringByBudgetType>("dZ3RfDzgmCY");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetAppLaunchTypeInfo>("ZIKGk+35UDU");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetAutoPowerDownRemainingSeconds>("5gIVIzipgsw");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetBasicProductShape>("lAvSrKAjxCA");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetCheckerString>("EwfSRaPlCE4");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetCheckerStringEx>("gAyT42nwElM");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetCloudClientStatus>("Mg3P1Z4Xavs");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetCrashReportCoreFileSetSize>("FcAheKO8u7c");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetCrashReportFilterInfoStart>("jCJ+gks483A");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetCrashReportInfoForBoot>("-ROAAenn4Xg");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetCrashReportInfoForBootStart>("V9LadIvu5Ko");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetCrashReportInfoStart>("J5OPALFNdFE");
+    lib_shellcoreutil.Export<&sceShellCoreutilGetCrashReportProcessInformation>("368es-zmQuc");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetCrashReportResult>("NTttBlD2Xbk");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetCrashReportStatus>("4YQ-w9Xwn7s");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetCrashReportUploadStatus>("L6R0jU7yTTQ");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetDeviceIndexBehavior>("oINHTqU1qvY");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetDeviceIndexBehaviorWithTimeout>("vPxKoc5MyxQ");
+
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetEffectiveTotalSizeOfUserPartition>("rkV5b-p490g");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetFreeSizeOfAvContentsTmp>("guf+xcMoCas");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetFreeSizeOfUserPartition>("ZbY5LxmH6uA");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetFsckProgress>("1qbUFXlBXFw");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetGameLiveStreamingStatus>("-g0pBZ2JdAc");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetGnmCompositorOnScreenProfilerFlag>("g8T4x0GD9Wo");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetGpuLoadEmulationMode>("beQ90Sx6c8g");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetGpuLoadEmulationModeByAppId>("ns8HVzVqaNo");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetHidConfigFileInfoString>("kn3vBOTg-ok");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetHidConfigFileString>("97L0D3+iBDE");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetHidConfigName>("NZWLG-imDlU");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetHidConfigNum>("RM1Xb5Hcq4w");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetIDUMode>("93trbeNjx7c");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetImposeMenuFlagForPs2Emu>("Ac3I81u9ky4");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetManifestFileStatus>("39lewWn5+G0");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetNeedSizeOfAppContent>("kuErIHXWIpc");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetNetEvConfigFileInfoString>("wFvgq-KXT0Q");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetOptimizationStatus>("m5OsHQx9Ni4");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetOutOfVrPlayZoneWarning>("qEUJBsB7yMk");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetPapcGamePcl>("lgbdvT36kTE");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetPbtcUserInfoList>("bTmtBchzFps");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetPlatformPrivacyDefinitionEventData>("lXlP+jhO8QI");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetPlatformPrivacySetting>("CKTyfq2tb7k");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetProgressOfFormatExternalHdd>("VxWJ7DUrEIQ");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetProgressOfFsck>("3M1tCF9VfoE");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetPsnAccountInfo>("x6STXhIEG0M");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetPsStoreIconLayout>("1G3xnMBZpYI");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetPsStoreIconState>("zS6ZPLgQJcA");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetRegion>("9coQ7gTfwhA");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetRemotePlayStatus>("ai7LcBcf6Rs");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetRunLevel>("HeZzL2xbRJY");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetSharePlayStatus>("L5mESo+Iq+k");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetShellUIVMStats>("hQClZK9mdkk");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetSmrHddInfoString>("fRurGDbUulc");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetSocialScreenStatus>("nG+HNBwQ4sw");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetSplashScreenState>("WH6O4hriE-0");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetSupportSiteURL>("PPQxiE4lbyY");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetSuspendConfirmationDialogFlag>("9i+R1rj6Trk");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetSystemBGState>("WKxOVIkISxA");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetSystemBGWaveColor>("W5HtGRCZ1iE");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetSystemBGWaveState>("D-6S9JHI6A0");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetTitleWorkaroundFileInfoString>("ZGbkd2hWhJU");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetTitleWorkaroundFileString>("vq8ubGb2XjQ");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetUIStatus>("fORZmlh1TQo");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetUserFocus>("E4I7uCoWbkM");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetUserIdOfMorpheusUser>("plK52OfeEIc");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGetVersionNumberOfCameraCalibrationData>(
+        "VbEHW7RrJ+w");
+    lib_shellcoreutil.Export<&sceShellCoreUtilGoBackToKratosCurrentSessionGame>("0y01ndm0BA8");
+    lib_shellcoreutil.Export<&sceShellCoreUtilHideBlocksFromUser>("oh68H-4hEAE");
+    lib_shellcoreutil.Export<&sceShellCoreUtilIncrementVersionNumberOfCameraCalibrationData>(
+        "DviyPC-JJ1k");
+    lib_shellcoreutil.Export<&sceShellCoreUtilIsAccessibilityZoomLocked>("2b-b5AouLv4");
+    lib_shellcoreutil.Export<&sceShellCoreUtilIsBgmCpuBudgetAcquired>("soq7GTbVMkw");
+    lib_shellcoreutil.Export<&sceShellCoreUtilIsBgmCpuBudgetAvailable>("vYHJtZyhhEI");
+    lib_shellcoreutil.Export<&sceShellCoreUtilIsBgmPlaying>("-Lpr5gHkHkc");
+    lib_shellcoreutil.Export<&sceShellCoreUtilIsExternalStorageAppMoveInProgress>("mpeGML7ulA8");
+    lib_shellcoreutil.Export<&sceShellCoreUtilIsEyeToEyeDistanceAdjusted>("PGsAGnnRstY");
+    lib_shellcoreutil.Export<&sceShellCoreUtilIsGameLiveStreamingOnAir>("KyQY2KfMxKw");
+    lib_shellcoreutil.Export<&sceShellCoreUtilIsImposeScreenOverlaid>("izo3BrmWZDM");
+    lib_shellcoreutil.Export<&sceShellCoreUtilIsInSystemSuspendBlackList>("wCbG33VsbqQ");
+    lib_shellcoreutil.Export<&sceShellCoreUtilIsInternalKratosUser>("mTZxVC3pebc");
+    lib_shellcoreutil.Export<&sceShellCoreUtilIsKilledOrSuspendedByLogout>("44PCVgTBBCw");
+    lib_shellcoreutil.Export<&sceShellCoreUtilIsNeededCrashReport>("KH0InA0uStg");
+    lib_shellcoreutil.Export<&sceShellCoreUtilIsPowerSaveAlertRequested>("3JNHzrEDnrk");
+    lib_shellcoreutil.Export<&sceShellCoreUtilIsRemotePlayCpuBudgetAcquired>("CWcxjT6X+1c");
+
+    lib_shellcoreutil.Export<&sceShellCoreUtilIsScreenSaverOn>("WIEUJ61AwvU");
+    lib_shellcoreutil.Export<&sceShellCoreUtilIsSharePlayCpuBudgetAcquired>("gWMlFq4N9Lw");
+    lib_shellcoreutil.Export<&sceShellCoreUtilIsShowCrashReport>("GEZ9sIz3wuM");
+    lib_shellcoreutil.Export<&sceShellCoreUtilIsTemperatureDanger>("vzWoetyaUuA");
+    lib_shellcoreutil.Export<&sceShellCoreUtilIsTitleWorkaroundEnabled>("4dsNPwVODKM");
+    lib_shellcoreutil.Export<&sceShellCoreUtilIsUsbMassStorageMounted>("IHHSdVBTwBc");
+    lib_shellcoreutil.Export<&sceShellCoreUtilLaunchByUri>("GYUk4t27Myw");
+    lib_shellcoreutil.Export<&sceShellCoreUtilLeavePowerLockSection>("nENvUAsAKdY");
+    lib_shellcoreutil.Export<&sceShellCoreUtilLog>("2rOYe6lVCVQ");
+    lib_shellcoreutil.Export<&sceShellCoreUtilMakeManifestFile>("-Sp1aaqI1SQ");
+    lib_shellcoreutil.Export<&sceShellCoreUtilMountAppRight>("aCkM+OaGv3g");
+    lib_shellcoreutil.Export<&sceShellCoreUtilMountDownloadDataForShellUI>("juqlPZWkJGc");
+    lib_shellcoreutil.Export<&sceShellCoreUtilMountHddForBackup>("qNe8uNe3EpQ");
+    lib_shellcoreutil.Export<&sceShellCoreUtilMountHddForRestore>("bRCLw49N4hE");
+    lib_shellcoreutil.Export<&sceShellCoreUtilNavigateToAnotherApp>("1e7CmFlJveU");
+    lib_shellcoreutil.Export<&sceShellCoreUtilNavigateToGoHome>("n9xRQPtUP0g");
+    lib_shellcoreutil.Export<&sceShellCoreUtilNavigateToLaunchedApp>("Mi9-CweviUo");
+    lib_shellcoreutil.Export<&sceShellCoreUtilNotificationCancelForIDU>("V-5cjs+9kI0");
+    lib_shellcoreutil.Export<&sceShellCoreUtilNotificationRequestedForIDU>("VQRWOxYGays");
+    lib_shellcoreutil.Export<&sceShellCoreUtilNotifyBgmCoreTermination>("roUQwCYYegE");
+    lib_shellcoreutil.Export<&sceShellCoreUtilNotifyFarsightUIDone>("4CzZUVleMcE");
+    lib_shellcoreutil.Export<&sceShellCoreUtilNotifyFsReadError>("awBTm0vNaos");
+    lib_shellcoreutil.Export<&sceShellCoreUtilNotifyPsnAccountInfoReceived>("dk-PIxWMp8k");
+    lib_shellcoreutil.Export<&sceShellCoreUtilNotifyYouTubeAccountLinkStatusChanged>("IldAc7Eq5-c");
+    lib_shellcoreutil.Export<&sceShellCoreUtilPfAuthClientConsoleTokenClearCache>("Tgs5zOUfQSc");
+    lib_shellcoreutil.Export<&sceShellCoreUtilPostActivityForPsNow>("pb2XPMV5beI");
+    lib_shellcoreutil.Export<&sceShellCoreUtilPostErrorLog>("-hrMXdpZuDU");
+    lib_shellcoreutil.Export<&sceShellCoreUtilPostLaunchConfirmResult>("fCeSFo0IM-w");
+    lib_shellcoreutil.Export<&sceShellCoreUtilPostPsmEventToShellUI>("cZCJTMamDOE");
+    lib_shellcoreutil.Export<&sceShellCoreUtilPreNotifyOfGameLiveStreaming>("PGHjjtZxKvs");
+    lib_shellcoreutil.Export<&sceShellCoreUtilPreNotifyOfRemotePlay>("K-QFvDXYSbg");
+    lib_shellcoreutil.Export<&sceShellCoreUtilPreNotifyOfSharePlay>("HBA-tCWUXP8");
+    lib_shellcoreutil.Export<&sceShellCoreUtilReleaseBgmCpuBudget>("EFhM9SF2aSQ");
+    lib_shellcoreutil.Export<&sceShellCoreUtilReleaseRemotePlayCpuBudget>("cfJZThTSxQ0");
+    lib_shellcoreutil.Export<&sceShellCoreUtilReleaseSharePlayCpuBudget>("jKnwOdgck5g");
+    lib_shellcoreutil.Export<&sceShellCoreUtilReportSessionErrorToGaikaiController>("yO-ekZ5toaQ");
+    lib_shellcoreutil.Export<&sceShellCoreUtilReportUnexpectedFatalErrorToSystemTelemetry>(
+        "lF96Sr8Jf0s");
+    lib_shellcoreutil.Export<&sceShellCoreUtilRequestCameraCalibration>("-yYPJb0ejO8");
+    lib_shellcoreutil.Export<&sceShellCoreUtilRequestEjectDevice>("8+CmlQdq7u8");
+    lib_shellcoreutil.Export<&sceShellCoreUtilRequestRebootApp>("+2paAsKqXOQ");
+    lib_shellcoreutil.Export<&sceShellCoreUtilRequestShutdown>("7JgSJnaByIs");
+    lib_shellcoreutil.Export<&sceShellCoreUtilResetAutoPowerDownTimer>("IzQN+F5q3wg");
+    lib_shellcoreutil.Export<&sceShellCoreUtilResetBgdcConfig>("7yUQmZWoqVg");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetAppData>("xKSgaSVX1io");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetBgmProhibition>("dS1+1D1LRHs");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetDeviceIndexBehavior>("l96YlUEtMPk");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetGameLiveStreamingOnAirFlag>("bC8vo608P2E");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetGameLiveStreamingStatus>("K33+EwitWlo");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetGnmCompositorOnScreenProfilerFlag>("m65uKv7IAkI");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetGpuLoadEmulationMode>("MeboioVomns");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetGpuLoadEmulationModeByAppId>("zd4oVXWGD2Y");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetIDUMode>("4Pd0g-lGEM0");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetImposeStatusFlag>("TJp3kdSGsIw");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetPsStoreIconLayout>("qtjjorW1V94");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetPsStoreIconState>("g787tMBA1TE");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetRemotePlayStatus>("jqj5vbglbZU");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetSharePlayStatus>("l22TAIbbtFw");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetSkipUpdateCheck>("IWSCO20RwIY");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetSocialScreenStatus>("nA5rRwLrgIU");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetSplashScreenState>("2Pms7iCE-Fo");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetSystemBGState>("kfyuElAEnis");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetSystemBGWaveColor>("Ujz25JX-jPM");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetSystemBGWaveState>("GB19cfR-Tis");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetUIStatus>("atiUTsTFJ3k");
+
+    lib_shellcoreutil.Export<&sceShellCoreUtilSetUserFocus>("-9djWj1NU4E");
+    lib_shellcoreutil.Export<&sceShellCoreUtilShowCriticalErrorDialog>("lW+8pdTQMmg");
+    lib_shellcoreutil.Export<&sceShellCoreUtilShowErrorDialog>("0ptZiu0jBJs");
+    lib_shellcoreutil.Export<&sceShellCoreUtilShowErrorDialogWithFormatArgs>("chZFHnGa9x4");
+    lib_shellcoreutil.Export<&sceShellCoreUtilShowErrorDialogWithParam>("yxiUUPJoyYI");
+    lib_shellcoreutil.Export<&sceShellCoreUtilShowPsUnderLockIndicator>("GjOxjIVZA1Y");
+    lib_shellcoreutil.Export<&sceShellCoreUtilSignalUserInput>("R013D1VIETQ");
+    lib_shellcoreutil.Export<&sceShellCoreUtilStartOptimization>("nu542EmGFD4");
+    lib_shellcoreutil.Export<&sceShellCoreUtilStartPsNowGame>("HhBo--ix7Lg");
+    lib_shellcoreutil.Export<&sceShellCoreUtilStopOptimization>("kozqEeuRwrk");
+    lib_shellcoreutil.Export<&sceShellCoreUtilStopPsNowGame>("9dvVBukqOsw");
+    lib_shellcoreutil.Export<&sceShellCoreUtilTestBusTransferSpeed>("dbwyzALlKOQ");
+    lib_shellcoreutil.Export<&sceShellCoreUtilTickHeartBeat>("DWVv0MlE1sw");
+    lib_shellcoreutil.Export<&sceShellCoreUtilTriggerPapcRecalculation>("VxRZE4CZQw8");
+    lib_shellcoreutil.Export<&sceShellCoreUtilTriggerPapcUpdate>("CSl1MAdUbYs");
+    lib_shellcoreutil.Export<&sceShellCoreUtilTurnOffScreenSaver>("lcp9E77DAB4");
+    lib_shellcoreutil.Export<&sceShellCoreUtilUnmountAppRight>("T9xeifEUF3w");
+    lib_shellcoreutil.Export<&sceShellCoreUtilUnmountDownloadDataForShellUI>("qqL5VYwFLgo");
+    lib_shellcoreutil.Export<&sceShellCoreUtilUnmountHddForBackup>("YvCj4cb1-jU");
+    lib_shellcoreutil.Export<&sceShellCoreUtilUnmountHddForRestore>("oeyHRt5PP+Q");
+    lib_shellcoreutil.Export<&sceShellCoreUtilWriteSmrHddDummyData>("JTctYix8NXU");
+    lib_shellcoreutil.Export<&sceShellCoreUtilNpDebugSpecialNotification>("Hlylpx+n8Cg");
+    lib_shellcoreutil.Export<&Func_6D43644F75C38346>("bUNkT3XDg0Y");
+    lib_shellcoreutil.Export<&Func_739FB849CB28F445>("c5+4Scso9EU");
+    lib_shellcoreutil.Export<&Func_B20628FF35C74111>("sgYo-zXHQRE");
+
+    auto& lib_jvm = module.AddLibrary("libSceSystemService_jvm", 1, "libSceSystemService");
+    lib_jvm.Export<&sceSystemServiceAddLocalProcessForJvm>("jPKapVQLX70");
+    lib_jvm.Export<&sceSystemServiceGetParentSocketForJvm>("zqjkZ5VKFSg");
+    lib_jvm.Export<&sceSystemServiceKillLocalProcessForJvm>("2TJ5KzC73gY");
+
+    auto& lib = module.AddLibrary("libSceSystemService", 1, "libSceSystemService");
+    lib.Export<&sceSystemServiceAcquireFb0>("0z7srulNt7U");
+    lib.Export<&sceSystemServiceAddLocalProcess>("0cl8SuwosPQ");
+    lib.Export<&sceSystemServiceAddLocalProcessForPsmKit>("cltshBrDLC0");
+    lib.Export<&sceSystemServiceChangeAcpClock>("FI+VqGdttvI");
+    lib.Export<&sceSystemServiceChangeCpuClock>("ec72vt3WEQo");
+    lib.Export<&sceSystemServiceChangeGpuClock>("Z5RgV4Chwxg");
+    lib.Export<&sceSystemServiceChangeMemoryClock>("LFo00RWzqRU");
+    lib.Export<&sceSystemServiceChangeMemoryClockToBaseMode>("MyBXslDE+2o");
+    lib.Export<&sceSystemServiceChangeMemoryClockToDefault>("qv+X8gozqF4");
+    lib.Export<&sceSystemServiceChangeMemoryClockToMultiMediaMode>("fOsE5pTieqY");
+    lib.Export<&sceSystemServiceChangeNumberOfGpuCu>("5MLppFJZyX4");
+    lib.Export<&sceSystemServiceChangeSamuClock>("lgTlIAEJ33M");
+    lib.Export<&sceSystemServiceChangeUvdClock>("BQUi7AW+2tQ");
+    lib.Export<&sceSystemServiceChangeVceClock>("fzguXBQzNvI");
+    lib.Export<&sceSystemServiceDisableMusicPlayer>("x1UB9bwDSOw");
+    lib.Export<&sceSystemServiceDisablePersonalEyeToEyeDistanceSetting>("Mr1IgQaRff0");
+    lib.Export<&sceSystemServiceDisableSuspendConfirmationDialog>("PQ+SjXAg3EM");
+    lib.Export<&sceSystemServiceEnablePersonalEyeToEyeDistanceSetting>("O3irWUQ2s-g");
+    lib.Export<&sceSystemServiceEnableSuspendConfirmationDialog>("Rn32O5PDlmo");
+    lib.Export<&sceSystemServiceGetAppFocusedAppStatus>("xjE7xLfrLUk");
+    lib.Export<&sceSystemServiceGetAppIdOfBigApp>("f4oDTxAJCHE");
+    lib.Export<&sceSystemServiceGetAppIdOfMiniApp>("BBSmGrxok5o");
+    lib.Export<&sceSystemServiceGetAppStatus>("t5ShV0jWEFE");
+    lib.Export<&sceSystemServiceGetAppType>("YLbhAXS20C0");
+    lib.Export<&sceSystemServiceGetDisplaySafeAreaInfo>("1n37q1Bvc5Y");
+    lib.Export<&sceSystemServiceGetEventForDaemon>("JFg3az5ITN4");
+    lib.Export<&sceSystemServiceGetGpuLoadEmulationMode>("4imyVMxX5-8");
+    lib.Export<&sceSystemServiceGetHdrToneMapLuminance>("mPpPxv5CZt4");
+    lib.Export<&sceSystemServiceGetLocalProcessStatusList>("ZNIuJjqdtgI");
+    lib.Export<&sceSystemServiceGetParentSocket>("UMIlrOlGNQU");
+    lib.Export<&sceSystemServiceGetParentSocketForPsmKit>("4ZYuSI8i2aM");
+    lib.Export<&sceSystemServiceGetPSButtonEvent>("gbUBqHCEgAI");
+    lib.Export<&sceSystemServiceGetRenderingMode>("jA629PcMCKU");
+    lib.Export<&sceSystemServiceGetStatus>("rPo6tV8D9bM");
+    lib.Export<&sceSystemServiceGetTitleWorkaroundInfo>("VrvpoJEoSSU");
+    lib.Export<&sceSystemServiceGetVersionNumberOfCameraCalibrationData>("s4OcLqLsKn0");
+    lib.Export<&sceSystemServiceHideSplashScreen>("Vo5V8KAwCmk");
+    lib.Export<&sceSystemServiceIsAppSuspended>("d-15YTCUMVU");
+    lib.Export<&sceSystemServiceIsBgmPlaying>("SYqaqLuQU6w");
+    lib.Export<&sceSystemServiceIsEyeToEyeDistanceAdjusted>("O4x1B7aXRYE");
+    lib.Export<&sceSystemServiceIsScreenSaverOn>("bMDbofWFNfQ");
+    lib.Export<&sceSystemServiceIsShellUiFgAndGameBgCpuMode>("KQFyDkgAjVs");
+    lib.Export<&sceSystemServiceKillApp>("N4RkyJh7FtA");
+    lib.Export<&sceSystemServiceKillLocalProcess>("6jpZY0WUwLM");
+    lib.Export<&sceSystemServiceKillLocalProcessForPsmKit>("7cTc7seJLfQ");
+    lib.Export<&sceSystemServiceLaunchApp>("l4FB3wNa-Ac");
+    lib.Export<&sceSystemServiceLaunchEventDetails>("wX9wVFaegaM");
+    lib.Export<&sceSystemServiceLaunchTournamentList>("G5AwzWnHxks");
+    lib.Export<&sceSystemServiceLaunchTournamentsTeamProfile>("wIc92b0x6hk");
+    lib.Export<&sceSystemServiceLaunchWebBrowser>("-+3hY+y8bNo");
+    lib.Export<&sceSystemServiceLoadExec>("JoBqSQt1yyA");
+    lib.Export<&sceSystemServiceNavigateToAnotherApp>("9ScDVErRRgw");
+    lib.Export<&sceSystemServiceNavigateToGoBack>("e4E3MIEAS2A");
+    lib.Export<&sceSystemServiceNavigateToGoBackWithValue>("ZeubLhPDitw");
+    lib.Export<&sceSystemServiceNavigateToGoHome>("x2-o9eBw3ZU");
+    lib.Export<&sceSystemServiceParamGetInt>("fZo48un7LK4");
+    lib.Export<&sceSystemServiceParamGetString>("SsC-m-S9JTA");
+    lib.Export<&sceSystemServicePowerTick>("XbbJC3E+L5M");
+    lib.Export<&sceSystemServiceRaiseExceptionLocalProcess>("2xenlv7M-UU");
+    lib.Export<&sceSystemServiceReceiveEvent>("656LMQSrg6U");
+    lib.Export<&sceSystemServiceReenableMusicPlayer>("9kPCz7Or+1Y");
+    lib.Export<&sceSystemServiceRegisterDaemon>("Pi3K47Xw0ss");
+    lib.Export<&sceSystemServiceReleaseFb0>("Oms065qIClY");
+    lib.Export<&sceSystemServiceReportAbnormalTermination>("3s8cHiCBKBE");
+
+    lib.Export<&sceSystemServiceRequestCameraCalibration>("3ZFpzcRqYsk");
+    lib.Export<&sceSystemServiceRequestToChangeRenderingMode>("P71fvnHyFTQ");
+    lib.Export<&sceSystemServiceResumeLocalProcess>("tMuzuZcUIcA");
+    lib.Export<&sceSystemServiceSetControllerFocusPermission>("DNE77sfNw5Y");
+    lib.Export<&sceSystemServiceSetGpuLoadEmulationMode>("eLWnPuja+Y8");
+    lib.Export<&sceSystemServiceSetOutOfVrPlayAreaFlag>("Xn-eH9-Fu60");
+    lib.Export<&sceSystemServiceSetOutOfVrPlayZoneWarning>("sgRPNJjrWjg");
+    lib.Export<&sceSystemServiceShowControllerSettings>("w9wlKcHrmm8");
+    lib.Export<&sceSystemServiceShowDisplaySafeAreaSettings>("tPfQU2pD4-M");
+    lib.Export<&sceSystemServiceShowEyeToEyeDistanceSetting>("f8eZvJ8hV6o");
+    lib.Export<&sceSystemServiceSuspendBackgroundApp>("vY1-RZtvvbk");
+    lib.Export<&sceSystemServiceSuspendLocalProcess>("kTiAx7e2zU4");
+    lib.Export<&sceSystemServiceTickVideoPlayback>("zlXqkzPY-ds");
+    lib.Export<&sceSystemServiceTurnOffScreenSaver>("vOhqz-IMiW4");
+    lib.Export<&Func_9031A344CB540F1A>("kDGjRMtUDxo");
+    lib.Export<&Func_A9D4CF2568EAB837>("qdTPJWjquDc");
+
+    auto& lib_webapp = module.AddLibrary("libSceSystemServiceWebApp", 1, "libSceSystemService");
+    lib_webapp.Export<&sceSystemServiceLaunchWebApp>("f34qn7XA3QE");
+    lib_webapp.Export<&sceSystemServicePushEventToWebApp>("uElcdmhh-c8");
+
+    auto& lib_dbg = module.AddLibrary("libSceSystemServiceDbg", 1, "libSceSystemService");
+    lib_dbg.Export<&sceSystemServiceGetDbgExecutablePath>("0TDfP7R4fiQ");
+
+    auto& lib_activatehevc =
+        module.AddLibrary("libSceSystemServiceActivateHevc", 1, "libSceSystemService");
+    lib_activatehevc.Export<&sceSystemServiceActivateHevc>("+2uXfrrQCyk");
+    lib_activatehevc.Export<&sceSystemServiceActivateHevcAbort>("VXA8STT529w");
+    lib_activatehevc.Export<&sceSystemServiceActivateHevcGetStatus>("-9LzYPdangA");
+    lib_activatehevc.Export<&sceSystemServiceActivateHevcInit>("BgjPgbXKYjE");
+    lib_activatehevc.Export<&sceSystemServiceActivateHevcIsActivated>("2HHfdrT+rnQ");
+    lib_activatehevc.Export<&sceSystemServiceActivateHevcStart>("E9FdusyklCA");
+    lib_activatehevc.Export<&sceSystemServiceActivateHevcTerm>("tImUgGSSHpc");
+
+    auto& lib_activatempeg2 =
+        module.AddLibrary("libSceSystemServiceActivateMpeg2", 1, "libSceSystemService");
+    lib_activatempeg2.Export<&sceSystemServiceActivateMpeg2Abort>("F-nn3DvNKww");
+    lib_activatempeg2.Export<&sceSystemServiceActivateMpeg2GetStatus>("W-U8F5o2SHg");
+    lib_activatempeg2.Export<&sceSystemServiceActivateMpeg2Init>("PkRTWNBI4IQ");
+    lib_activatempeg2.Export<&sceSystemServiceActivateMpeg2IsActivated>("aVZb961bWBU");
+    lib_activatempeg2.Export<&sceSystemServiceActivateMpeg2Start>("-7zMNJ1Ap1c");
+    lib_activatempeg2.Export<&sceSystemServiceActivateMpeg2Term>("JjIspXDbL6o");
+
+    auto& lib_systemstatemgr = module.AddLibrary("libSceSystemStateMgr", 1, "libSceSystemService");
+    lib_systemstatemgr.Export<&sceSystemStateMgrCancelShutdownTimer>("eBFzDYThras");
+    lib_systemstatemgr.Export<&sceSystemStateMgrEnterMediaPlaybackMode>("Ap5dJ0zHRVY");
+    lib_systemstatemgr.Export<&sceSystemStateMgrEnterStandby>("Laac0S4FuhE");
+    lib_systemstatemgr.Export<&sceSystemStateMgrExtendShutdownTimer>("rSquvOtwQmk");
+    lib_systemstatemgr.Export<&sceSystemStateMgrExtendShutdownTimerForPostAutoUpdateProcess>(
+        "FzjISMWw5Xg");
+    lib_systemstatemgr.Export<&sceSystemStateMgrGetCurrentState>("ze0ky5Q1yE8");
+    lib_systemstatemgr.Export<&sceSystemStateMgrGetTriggerCode>("wlxvESTUplk");
+    lib_systemstatemgr.Export<&sceSystemStateMgrIsBdDriveReady>("cmjuYpVujQs");
+    lib_systemstatemgr.Export<&sceSystemStateMgrIsGpuPerformanceNormal>("texLPLDXDso");
+    lib_systemstatemgr.Export<&sceSystemStateMgrIsShellUIShutdownInProgress>("asLBe0esmIY");
+    lib_systemstatemgr.Export<&sceSystemStateMgrIsStandbyModeEnabled>("j3IrOCL+DmM");
+    lib_systemstatemgr.Export<&sceSystemStateMgrLeaveMediaPlaybackMode>("88y5DztlXBE");
+    lib_systemstatemgr.Export<&sceSystemStateMgrNotifySystemSuspendResumeProgress>("H2f6ZwIqLJg");
+    lib_systemstatemgr.Export<&sceSystemStateMgrReboot>("uR1wFHXX1XQ");
+    lib_systemstatemgr.Export<&sceSystemStateMgrSendCecOneTouchPlayCommand>("gPx1b36zyMY");
+    lib_systemstatemgr.Export<&sceSystemStateMgrStartRebootTimer>("PcJ5DLzZXSs");
+    lib_systemstatemgr.Export<&sceSystemStateMgrStartShutdownTimer>("7qf7mhzOQPo");
+    lib_systemstatemgr.Export<&sceSystemStateMgrStartStadbyTimer>("ZwhQSHTqGpE");
+    lib_systemstatemgr.Export<&sceSystemStateMgrStartVshAutoUpdateTimer>("YWftBq50hcA");
+    lib_systemstatemgr.Export<&sceSystemStateMgrTickMusicPlayback>("ypl-BoZZKOM");
+    lib_systemstatemgr.Export<&sceSystemStateMgrTickPartyChat>("GvqPsPX4EUI");
+    lib_systemstatemgr.Export<&sceSystemStateMgrTurnOff>("gK3EX6ZKtKc");
+    lib_systemstatemgr.Export<&sceSystemStateMgrVshAutoUpdate>("U1dZXAjkBVo");
+    lib_systemstatemgr.Export<&sceSystemStateMgrWaitVshAutoUpdateVerifyDone>("geg26leOsvw");
+    lib_systemstatemgr.Export<&sceSystemStateMgrWakeUp>("6gtqLPVTdJY");
+    lib_systemstatemgr.Export<&Func_89F262179C22B49E>("ifJiF5witJ4");
+    lib_systemstatemgr.Export<&Func_AC8A8FAB4A1696B8>("rIqPq0oWlrg");
+
+    auto& lib_applaunchlink =
+        module.AddLibrary("libSceSystemServiceAppLaunchLink", 1, "libSceSystemService");
+    lib_applaunchlink.Export<&sceSystemServiceInvokeAppLaunchLink>("rTa0Vp-4nKA");
+
+    auto& lib_closedcaption =
+        module.AddLibrary("libSceSystemServiceClosedCaption", 1, "libSceSystemService");
+    lib_closedcaption.Export<&sceSystemServiceShowClosedCaptionAdvancedSettings>("uhD7g7zXIQo");
+    lib_closedcaption.Export<&sceSystemServiceShowClosedCaptionSettings>("5W6LurzMZaY");
+
+    auto& lib_eyetoeyedistance =
+        module.AddLibrary("libSceSystemServiceEyeToEyeDistance", 1, "libSceSystemService");
+    lib_eyetoeyedistance.Export<&sceSystemServiceDisablePersonalEyeToEyeDistanceSetting>(
+        "Mr1IgQaRff0");
+    lib_eyetoeyedistance.Export<&sceSystemServiceEnablePersonalEyeToEyeDistanceSetting>(
+        "O3irWUQ2s-g");
+
+    auto& lib_powersavelevel =
+        module.AddLibrary("libSceSystemServicePowerSaveLevel", 1, "libSceSystemService");
+    lib_powersavelevel.Export<&sceSystemServiceSetPowerSaveLevel>("nT-7-iG55M8");
+
+    auto& lib_forshellcoreonly =
+        module.AddLibrary("libSceSystemServiceForShellCoreOnly", 1, "libSceSystemService");
+    lib_forshellcoreonly.Export<&sceSystemServiceInitializeForShellCore>("gD4wh2+nuuU");
+
+    auto& lib_padspkrouting =
+        module.AddLibrary("libSceSystemServicePadspkRouting", 1, "libSceSystemService");
+    lib_padspkrouting.Export<&Func_7C1183FC73629929>("fBGD-HNimSk");
+
+    auto& lib_partyvoice =
+        module.AddLibrary("libSceSystemServicePartyVoice", 1, "libSceSystemService");
+    lib_partyvoice.Export<&sceSystemServiceDisablePartyVoice>("45QrFvUkrjg");
+    lib_partyvoice.Export<&sceSystemServiceReenablePartyVoice>("hU3bSlF2OKs");
+
+    auto& lib_platformprivacy =
+        module.AddLibrary("libSceSystemServicePlatformPrivacy", 1, "libSceSystemService");
+    lib_platformprivacy.Export<&sceSystemServiceGetPlatformPrivacyDefinitionData>("5u2WeL-PR2w");
+    lib_platformprivacy.Export<&sceSystemServiceGetPlatformPrivacyDefinitionVersion>("t5K+IeMVD1Q");
+    lib_platformprivacy.Export<&sceSystemServiceGetPlatformPrivacySetting>("hvoLYhc4cq0");
+
+    auto& lib_suspend = module.AddLibrary("libSceSystemServiceSuspend", 1, "libSceSystemService");
+    lib_suspend.Export<&sceSystemServiceDeclareReadyForSuspend>("EqcPA3ugRP8");
+    lib_suspend.Export<&sceSystemServiceDisableSuspendNotification>("Mi0qwCb+rvo");
+    lib_suspend.Export<&sceSystemServiceEnableSuspendNotification>("a5Kjjq6HgcU");
+
+    auto& lib_powercontrol =
+        module.AddLibrary("libSceSystemServicePowerControl", 1, "libSceSystemService");
+    lib_powercontrol.Export<&sceSystemServiceRequestPowerOff>("d4imyunHryo");
+    lib_powercontrol.Export<&sceSystemServiceRequestReboot>("oEJqGsNtFIw");
+
+    auto& lib_ps2emu = module.AddLibrary("libSceSystemServicePs2Emu", 1, "libSceSystemService");
+    lib_ps2emu.Export<&sceSystemServiceAddLocalProcessForPs2Emu>("tIdXUhSLyOU");
+    lib_ps2emu.Export<&sceSystemServiceGetParentSocketForPs2Emu>("qhPJ1EfqLjQ");
+    lib_ps2emu.Export<&sceSystemServiceKillLocalProcessForPs2Emu>("fKqJTnoZ8C8");
+    lib_ps2emu.Export<&sceSystemServiceShowImposeMenuForPs2Emu>("YtDk7X3FF08");
+
+    auto& lib_videotoken =
+        module.AddLibrary("libSceSystemServiceVideoToken", 1, "libSceSystemService");
+    lib_videotoken.Export<&sceSystemServiceSaveVideoToken>("DILuzcvXjGQ");
+
+    auto& lib_psmkit = module.AddLibrary("libSceSystemServicePsmKit", 1, "libSceSystemService");
+    lib_psmkit.Export<&sceSystemServiceAddLocalProcessForPsmKit>("cltshBrDLC0");
+    lib_psmkit.Export<&sceSystemServiceGetParentSocketForPsmKit>("4ZYuSI8i2aM");
+    lib_psmkit.Export<&sceSystemServiceKillLocalProcessForPsmKit>("7cTc7seJLfQ");
+
+    auto& lib_store = module.AddLibrary("libSceSystemServiceStore", 1, "libSceSystemService");
+    lib_store.Export<&sceSystemServiceLaunchStore>("Zj5FGJQPFxs");
+
+    auto& lib_telemetry =
+        module.AddLibrary("libSceSystemServiceTelemetry", 1, "libSceSystemService");
+    lib_telemetry.Export<&sceSystemServiceTelemetrySetData>("3nn7rnOdt1g");
+
+    auto& lib_tournamentmlg =
+        module.AddLibrary("libSceSystemServiceTournamentMlg", 1, "libSceSystemService");
+    lib_tournamentmlg.Export<&sceSystemServiceLaunchTournamentList>("G5AwzWnHxks");
+    lib_tournamentmlg.Export<&Func_C67FC780F5B6F71E>("xn-HgPW29x4");
+
+    auto& lib_udsapp = module.AddLibrary("libSceSystemServiceUdsApp", 1, "libSceSystemService");
+    lib_udsapp.Export<&sceSystemServiceLaunchUdsApp>("YNoDjc1BPJI");
+
+    auto& lib_videoservicewebapp =
+        module.AddLibrary("libSceSystemServiceVideoServiceWebApp", 1, "libSceSystemService");
+    lib_videoservicewebapp.Export<&sceSystemServiceLoadExecVideoServiceWebApp>("AmTvo3RT5ss");
+
+    auto& lib_voicerecognition =
+        module.AddLibrary("libSceSystemServiceVoiceRecognition", 1, "libSceSystemService");
+    lib_voicerecognition.Export<&sceSystemServiceDisableVoiceRecognition>("d3OnoKtNjGg");
+    lib_voicerecognition.Export<&sceSystemServiceReenableVoiceRecognition>("c-aFKhn74h0");
+
+    auto& lib_webbrowser =
+        module.AddLibrary("libSceSystemServiceWebBrowser", 1, "libSceSystemService");
+    lib_webbrowser.Export<&sceSystemServiceLaunchWebBrowser>("-+3hY+y8bNo");
+
+    auto& lib_youtubeaccountlinkstatus =
+        module.AddLibrary("libSceSystemServiceYouTubeAccountLinkStatus", 1, "libSceSystemService");
+    lib_youtubeaccountlinkstatus.Export<&sceSystemServiceDisableYouTubeAccountLinkNotification>(
+        "axzblV8OvWU");
+    lib_youtubeaccountlinkstatus.Export<&sceSystemServiceEnableYouTubeAccountLinkNotification>(
+        "y16IXiJfafA");
 };
 
 } // namespace Libraries::SystemService

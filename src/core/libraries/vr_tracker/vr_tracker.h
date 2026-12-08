@@ -6,8 +6,8 @@
 #include "common/types.h"
 #include "core/libraries/camera/camera.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::VrTracker {
@@ -388,7 +388,7 @@ sceVrTrackerUpdateMotionSensorData(const OrbisVrTrackerUpdateMotionSensorDataPar
 s32 PS4_SYSV_ABI Func_0FA4C949F8D3024E();
 s32 PS4_SYSV_ABI Func_285C6AFC09C42F7E();
 s32 PS4_SYSV_ABI Func_9A6CDB2103664F8A();
-s32 PS4_SYSV_ABI Func_B4D26B7D8B18DF06();
+s32 PS4_SYSV_ABI sceVrTrackerRegisterDeviceFor4thDS4();
 s32 PS4_SYSV_ABI sceVrTrackerSetDeviceRejection();
 s32 PS4_SYSV_ABI Func_1119B0BE399F37E7();
 s32 PS4_SYSV_ABI Func_4928B43816BC440D();
@@ -403,5 +403,5 @@ s32 PS4_SYSV_ABI sceVrTrackerStopLiveCapture();
 s32 PS4_SYSV_ABI sceVrTrackerUnregisterDevice(const s32 handle);
 s32 PS4_SYSV_ABI sceVrTrackerTerm();
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::VrTracker

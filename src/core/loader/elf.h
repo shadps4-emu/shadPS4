@@ -85,6 +85,7 @@ typedef enum : u16 {
     ET_DYN = 0x3,
     ET_CORE = 0x4,
     ET_SCE_EXEC = 0xfe00,
+    ET_SCE_REPLAY_EXEC = 0xfe01,
     ET_SCE_STUBLIB = 0xfe0c,
     ET_SCE_DYNEXEC = 0xfe10,
     ET_SCE_DYNAMIC = 0xfe18
@@ -347,11 +348,24 @@ struct elf_program_id_header {
 
 constexpr s64 DT_NULL = 0;
 constexpr s64 DT_NEEDED = 0x00000001;
+constexpr s64 DT_PLTRELSZ = 0x00000002;
+constexpr s64 DT_PLTGOT = 0x00000003;
+constexpr s64 DT_HASH = 0x00000004;
+constexpr s64 DT_STRTAB = 0x00000005;
+constexpr s64 DT_SYMTAB = 0x00000006;
 constexpr s64 DT_RELA = 0x00000007;
+constexpr s64 DT_RELASZ = 0x00000008;
+constexpr s64 DT_RELAENT = 0x00000009;
+constexpr s64 DT_STRSZ = 0x0000000a;
+constexpr s64 DT_SYMENT = 0x0000000b;
 constexpr s64 DT_INIT = 0x0000000c;
 constexpr s64 DT_FINI = 0x0000000d;
+constexpr s64 DT_SONAME = 0x0000000e;
+constexpr s64 DT_SYMBOLIC = 0x00000010;
+constexpr s64 DT_PLTREL = 0x00000014;
 constexpr s64 DT_DEBUG = 0x00000015;
 constexpr s64 DT_TEXTREL = 0x00000016;
+constexpr s64 DT_JMPREL = 0x00000017;
 constexpr s64 DT_INIT_ARRAY = 0x00000019;
 constexpr s64 DT_FINI_ARRAY = 0x0000001a;
 constexpr s64 DT_INIT_ARRAYSZ = 0x0000001b;
@@ -359,6 +373,9 @@ constexpr s64 DT_FINI_ARRAYSZ = 0x0000001c;
 constexpr s64 DT_FLAGS = 0x0000001e;
 constexpr s64 DT_PREINIT_ARRAY = 0x00000020;
 constexpr s64 DT_PREINIT_ARRAYSZ = 0x00000021;
+constexpr s64 DT_SCE_IDTABENTSZ = 0x60000005;
+constexpr s64 DT_RELACOUNT = 0x6ffffff9;
+constexpr s64 DT_FLAGS_1 = 0x6ffffffb;
 constexpr s64 DT_SCE_FINGERPRINT = 0x61000007;
 constexpr s64 DT_SCE_ORIGINAL_FILENAME = 0x61000009;
 constexpr s64 DT_SCE_MODULE_INFO = 0x6100000d;
@@ -366,6 +383,7 @@ constexpr s64 DT_SCE_NEEDED_MODULE = 0x6100000f;
 constexpr s64 DT_SCE_MODULE_ATTR = 0x61000011;
 constexpr s64 DT_SCE_EXPORT_LIB = 0x61000013;
 constexpr s64 DT_SCE_IMPORT_LIB = 0x61000015;
+constexpr s64 DT_SCE_EXPORT_LIB_ATTR = 0x61000017;
 constexpr s64 DT_SCE_IMPORT_LIB_ATTR = 0x61000019;
 constexpr s64 DT_SCE_HASH = 0x61000025;
 constexpr s64 DT_SCE_PLTGOT = 0x61000027;
@@ -413,6 +431,8 @@ constexpr u8 STV_INTERNAL = 1;
 constexpr u8 STV_HIDDEN = 2;
 constexpr u8 STV_PROTECTED = 3;
 
+constexpr u16 SHN_ABS = 0xfff1;
+
 struct elf_symbol {
     u8 GetBind() const {
         return st_info >> 4u;
@@ -444,11 +464,18 @@ struct elf_relocation {
     u64 rel_info;
     s64 rel_addend;
 };
-constexpr u32 R_X86_64_64 = 1; // Direct 64 bit
+constexpr u32 R_X86_64_NONE = 0;
+constexpr u32 R_X86_64_PC32 = 2;
+constexpr u32 R_X86_64_64 = 1;   // Direct 64 bit
+constexpr u32 R_X86_64_COPY = 5; // Copy symbol from shared object
 constexpr u32 R_X86_64_GLOB_DAT = 6;
 constexpr u32 R_X86_64_JUMP_SLOT = 7; // Create PLT entry
 constexpr u32 R_X86_64_RELATIVE = 8;  // Adjust by program base
 constexpr u32 R_X86_64_DTPMOD64 = 16;
+constexpr u32 R_X86_64_DTPOFF64 = 17;
+constexpr u32 R_X86_64_TPOFF64 = 18;
+constexpr u32 R_X86_64_DTPOFF32 = 21;
+constexpr u32 R_X86_64_TPOFF32 = 23;
 
 struct eh_frame_hdr {
     uint8_t version;
@@ -465,6 +492,10 @@ class Elf {
 public:
     Elf() = default;
     ~Elf();
+    Elf(Elf&&) noexcept = default;
+    Elf& operator=(Elf&&) noexcept = default;
+    Elf(const Elf&) = delete;
+    Elf& operator=(const Elf&) = delete;
 
     void Open(const std::filesystem::path& file_name);
     void Open(std::unique_ptr<Core::FileSys::IFile> handle);
@@ -489,6 +520,10 @@ public:
 
     [[nodiscard]] u64 GetElfEntry() const {
         return m_elf_header.e_entry;
+    }
+
+    [[nodiscard]] program_type_es GetSelfProgramType() const {
+        return m_self_id_header.program_type;
     }
 
     [[nodiscard]] bool IsSharedLib() const {

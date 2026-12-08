@@ -30,6 +30,8 @@
 #include <windows.h>
 #elif defined(__APPLE__)
 #include <sys/sysctl.h>
+#elif defined(__linux__)
+#include <sys/resource.h>
 #endif
 
 int main(int argc, char* argv[]) {
@@ -48,6 +50,11 @@ int main(int argc, char* argv[]) {
         std::cout << "shadPS4 only supports Apple Silicon Macs." << std::endl;
         return -1;
     }
+#endif
+
+#if defined(__linux__)
+    rlimit rl{0, 0};
+    setrlimit(RLIMIT_CORE, &rl);
 #endif
 
     CLI::App app{"shadPS4 Emulator CLI"};
