@@ -148,7 +148,7 @@ s32 PS4_SYSV_ABI sceSysmodulePreloadModuleForLibkernel() {
 }
 
 s32 PS4_SYSV_ABI sceSysmoduleUnloadModule(OrbisSysModule id) {
-    LOG_ERROR(Lib_SysModule, "(STUBBED) called, id = {:#x}", id);
+    LOG_INFO(Lib_SysModule, "called, id = {:#x}", id);
     if (id == 0) {
         return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
@@ -162,14 +162,34 @@ s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleByNameInternal() {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleInternal() {
-    LOG_ERROR(Lib_SysModule, "(STUBBED) called");
-    return ORBIS_OK;
+s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleInternal(OrbisSysModuleInternal id) {
+    LOG_INFO(Lib_SysModule, "called, id = {:#x}", id);
+    if ((id & 0x7fffffff) == 0) {
+        return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
+    }
+
+    // This specific module ID is unloaded unlocked.
+    if (id == 0x80000039) {
+        return UnloadModule(id, 0, nullptr, nullptr, true);
+    }
+    std::scoped_lock lk{g_mutex};
+    return UnloadModule(id, 0, nullptr, nullptr, true);
 }
 
-s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleInternalWithArg() {
-    LOG_ERROR(Lib_SysModule, "(STUBBED) called");
-    return ORBIS_OK;
+s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleInternalWithArg(OrbisSysModuleInternal id, s32 argc,
+                                                         const void* argv, u64 unk, s32* res_out) {
+    LOG_INFO(Lib_SysModule, "called, id = {:#x}", id);
+    s32 result = ValidateModuleId(id);
+    if (result < ORBIS_OK) {
+        return result;
+    }
+
+    if (unk != 0) {
+        return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
+    }
+
+    std::scoped_lock lk{g_mutex};
+    return UnloadModule(id, argc, argv, res_out, true);
 }
 
 void RegisterLib(HleModuleDefinition& module) {
