@@ -224,7 +224,7 @@ bool VideoOutDriver::IsOverlayAllowedLocked() const {
     if (!HasOpenNonCompositorPortLocked(focused_app_id)) {
         return false;
     }
-    return IsCompositorVisible() || Libraries::SystemService::IsImposeScreenOverlaid();
+    return IsCompositorVisible() && Libraries::SystemService::IsImposeScreenOverlaid();
 }
 
 VideoOutDriver::PresentTarget VideoOutDriver::GetPortPresentTargetLocked(
@@ -243,7 +243,7 @@ VideoOutDriver::PresentTarget VideoOutDriver::GetPortPresentTargetLocked(
     if (!HasOpenNonCompositorPortLocked(focused_app_id)) {
         return PresentTarget::Fullscreen;
     }
-    if (IsCompositorVisible() || Libraries::SystemService::IsImposeScreenOverlaid()) {
+    if (IsCompositorVisible() && Libraries::SystemService::IsImposeScreenOverlaid()) {
         return PresentTarget::Overlay;
     }
     return PresentTarget::None;

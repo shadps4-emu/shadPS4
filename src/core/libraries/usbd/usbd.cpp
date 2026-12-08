@@ -6,6 +6,7 @@
 #include "core/libraries/libs.h"
 #include "usbd.h"
 
+#include <mutex>
 #include <fmt/format.h>
 #include <libusb.h>
 
@@ -461,20 +462,23 @@ void RegisterDimensionsImports(HleModuleDefinition& module);
 void RegisterLib(HleModuleDefinition& module) {
     RegisterDimensionsImports(module);
     module.AddLibrary("libSceUsbd", 1, "libSceUsbd");
-    switch (EmulatorSettings.GetUsbDeviceBackend()) {
-    case UsbBackendType::SkylandersPortal:
-        usb_backend = std::make_shared<SkylandersPortalBackend>();
-        break;
-    case UsbBackendType::InfinityBase:
-        usb_backend = std::make_shared<InfinityBaseBackend>();
-        break;
-    case UsbBackendType::DimensionsToypad:
-        usb_backend = std::make_shared<DimensionsToypadBackend>();
-        break;
-    default:
-        usb_backend = std::make_shared<UsbRealBackend>();
-        break;
-    }
+    static std::once_flag backend_once;
+    std::call_once(backend_once, [] {
+        switch (EmulatorSettings.GetUsbDeviceBackend()) {
+        case UsbBackendType::SkylandersPortal:
+            usb_backend = std::make_shared<SkylandersPortalBackend>();
+            break;
+        case UsbBackendType::InfinityBase:
+            usb_backend = std::make_shared<InfinityBaseBackend>();
+            break;
+        case UsbBackendType::DimensionsToypad:
+            usb_backend = std::make_shared<DimensionsToypadBackend>();
+            break;
+        default:
+            usb_backend = std::make_shared<UsbRealBackend>();
+            break;
+        }
+    });
 
     auto& lib = module.AddLibrary("libSceUsbd", 1, "libSceUsbd");
     lib.Export<&sceUsbdAllocTransfer>("0ktE1PhzGFU");
