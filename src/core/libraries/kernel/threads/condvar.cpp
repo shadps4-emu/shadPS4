@@ -148,7 +148,8 @@ int PthreadCond::Wait(PthreadMutexT* mutex, const OrbisKernelTimespec* abstime, 
     for (;;) {
         curthread->CancelPoint() = true;
         curthread->ClearWake();
-        const bool cancel_pending = curthread->ShouldCancel();
+        const bool terminating = IsCurrentProcessTerminating();
+        const bool cancel_pending = curthread->ShouldCancel() || terminating;
         SleepqUnlock(this);
 
         if (cancel_pending) {
@@ -174,7 +175,7 @@ int PthreadCond::Wait(PthreadMutexT* mutex, const OrbisKernelTimespec* abstime, 
         if (curthread->Wchan() == nullptr) {
             error = 0;
             break;
-        } else if (curthread->ShouldCancel()) {
+        } else if (curthread->ShouldCancel() || IsCurrentProcessTerminating()) {
             if (SleepQueue* sq = SleepqLookup(this); sq != nullptr) {
                 has_user_waiters = SleepqRemove(sq, curthread);
             } else {
@@ -183,8 +184,11 @@ int PthreadCond::Wait(PthreadMutexT* mutex, const OrbisKernelTimespec* abstime, 
             }
             SleepqUnlock(this);
             curthread->mutex_obj = nullptr;
-            mp->CvLock(recurse);
             curthread->CancelPoint() = false;
+            if (IsCurrentProcessTerminating()) {
+                posix_pthread_exit(reinterpret_cast<void*>(1));
+            }
+            mp->CvLock(recurse);
             PthreadTestCancel();
             return 0;
         } else if (error == POSIX_ETIMEDOUT) {
@@ -274,26 +278,30 @@ int PthreadCond::Signal(Pthread* thread) {
     PthreadMutex* mp = td->mutex_obj;
     has_user_waiters = SleepqRemove(sq, td);
 
-    WakeSemaphore* wake_address = &td->GetHostContext()->wake_sema;
-    if (mp != nullptr && curthread != nullptr && mp->m_owner.load() == curthread) {
+    auto wake_ctx = td->GetHostContextShared();
+    if (wake_ctx != nullptr && mp != nullptr && curthread != nullptr &&
+        mp->m_owner.load() == curthread) {
         if (curthread->nwaiter_defer >= Pthread::MaxDeferWaiters) {
             curthread->WakeAll();
         }
-        curthread->defer_waiters[curthread->nwaiter_defer++] = &td->GetHostContext()->wake_sema;
-        mp->m_flags |= PthreadMutexFlags::Deferred;
-        wake_address = nullptr;
+        if (auto* cur_ctx = curthread->GetHostContext()) {
+            const int slot = curthread->nwaiter_defer++;
+            cur_ctx->defer_waiter_contexts[slot] = std::move(wake_ctx);
+            curthread->defer_waiters[slot] = &cur_ctx->defer_waiter_contexts[slot]->wake_sema;
+            mp->m_flags |= PthreadMutexFlags::Deferred;
+        }
     }
 
     SleepqUnlock(this);
-    if (wake_address != nullptr) {
-        wake_address->release();
+    if (wake_ctx != nullptr) {
+        wake_ctx->wake_sema.release();
     }
     return 0;
 }
 
 struct BroadcastArg {
     Pthread* curthread;
-    WakeSemaphore* immediate_wakes[Pthread::MaxDeferWaiters];
+    std::array<std::shared_ptr<HostThreadContext>, Pthread::MaxDeferWaiters> immediate_wakes{};
     int count;
 };
 
@@ -306,21 +314,30 @@ int PthreadCond::Broadcast() {
         auto* ba2 = static_cast<BroadcastArg*>(arg);
         Pthread* curthread = ba2->curthread;
         PthreadMutex* mp = td->mutex_obj;
+        auto wake_ctx = td->GetHostContextShared();
+        if (wake_ctx == nullptr) {
+            return;
+        }
 
         if (mp != nullptr && curthread != nullptr && mp->m_owner.load() == curthread) {
             if (curthread->nwaiter_defer >= Pthread::MaxDeferWaiters) {
                 curthread->WakeAll();
             }
-            curthread->defer_waiters[curthread->nwaiter_defer++] = &td->GetHostContext()->wake_sema;
-            mp->m_flags |= PthreadMutexFlags::Deferred;
+            if (auto* cur_ctx = curthread->GetHostContext()) {
+                const int slot = curthread->nwaiter_defer++;
+                cur_ctx->defer_waiter_contexts[slot] = std::move(wake_ctx);
+                curthread->defer_waiters[slot] = &cur_ctx->defer_waiter_contexts[slot]->wake_sema;
+                mp->m_flags |= PthreadMutexFlags::Deferred;
+            }
         } else {
             if (ba2->count >= Pthread::MaxDeferWaiters) {
                 for (int i = 0; i < ba2->count; i++) {
-                    ba2->immediate_wakes[i]->release();
+                    auto ctx = std::move(ba2->immediate_wakes[i]);
+                    ctx->wake_sema.release();
                 }
                 ba2->count = 0;
             }
-            ba2->immediate_wakes[ba2->count++] = &td->GetHostContext()->wake_sema;
+            ba2->immediate_wakes[ba2->count++] = std::move(wake_ctx);
         }
     };
 
@@ -336,7 +353,8 @@ int PthreadCond::Broadcast() {
     SleepqUnlock(this);
 
     for (int i = 0; i < ba.count; i++) {
-        ba.immediate_wakes[i]->release();
+        auto ctx = std::move(ba.immediate_wakes[i]);
+        ctx->wake_sema.release();
     }
     return 0;
 }

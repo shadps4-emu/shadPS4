@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/assert.h"
+#include "core/kernel/dynlib.h"
 #include "core/kernel/kernel.h"
 #include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/kernel/threads/thread_state.h"
@@ -40,17 +41,20 @@ int ThreadState::CreateStack(PthreadAttr* attr) {
      * spare stack lists and allocations from usrstack.
      */
     thread_list_lock.lock();
+    const auto* cur_proc = Core::TryCurProc();
+    const s32 cur_pid = cur_proc ? cur_proc->pid : 0;
 
     /*
      * If the stack and guard sizes are default, try to allocate a stack
      * from the default-size stack cache:
      */
     if (stacksize == ThrStackDefault && guardsize == ThrGuardDefault) {
-        if (!dstackq.empty()) {
-            /* Use the spare stack. */
-            Stack* spare_stack = dstackq.top();
-            dstackq.pop();
-            attr->stackaddr_attr = spare_stack->stackaddr;
+        for (auto it = dstackq.rbegin(); it != dstackq.rend(); ++it) {
+            if ((*it)->owner_pid == cur_pid) {
+                attr->stackaddr_attr = (*it)->stackaddr;
+                dstackq.erase(std::next(it).base());
+                break;
+            }
         }
     }
     /*
@@ -60,7 +64,8 @@ int ThreadState::CreateStack(PthreadAttr* attr) {
      */
     else {
         const auto it = std::ranges::find_if(mstackq, [&](Stack* stack) {
-            return stack->stacksize == stacksize && stack->guardsize == guardsize;
+            return stack->owner_pid == cur_pid && stack->stacksize == stacksize &&
+                   stack->guardsize == guardsize;
         });
         if (it != mstackq.end()) {
             attr->stackaddr_attr = (*it)->stackaddr;
@@ -148,7 +153,7 @@ void FreeSystemStack(void* addr, size_t size) {
     Core::Memory::Instance()->UnmapMemory(reinterpret_cast<VAddr>(addr), size);
 }
 
-void ThreadState::FreeStack(PthreadAttr* attr) {
+void ThreadState::FreeStack(PthreadAttr* attr, s32 owner_pid) {
     if (!attr || True(attr->flags & PthreadAttrFlags::StackUser) || !attr->stackaddr_attr) {
         return;
     }
@@ -158,15 +163,24 @@ void ThreadState::FreeStack(PthreadAttr* attr) {
     spare_stack->stacksize = RoundUp(attr->stacksize_attr);
     spare_stack->guardsize = RoundUp(attr->guardsize_attr);
     spare_stack->stackaddr = attr->stackaddr_attr;
+    spare_stack->owner_pid = owner_pid;
 
     if (spare_stack->stacksize == ThrStackDefault && spare_stack->guardsize == ThrGuardDefault) {
         /* Default stack/guard size. */
-        dstackq.push(spare_stack);
+        dstackq.push_back(spare_stack);
     } else {
         /* Non-default stack/guard size. */
         mstackq.push_back(spare_stack);
     }
     attr->stackaddr_attr = nullptr;
+}
+
+void ThreadState::PurgeStacksForPidLocked(s32 pid) {
+    if (pid == 0) {
+        return;
+    }
+    std::erase_if(dstackq, [pid](Stack* stack) { return stack->owner_pid == pid; });
+    std::erase_if(mstackq, [pid](Stack* stack) { return stack->owner_pid == pid; });
 }
 
 } // namespace Libraries::Kernel

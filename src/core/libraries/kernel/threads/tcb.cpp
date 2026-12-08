@@ -8,21 +8,22 @@
 #include "core/kernel/dynlib.h"
 #include "core/libraries/kernel/memory.h"
 #include "core/libraries/kernel/threads/pthread.h"
+#include "core/libraries/kernel/threads/thread_state.h"
 #include "core/libraries/libs.h"
 #include "core/tls.h"
 
 namespace Libraries::Kernel {
 
 extern thread_local Pthread* g_curthread;
+extern thread_local HostThreadContext* g_curhostthread;
 
 static constexpr size_t TlsTcbSize = 0x40;
 static constexpr size_t TlsTcbAlign = 0x20;
-
 static std::shared_mutex RtldLock;
-static std::atomic<u32> g_tls_generation{1};
-
 void IncrementTlsGeneration() {
-    ++g_tls_generation;
+    if (auto* proc = Core::TryCurProc()) {
+        proc->p_dynlib.IncrementTlsGeneration();
+    }
 }
 
 static void* AllocateTls(Core::DynlibsInfo& dl, bool is_primary) {
@@ -38,15 +39,29 @@ static void* AllocateTls(Core::DynlibsInfo& dl, bool is_primary) {
         const int ret = sceKernelMapNamedFlexibleMemory(
             reinterpret_cast<VAddr*>(&addr_out), tls_aligned, 3, 0, "SceKernelPrimaryTcbTls");
         ASSERT_MSG(ret == 0, "Unable to allocate TLS+TCB for the primary thread");
+        dl.primary_tls_base = addr_out;
     } else if (dl.heap_api && dl.heap_api->heap_malloc) {
         addr_out = dl.heap_api->heap_malloc(total_tls_size);
     } else {
         addr_out = std::malloc(total_tls_size);
+        if (addr_out != nullptr) {
+            dl.host_tls_allocs.insert(addr_out);
+        }
     }
     return addr_out;
 }
 
 static void FreeTls(Core::DynlibsInfo& dl, void* pointer) {
+    if (pointer == nullptr || pointer == dl.primary_tls_base) {
+        return;
+    }
+    if (dl.host_tls_allocs.erase(pointer) > 0) {
+        std::free(pointer);
+        return;
+    }
+    if (dl.skip_guest_heap_free) {
+        return;
+    }
     if (dl.heap_api && dl.heap_api->heap_free) {
         dl.heap_api->heap_free(pointer);
     } else {
@@ -57,32 +72,55 @@ static void FreeTls(Core::DynlibsInfo& dl, void* pointer) {
 static void AllocateDtv(Core::DynlibsInfo& dl, Core::Tcb& tcb) {
     std::scoped_lock lk{dl.sx_bind};
     auto* dtv = new Core::DtvEntry[dl.tls_max + 2]{};
-    dtv[0].counter = g_tls_generation.load();
+    dtv[0].counter = dl.tls_generation.load(std::memory_order_acquire);
     dtv[1].counter = dl.tls_max;
     auto* tls_end = reinterpret_cast<u8*>(&tcb);
-    for (const auto& entry : dl.list_main) {
-        const auto& tls = entry.obj->tls;
-        if (tls.offset != 0) {
+    for (const auto& obj : dl.objects) {
+        if (False(obj.rtld_flags & Core::RtldFlags::TlsDone)) {
+            continue;
+        }
+        const auto& tls = obj.tls;
+        if (tls.offset != 0 && tls.modid > 0 && tls.modid <= dl.tls_max) {
             auto* dest = tls_end - tls.offset;
-            std::memcpy(dest, reinterpret_cast<const void*>(tls.image_virtual_addr),
-                        tls.init_image_size);
+            if (tls.init_image_size > 0 && tls.image_virtual_addr != 0) {
+                std::memcpy(dest, reinterpret_cast<const void*>(tls.image_virtual_addr),
+                            tls.init_image_size);
+            }
             dtv[tls.modid + 1].pointer = dest;
         }
     }
     tcb.tcb_dtv = dtv;
 }
 
-Core::Tcb* TcbCtor(Pthread* thread, int initial) {
+static Core::DynlibsInfo& ActiveTlsDynlib(std::shared_ptr<Core::Proc>& keeper) {
+    auto& proc = Core::CurProc();
+    if (!proc.p_dynlib.objects.empty()) {
+        return proc.p_dynlib;
+    }
+    keeper = Core::FindProc(proc.ppid);
+    if (keeper && !keeper->p_dynlib.objects.empty()) {
+        return keeper->p_dynlib;
+    }
+    return Core::PrimaryProc().p_dynlib;
+}
+
+Core::Tcb* TcbCtor(Pthread* thread, HostThreadContext* host_ctx, int initial) {
     std::scoped_lock lk{RtldLock};
 
-    auto& dl = Core::CurProc().p_dynlib;
-    auto* addr_out = AllocateTls(dl, initial);
+    std::shared_ptr<Core::Proc> keeper;
+    auto& dl = ActiveTlsDynlib(keeper);
+    auto* addr_out = AllocateTls(dl, initial != 0);
     ASSERT_MSG(addr_out, "Unable to allocate guest TCB");
+
+    if (host_ctx != nullptr) {
+        host_ctx->tls_dl = &dl;
+        host_ctx->tls_alloc_base = addr_out;
+    }
 
     const auto static_tls_size = dl.tls_static_size;
     auto* tcb = reinterpret_cast<Core::Tcb*>(static_cast<u8*>(addr_out) + static_tls_size);
-    memset(addr_out, 0, static_tls_size);
-    memset(tcb, 0, sizeof(Core::Tcb));
+    std::memset(addr_out, 0, static_tls_size);
+    std::memset(tcb, 0, sizeof(Core::Tcb));
     tcb->tcb_self = tcb;
     tcb->tcb_canary = 0xDEADBEEF54321ABC;
     AllocateDtv(dl, *tcb);
@@ -94,27 +132,36 @@ Core::Tcb* TcbCtor(Pthread* thread, int initial) {
     return tcb;
 }
 
+void TcbDtor(Core::Tcb* oldtls, HostThreadContext* host_ctx);
+
 void InitializePrimaryThreadTls() {
-    g_tls_generation = 1;
     auto* thread = g_curthread;
-    ASSERT_MSG(thread && !thread->tcb, "Primary thread TLS is already initialized");
-    thread->tcb = TcbCtor(thread, 1 /* primary thread TLS */);
+    ASSERT_MSG(thread, "Primary thread is not initialized");
+    if (thread->tcb) {
+        TcbDtor(thread->tcb, thread->GetHostContext());
+        thread->tcb = nullptr;
+    }
+    thread->tcb = TcbCtor(thread, thread->GetHostContext(), 1 /* primary thread TLS */);
     ASSERT_MSG(thread->tcb, "Unable to initialize primary thread TLS");
     Core::InitializeTLS();
+    Core::SetTcbBase(thread->tcb);
 }
 
-void TcbDtor(Core::Tcb* oldtls) {
+void TcbDtor(Core::Tcb* oldtls, HostThreadContext* host_ctx) {
     if (!oldtls) {
         return;
     }
     std::scoped_lock lk{RtldLock};
     auto* dtv_table = oldtls->tcb_dtv;
 
-    auto& dl = Core::CurProc().p_dynlib;
+    std::shared_ptr<Core::Proc> keeper;
+    auto* dl_ptr = host_ctx != nullptr ? host_ctx->tls_dl : nullptr;
+    auto& dl = dl_ptr != nullptr ? *dl_ptr : ActiveTlsDynlib(keeper);
     const u32 num_dtvs = dtv_table[1].counter;
 
-    const u32 static_tls_size = dl.tls_static_size;
-    u8* tls_base = (u8*)oldtls - static_tls_size;
+    u8* tls_base = (host_ctx != nullptr && host_ctx->tls_alloc_base != nullptr)
+                       ? static_cast<u8*>(host_ctx->tls_alloc_base)
+                       : (reinterpret_cast<u8*>(oldtls) - dl.tls_static_size);
 
     for (u32 i = 1; i <= num_dtvs; i++) {
         u8* dtv_ptr = dtv_table[i + 1].pointer;
@@ -133,7 +180,9 @@ struct TlsIndex {
 };
 
 void* PS4_SYSV_ABI TlsGetAddr(TlsIndex* index) {
-    auto& dl = Core::CurProc().p_dynlib;
+    std::shared_ptr<Core::Proc> keeper;
+    auto* dl_ptr = g_curhostthread != nullptr ? g_curhostthread->tls_dl : nullptr;
+    auto& dl = dl_ptr != nullptr ? *dl_ptr : ActiveTlsDynlib(keeper);
     const auto module_index = index->ti_module;
     const auto offset = index->ti_offset;
     std::scoped_lock lk{dl.sx_bind};
@@ -155,7 +204,10 @@ void* PS4_SYSV_ABI TlsGetAddr(TlsIndex* index) {
 
     auto* tcb = Core::GetTcbBase();
     auto* dtv_table = tcb->tcb_dtv;
-    const u32 tls_generation = g_tls_generation.load();
+    u8* tls_base = (g_curhostthread != nullptr && g_curhostthread->tls_alloc_base != nullptr)
+                       ? static_cast<u8*>(g_curhostthread->tls_alloc_base)
+                       : (reinterpret_cast<u8*>(tcb) - dl.tls_static_size);
+    const u32 tls_generation = dl.tls_generation.load(std::memory_order_acquire);
     if (dtv_table[0].counter != tls_generation) {
         // Generation counter changed, a dynamic module was either loaded or unloaded.
         const u32 old_num_dtvs = dtv_table[1].counter;
@@ -167,10 +219,8 @@ void* PS4_SYSV_ABI TlsGetAddr(TlsIndex* index) {
             const bool still_loaded = std::ranges::any_of(
                 dl.objects, [i](const Core::LibraryInfo& obj) { return obj.tls.modid == i; });
             if (!still_loaded) {
-                if (dl.heap_api && dl.heap_api->heap_free) {
-                    dl.heap_api->heap_free(ptr);
-                } else {
-                    std::free(ptr);
+                if (ptr < tls_base || reinterpret_cast<const u8*>(tcb) < ptr) {
+                    FreeTls(dl, ptr);
                 }
                 dtv_table[i + 1].pointer = nullptr;
             }
@@ -183,8 +233,9 @@ void* PS4_SYSV_ABI TlsGetAddr(TlsIndex* index) {
             new_dtv_table[1].counter = dl.tls_max;
             delete[] dtv_table;
 
-            // Update TCB pointer.
+            // Update TCB pointer and LDT shadow on macOS.
             tcb->tcb_dtv = new_dtv_table;
+            Core::SetTcbBase(tcb);
             dtv_table = new_dtv_table;
         } else {
             dtv_table[0].counter = tls_generation;
@@ -195,15 +246,23 @@ void* PS4_SYSV_ABI TlsGetAddr(TlsIndex* index) {
     if (!addr) {
         // LibraryInfo was just loaded by above code. Allocate TLS block for it.
         const u32 init_image_size = module->tls.init_image_size;
+        const size_t alloc_size = std::max<size_t>(1, module->tls.image_size);
         u8* dest{};
         if (dl.heap_api && dl.heap_api->heap_malloc) {
-            dest = reinterpret_cast<u8*>(dl.heap_api->heap_malloc(module->tls.image_size));
+            dest = reinterpret_cast<u8*>(dl.heap_api->heap_malloc(alloc_size));
         } else {
-            dest = reinterpret_cast<u8*>(std::malloc(module->tls.image_size));
+            dest = reinterpret_cast<u8*>(std::malloc(alloc_size));
+            if (dest != nullptr) {
+                dl.host_tls_allocs.insert(dest);
+            }
         }
-        const u8* src = reinterpret_cast<const u8*>(module->tls.image_virtual_addr);
-        std::memcpy(dest, src, init_image_size);
-        std::memset(dest + init_image_size, 0, module->tls.image_size - init_image_size);
+        if (init_image_size > 0 && module->tls.image_virtual_addr != 0) {
+            const u8* src = reinterpret_cast<const u8*>(module->tls.image_virtual_addr);
+            std::memcpy(dest, src, init_image_size);
+        }
+        if (module->tls.image_size > init_image_size) {
+            std::memset(dest + init_image_size, 0, module->tls.image_size - init_image_size);
+        }
         dtv_table[module_index + 1].pointer = dest;
         addr = dest;
     }

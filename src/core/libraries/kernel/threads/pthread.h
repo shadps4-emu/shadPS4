@@ -20,7 +20,12 @@
 #include "core/thread.h"
 #include "core/tls.h"
 
-#define GLOBAL_PID 0xBAD1
+#define GLOBAL_PID 100
+
+namespace Core {
+struct Proc;
+struct DynlibsInfo;
+} // namespace Core
 
 namespace Libraries {
 struct HleModuleDefinition;
@@ -259,6 +264,7 @@ using PthreadAttrT = PthreadAttr*;
 static_assert(sizeof(PthreadAttr) == 0x40);
 
 static constexpr u32 ThrStackDefault = 64_KB;
+static constexpr u32 ThrStackDefaultSystem = 2_MB;
 static constexpr u32 ThrStackInitial = 2_MB;
 static constexpr u32 ThrPageSize = 16_KB;
 static constexpr u32 ThrGuardDefault = ThrPageSize;
@@ -320,10 +326,12 @@ enum class ThreadListFlags : u32 {
     InTdList = 2,
     InGcList = 4,
 };
+DECLARE_ENUM_FLAG_OPERATORS(ThreadListFlags)
 
 using PthreadEntryFunc = void* PS4_SYSV_ABI (*)(void*);
 
 constexpr s32 TidTerminated = 1;
+constexpr u32 PthreadMaxDeferWaiters = 50;
 
 struct SleepQueue;
 
@@ -345,6 +353,10 @@ struct HostThreadContext {
 
     SleepQueue* sleepqueue{nullptr};
     void* wchan{nullptr};
+    std::array<std::shared_ptr<HostThreadContext>, PthreadMaxDeferWaiters> defer_waiter_contexts{};
+    Core::Proc* owner_proc{nullptr};
+    Core::DynlibsInfo* tls_dl{nullptr};
+    void* tls_alloc_base{nullptr};
 
     std::array<std::atomic<u32>, 128> pending_signal_counts{};
     std::array<std::atomic<u32>, 4> guest_sigmask{};
@@ -355,16 +367,37 @@ struct HostThreadContext {
     OrbisKernelExceptionHandlerStack sigaltstack{};
     Mcontext suspended_context{};
     std::atomic_bool is_suspended_in_signal{false};
+    std::atomic<u32> safe_suspend_depth{0};
 };
 
 extern thread_local HostThreadContext* g_curhostthread;
 extern thread_local Pthread* g_curthread;
 
+struct ScopedSafeSuspend {
+    HostThreadContext* ctx;
+
+    explicit ScopedSafeSuspend() noexcept : ctx(g_curhostthread) {
+        if (ctx != nullptr) {
+            ctx->safe_suspend_depth.fetch_add(1, std::memory_order_acq_rel);
+        }
+    }
+
+    ~ScopedSafeSuspend() {
+        if (ctx != nullptr) {
+            ctx->safe_suspend_depth.fetch_sub(1, std::memory_order_release);
+        }
+    }
+
+    ScopedSafeSuspend(const ScopedSafeSuspend&) = delete;
+    ScopedSafeSuspend& operator=(const ScopedSafeSuspend&) = delete;
+};
+
 HostThreadContext* GetHostThreadContext(Pthread* thread);
+std::shared_ptr<HostThreadContext> GetHostThreadContextShared(Pthread* thread);
 
 struct Pthread {
     static constexpr u32 ThrMagic = 0xd09ba115U;
-    static constexpr u32 MaxDeferWaiters = 50;
+    static constexpr u32 MaxDeferWaiters = PthreadMaxDeferWaiters;
 
     // 0x00
     std::atomic<s64> tid{0};
@@ -484,6 +517,10 @@ struct Pthread {
         return GetHostThreadContext(const_cast<Pthread*>(this));
     }
 
+    std::shared_ptr<HostThreadContext> GetHostContextShared() const {
+        return GetHostThreadContextShared(const_cast<Pthread*>(this));
+    }
+
     std::mutex& GetLock() const {
         return GetHostContext()->lock;
     }
@@ -501,7 +538,7 @@ struct Pthread {
     }
 
     void Wake() {
-        if (auto* ctx = GetHostContext()) {
+        if (auto ctx = GetHostContextShared()) {
             ctx->wake_sema.release();
         }
     }
@@ -573,18 +610,19 @@ struct Pthread {
     }
 
     void WakeAll() {
+        auto* cur_ctx = GetHostContext();
         for (int i = 0; i < nwaiter_defer; i++) {
-            auto* waiter = reinterpret_cast<WakeSemaphore*>(defer_waiters[i]);
             defer_waiters[i] = nullptr;
-            if (waiter != nullptr) {
-                waiter->release();
+            if (cur_ctx != nullptr && cur_ctx->defer_waiter_contexts[i] != nullptr) {
+                auto waiter_ctx = std::move(cur_ctx->defer_waiter_contexts[i]);
+                waiter_ctx->wake_sema.release();
             }
         }
         nwaiter_defer = 0;
     }
 
     void ClearWake() {
-        if (auto* ctx = GetHostContext()) {
+        if (auto ctx = GetHostContextShared()) {
             while (ctx->wake_sema.try_acquire_pending()) {
             }
         }
@@ -599,6 +637,7 @@ struct Pthread {
         if (!ctx) {
             return false;
         }
+        ScopedSafeSuspend safe_suspend;
         if (abstime == THR_RELTIME) {
             constexpr u64 MaxUsec =
                 static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
@@ -701,12 +740,36 @@ using PthreadT = Pthread*;
 
 extern thread_local Pthread* g_curthread;
 
+PthreadAttr DefaultPthreadAttr();
+bool IsCurrentProcessTerminating() noexcept;
 void PthreadTestCancel();
 void PthreadCancelInterrupt() noexcept;
 #ifndef _WIN32
 bool IsPthreadCancelSignal(int native_signal) noexcept;
 #endif
 void PS4_SYSV_ABI posix_pthread_exit(void* status);
+s32 PS4_SYSV_ABI sceKernelCreateSema(u64* sem, const char* pName, u32 attr, s32 initCount,
+                                     s32 maxCount, const void* pOptParam);
+s32 PS4_SYSV_ABI sceKernelOpenSema(u64* sem, const char* pName);
+s32 PS4_SYSV_ABI sceKernelCloseSema(u64 sem);
+s32 PS4_SYSV_ABI sceKernelWaitSema(u64 sem, s32 needCount, u32* pTimeout);
+s32 PS4_SYSV_ABI sceKernelSignalSema(u64 sem, s32 signalCount);
+s32 PS4_SYSV_ABI sceKernelPollSema(u64 sem, s32 needCount);
+s32 PS4_SYSV_ABI sceKernelDeleteSema(u64 sem);
+struct OrbisKernelEventFlagOptParam;
+int PS4_SYSV_ABI sceKernelCreateEventFlag(u64* ef, const char* pName, u32 attr, u64 initPattern,
+                                          const OrbisKernelEventFlagOptParam* pOptParam);
+int PS4_SYSV_ABI sceKernelOpenEventFlag(u64* ef, const char* pName);
+int PS4_SYSV_ABI sceKernelCloseEventFlag(u64 ef);
+int PS4_SYSV_ABI sceKernelClearEventFlag(u64 ef, u64 bitPattern);
+int PS4_SYSV_ABI sceKernelSetEventFlag(u64 ef, u64 bitPattern);
+int PS4_SYSV_ABI sceKernelPollEventFlag(u64 ef, u64 bitPattern, u32 waitMode, u64* pResultPat);
+
+void WakeProcessSemaphores(s32 pid);
+void CleanupProcessSemaphores(s32 pid);
+void WakeProcessEventFlags(s32 pid);
+void CleanupProcessEventFlags(s32 pid);
+void TerminateProcessThreads(Core::Proc& proc, bool exclude_current);
 
 void RegisterBarrier(HleModuleDefinition& module);
 void RegisterMutex(HleModuleDefinition& module);

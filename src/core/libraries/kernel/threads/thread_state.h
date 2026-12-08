@@ -8,11 +8,15 @@
 #include <memory>
 #include <mutex>
 #include <set>
-#include <stack>
 #include <unordered_map>
+#include <vector>
 #include "common/singleton.h"
 #include "common/slab_heap.h"
 #include "common/types.h"
+
+namespace Core {
+struct Proc;
+}
 
 namespace Libraries::Kernel {
 
@@ -24,6 +28,7 @@ struct Stack {
     size_t stacksize; /* Stack size (rounded up). */
     size_t guardsize; /* Guard size. */
     void* stackaddr;  /* Stack address. */
+    s32 owner_pid;
 };
 
 struct ThreadState {
@@ -34,10 +39,12 @@ struct ThreadState {
     explicit ThreadState();
 
     bool GcNeeded() const noexcept {
-        return gc_list.size() >= GcThreshold;
+        return gc_count.load(std::memory_order_relaxed) >= GcThreshold;
     }
 
     void Collect(Pthread* curthread);
+
+    void CollectForProcess(Core::Proc* proc);
 
     void TryCollect(Pthread* thread);
 
@@ -53,7 +60,9 @@ struct ThreadState {
 
     int CreateStack(PthreadAttr* attr);
 
-    void FreeStack(PthreadAttr* attr);
+    void FreeStack(PthreadAttr* attr, s32 owner_pid = 0);
+
+    void PurgeStacksForPidLocked(s32 pid);
 
     void Link(Pthread* curthread, Pthread* thread) {
         {
@@ -80,19 +89,29 @@ struct ThreadState {
         return it != host_contexts.end() ? it->second.get() : nullptr;
     }
 
+    std::shared_ptr<HostThreadContext> GetHostContextShared(Pthread* thread) {
+        if (!thread) {
+            return nullptr;
+        }
+        std::scoped_lock lk{host_ctx_lock};
+        auto it = host_contexts.find(thread);
+        return it != host_contexts.end() ? it->second : nullptr;
+    }
+
     std::mutex host_ctx_lock;
-    std::unordered_map<Pthread*, std::unique_ptr<HostThreadContext>> host_contexts;
+    std::unordered_map<Pthread*, std::shared_ptr<HostThreadContext>> host_contexts;
 
     Common::SlabHeap<Pthread> thread_heap;
     std::set<Pthread*> threads;
     std::list<Pthread*> free_threads;
     std::list<Pthread*> gc_list;
+    std::atomic<size_t> gc_count{0};
     std::mutex free_thread_lock;
     std::mutex tcb_lock;
     std::mutex thread_list_lock;
     std::atomic<s32> total_threads{};
     std::atomic<s32> active_threads{};
-    std::stack<Stack*> dstackq;
+    std::vector<Stack*> dstackq;
     std::list<Stack*> mstackq;
     VAddr last_stack = 0;
 };
