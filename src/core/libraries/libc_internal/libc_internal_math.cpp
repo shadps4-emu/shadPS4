@@ -115,33 +115,34 @@ float PS4_SYSV_ABI internal_log10f(float x) {
     return log10f(x);
 }
 
-void RegisterlibSceLibcInternalMath(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("H8ya2H00jbI", "libSceLibcInternal", 1, "libSceLibcInternal", internal_sin);
-    LIB_FUNCTION("Q4rRL34CEeE", "libSceLibcInternal", 1, "libSceLibcInternal", internal_sinf);
-    LIB_FUNCTION("2WE3BTYVwKM", "libSceLibcInternal", 1, "libSceLibcInternal", internal_cos);
-    LIB_FUNCTION("-P6FNMzk2Kc", "libSceLibcInternal", 1, "libSceLibcInternal", internal_cosf);
-    LIB_FUNCTION("jMB7EFyu30Y", "libSceLibcInternal", 1, "libSceLibcInternal", internal_sincos);
-    LIB_FUNCTION("pztV4AF18iI", "libSceLibcInternal", 1, "libSceLibcInternal", internal_sincosf);
-    LIB_FUNCTION("T7uyNqP7vQA", "libSceLibcInternal", 1, "libSceLibcInternal", internal_tan);
-    LIB_FUNCTION("ZE6RNL+eLbk", "libSceLibcInternal", 1, "libSceLibcInternal", internal_tanf);
-    LIB_FUNCTION("7Ly52zaL44Q", "libSceLibcInternal", 1, "libSceLibcInternal", internal_asin);
-    LIB_FUNCTION("GZWjF-YIFFk", "libSceLibcInternal", 1, "libSceLibcInternal", internal_asinf);
-    LIB_FUNCTION("JBcgYuW8lPU", "libSceLibcInternal", 1, "libSceLibcInternal", internal_acos);
-    LIB_FUNCTION("QI-x0SL8jhw", "libSceLibcInternal", 1, "libSceLibcInternal", internal_acosf);
-    LIB_FUNCTION("OXmauLdQ8kY", "libSceLibcInternal", 1, "libSceLibcInternal", internal_atan);
-    LIB_FUNCTION("weDug8QD-lE", "libSceLibcInternal", 1, "libSceLibcInternal", internal_atanf);
-    LIB_FUNCTION("HUbZmOnT-Dg", "libSceLibcInternal", 1, "libSceLibcInternal", internal_atan2);
-    LIB_FUNCTION("EH-x713A99c", "libSceLibcInternal", 1, "libSceLibcInternal", internal_atan2f);
-    LIB_FUNCTION("NVadfnzQhHQ", "libSceLibcInternal", 1, "libSceLibcInternal", internal_exp);
-    LIB_FUNCTION("8zsu04XNsZ4", "libSceLibcInternal", 1, "libSceLibcInternal", internal_expf);
-    LIB_FUNCTION("dnaeGXbjP6E", "libSceLibcInternal", 1, "libSceLibcInternal", internal_exp2);
-    LIB_FUNCTION("wuAQt-j+p4o", "libSceLibcInternal", 1, "libSceLibcInternal", internal_exp2f);
-    LIB_FUNCTION("9LCjpWyQ5Zc", "libSceLibcInternal", 1, "libSceLibcInternal", internal_pow);
-    LIB_FUNCTION("1D0H2KNjshE", "libSceLibcInternal", 1, "libSceLibcInternal", internal_powf);
-    LIB_FUNCTION("rtV7-jWC6Yg", "libSceLibcInternal", 1, "libSceLibcInternal", internal_log);
-    LIB_FUNCTION("RQXLbdT2lc4", "libSceLibcInternal", 1, "libSceLibcInternal", internal_logf);
-    LIB_FUNCTION("WuMbPBKN1TU", "libSceLibcInternal", 1, "libSceLibcInternal", internal_log10);
-    LIB_FUNCTION("lhpd6Wk6ccs", "libSceLibcInternal", 1, "libSceLibcInternal", internal_log10f);
+void RegisterlibSceLibcInternalMath(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceLibcInternal", 1, "libSceLibcInternal");
+    lib.Export<&internal_sin>("H8ya2H00jbI");
+    lib.Export<&internal_sinf>("Q4rRL34CEeE");
+    lib.Export<&internal_cos>("2WE3BTYVwKM");
+    lib.Export<&internal_cosf>("-P6FNMzk2Kc");
+    lib.Export<&internal_sincos>("jMB7EFyu30Y");
+    lib.Export<&internal_sincosf>("pztV4AF18iI");
+    lib.Export<&internal_tan>("T7uyNqP7vQA");
+    lib.Export<&internal_tanf>("ZE6RNL+eLbk");
+    lib.Export<&internal_asin>("7Ly52zaL44Q");
+    lib.Export<&internal_asinf>("GZWjF-YIFFk");
+    lib.Export<&internal_acos>("JBcgYuW8lPU");
+    lib.Export<&internal_acosf>("QI-x0SL8jhw");
+    lib.Export<&internal_atan>("OXmauLdQ8kY");
+    lib.Export<&internal_atanf>("weDug8QD-lE");
+    lib.Export<&internal_atan2>("HUbZmOnT-Dg");
+    lib.Export<&internal_atan2f>("EH-x713A99c");
+    lib.Export<&internal_exp>("NVadfnzQhHQ");
+    lib.Export<&internal_expf>("8zsu04XNsZ4");
+    lib.Export<&internal_exp2>("dnaeGXbjP6E");
+    lib.Export<&internal_exp2f>("wuAQt-j+p4o");
+    lib.Export<&internal_pow>("9LCjpWyQ5Zc");
+    lib.Export<&internal_powf>("1D0H2KNjshE");
+    lib.Export<&internal_log>("rtV7-jWC6Yg");
+    lib.Export<&internal_logf>("RQXLbdT2lc4");
+    lib.Export<&internal_log10>("WuMbPBKN1TU");
+    lib.Export<&internal_log10f>("lhpd6Wk6ccs");
 }
 
 } // namespace Libraries::LibcInternal

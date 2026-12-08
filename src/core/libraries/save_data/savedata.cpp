@@ -1724,7 +1724,7 @@ Error PS4_SYSV_ABI sceSaveDataTerminate() {
     }
     sceSaveDataUnregisterEventCallback();
     g_initialized = false;
-    Backup::StopThread();
+    Backup::StopThread(true);
     return Error::OK;
 }
 
@@ -1780,142 +1780,104 @@ int PS4_SYSV_ABI Func_02E4C4D201716422() {
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("dQ2GohUHXzk", "libSceSaveData", 1, "libSceSaveData", sceSaveDataAbort);
-    LIB_FUNCTION("z1JA8-iJt3k", "libSceSaveData", 1, "libSceSaveData", sceSaveDataBackup);
-    LIB_FUNCTION("kLJQ3XioYiU", "libSceSaveData", 1, "libSceSaveData", sceSaveDataBindPsnAccount);
-    LIB_FUNCTION("hHHCPRqA3+g", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataBindPsnAccountForSystemBackup);
-    LIB_FUNCTION("ykwIZfVD08s", "libSceSaveData", 1, "libSceSaveData", sceSaveDataChangeDatabase);
-    LIB_FUNCTION("G0hFeOdRCUs", "libSceSaveData", 1, "libSceSaveData", sceSaveDataChangeInternal);
-    LIB_FUNCTION("RQOqDbk3bSU", "libSceSaveData", 1, "libSceSaveData", sceSaveDataCheckBackupData);
-    LIB_FUNCTION("rYvLW1z2poM", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataCheckBackupDataForCdlg);
-    LIB_FUNCTION("v1TrX+3ZB10", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataCheckBackupDataInternal);
-    LIB_FUNCTION("-eczr5e4dsI", "libSceSaveData", 1, "libSceSaveData", sceSaveDataCheckCloudData);
-    LIB_FUNCTION("4OPOZxfVkHA", "libSceSaveData", 1, "libSceSaveData", sceSaveDataCheckIpmiIfSize);
-    LIB_FUNCTION("1i0rfc+mfa8", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataCheckSaveDataBroken);
-    LIB_FUNCTION("p6A1adyQi3E", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataCheckSaveDataVersion);
-    LIB_FUNCTION("S49B+I96kpk", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataCheckSaveDataVersionLatest);
-    LIB_FUNCTION("Wz-4JZfeO9g", "libSceSaveData", 1, "libSceSaveData", sceSaveDataClearProgress);
-    LIB_FUNCTION("YbCO38BOOl4", "libSceSaveData", 1, "libSceSaveData", sceSaveDataCopy5);
-    LIB_FUNCTION("kbIIP9aXK9A", "libSceSaveData", 1, "libSceSaveData", sceSaveDataCreateUploadData);
-    LIB_FUNCTION("gW6G4HxBBXA", "libSceSaveData", 1, "libSceSaveData", sceSaveDataDebug);
-    LIB_FUNCTION("bYCnxLexU7M", "libSceSaveData", 1, "libSceSaveData", sceSaveDataDebugCleanMount);
-    LIB_FUNCTION("hVDqYB8+jkk", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataDebugCompiledSdkVersion);
-    LIB_FUNCTION("K9gXXlrVLNI", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataDebugCreateSaveDataRoot);
-    LIB_FUNCTION("5yHFvMwZX2o", "libSceSaveData", 1, "libSceSaveData", sceSaveDataDebugGetThreadId);
-    LIB_FUNCTION("UGTldPVEdB4", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataDebugRemoveSaveDataRoot);
-    LIB_FUNCTION("AYBQmnRplrg", "libSceSaveData", 1, "libSceSaveData", sceSaveDataDebugTarget);
-    LIB_FUNCTION("S1GkePI17zQ", "libSceSaveData", 1, "libSceSaveData", sceSaveDataDelete);
-    LIB_FUNCTION("SQWusLoK8Pw", "libSceSaveData", 1, "libSceSaveData", sceSaveDataDelete5);
-    LIB_FUNCTION("pJrlpCgR8h4", "libSceSaveData", 1, "libSceSaveData", sceSaveDataDeleteAllUser);
-    LIB_FUNCTION("fU43mJUgKcM", "libSceSaveData", 1, "libSceSaveData", sceSaveDataDeleteCloudData);
-    LIB_FUNCTION("uZqc4JpFdeY", "libSceSaveData", 1, "libSceSaveData", sceSaveDataDeleteUser);
-    LIB_FUNCTION("dyIhnXq-0SM", "libSceSaveData", 1, "libSceSaveData", sceSaveDataDirNameSearch);
-    LIB_FUNCTION("xJ5NFWC3m+k", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataDirNameSearchInternal);
-    LIB_FUNCTION("h1nP9EYv3uc", "libSceSaveData", 1, "libSceSaveData", sceSaveDataDownload);
-    LIB_FUNCTION("A1ThglSGUwA", "libSceSaveData", 1, "libSceSaveData", sceSaveDataGetAllSize);
-    LIB_FUNCTION("KuXcrMAQIMQ", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataGetAppLaunchedUser);
-    LIB_FUNCTION("itZ46iH14Vs", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataGetAutoUploadConditions);
-    LIB_FUNCTION("PL20kjAXZZ4", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataGetAutoUploadRequestInfo);
-    LIB_FUNCTION("G12foE0S77E", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataGetAutoUploadSetting);
-    LIB_FUNCTION("PzDtD6eBXIM", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataGetBoundPsnAccountCount);
-    LIB_FUNCTION("tu0SDPl+h88", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataGetClientThreadPriority);
-    LIB_FUNCTION("6lZYZqQPfkY", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataGetCloudQuotaInfo);
-    LIB_FUNCTION("CWlBd2Ay1M4", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataGetDataBaseFilePath);
-    LIB_FUNCTION("eBSSNIG6hMk", "libSceSaveData", 1, "libSceSaveData", sceSaveDataGetEventInfo);
-    LIB_FUNCTION("j8xKtiFj0SY", "libSceSaveData", 1, "libSceSaveData", sceSaveDataGetEventResult);
-    LIB_FUNCTION("UMpxor4AlKQ", "libSceSaveData", 1, "libSceSaveData", sceSaveDataGetFormat);
-    LIB_FUNCTION("pc4guaUPVqA", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataGetMountedSaveDataCount);
-    LIB_FUNCTION("65VH0Qaaz6s", "libSceSaveData", 1, "libSceSaveData", sceSaveDataGetMountInfo);
-    LIB_FUNCTION("XgvSuIdnMlw", "libSceSaveData", 1, "libSceSaveData", sceSaveDataGetParam);
-    LIB_FUNCTION("ANmSWUiyyGQ", "libSceSaveData", 1, "libSceSaveData", sceSaveDataGetProgress);
-    LIB_FUNCTION("SN7rTPHS+Cg", "libSceSaveData", 1, "libSceSaveData", sceSaveDataGetSaveDataCount);
-    LIB_FUNCTION("7Bt5pBC-Aco", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataGetSaveDataMemory);
-    LIB_FUNCTION("QwOO7vegnV8", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataGetSaveDataMemory2);
-    LIB_FUNCTION("+bRDRotfj0Y", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataGetSaveDataRootDir);
-    LIB_FUNCTION("3luF0xq0DkQ", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataGetSaveDataRootPath);
-    LIB_FUNCTION("DwAvlQGvf1o", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataGetSaveDataRootUsbPath);
-    LIB_FUNCTION("kb24-4DLyNo", "libSceSaveData", 1, "libSceSaveData", sceSaveDataGetSavePoint);
-    LIB_FUNCTION("OYmnApJ9q+U", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataGetUpdatedDataCount);
-    LIB_FUNCTION("ZkZhskCPXFw", "libSceSaveData", 1, "libSceSaveData", sceSaveDataInitialize);
-    LIB_FUNCTION("l1NmDeDpNGU", "libSceSaveData", 1, "libSceSaveData", sceSaveDataInitialize2);
-    LIB_FUNCTION("TywrFKCoLGY", "libSceSaveData", 1, "libSceSaveData", sceSaveDataInitialize3);
-    LIB_FUNCTION("g9uwUI3BlQ8", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataInitializeForCdlg);
-    LIB_FUNCTION("voAQW45oKuo", "libSceSaveData", 1, "libSceSaveData", sceSaveDataIsDeletingUsbDb);
-    LIB_FUNCTION("ieP6jP138Qo", "libSceSaveData", 1, "libSceSaveData", sceSaveDataIsMounted);
-    LIB_FUNCTION("cGjO3wM3V28", "libSceSaveData", 1, "libSceSaveData", sceSaveDataLoadIcon);
-    LIB_FUNCTION("32HQAQdwM2o", "libSceSaveData", 1, "libSceSaveData", sceSaveDataMount);
-    LIB_FUNCTION("0z45PIH+SNI", "libSceSaveData", 1, "libSceSaveData", sceSaveDataMount2);
-    LIB_FUNCTION("xz0YMi6BfNk", "libSceSaveData", 1, "libSceSaveData", sceSaveDataMount5);
-    LIB_FUNCTION("msCER7Iibm8", "libSceSaveData", 1, "libSceSaveData", sceSaveDataMountInternal);
-    LIB_FUNCTION("-XYmdxjOqyA", "libSceSaveData", 1, "libSceSaveData", sceSaveDataMountSys);
-    LIB_FUNCTION("uNu7j3pL2mQ", "libSceSaveData", 1, "libSceSaveData", sceSaveDataPromote5);
-    LIB_FUNCTION("SgIY-XYA2Xg", "libSceSaveData", 1, "libSceSaveData", sceSaveDataRebuildDatabase);
-    LIB_FUNCTION("hsKd5c21sQc", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataRegisterEventCallback);
-    LIB_FUNCTION("lU9YRFsgwSU", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataRestoreBackupData);
-    LIB_FUNCTION("HuToUt1GQ8w", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataRestoreBackupDataForCdlg);
-    LIB_FUNCTION("aoZKKNjlq3Y", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataRestoreLoadSaveDataMemory);
-    LIB_FUNCTION("c88Yy54Mx0w", "libSceSaveData", 1, "libSceSaveData", sceSaveDataSaveIcon);
-    LIB_FUNCTION("0VFHv-Fa4w8", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataSetAutoUploadSetting);
-    LIB_FUNCTION("52pL2GKkdjA", "libSceSaveData", 1, "libSceSaveData", sceSaveDataSetEventInfo);
-    LIB_FUNCTION("85zul--eGXs", "libSceSaveData", 1, "libSceSaveData", sceSaveDataSetParam);
-    LIB_FUNCTION("v3vg2+cooYw", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataSetSaveDataLibraryUser);
-    LIB_FUNCTION("h3YURzXGSVQ", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataSetSaveDataMemory);
-    LIB_FUNCTION("cduy9v4YmT4", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataSetSaveDataMemory2);
-    LIB_FUNCTION("v7AAAMo0Lz4", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataSetupSaveDataMemory);
-    LIB_FUNCTION("oQySEUfgXRA", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataSetupSaveDataMemory2);
-    LIB_FUNCTION("zMgXM79jRhw", "libSceSaveData", 1, "libSceSaveData", sceSaveDataShutdownStart);
-    LIB_FUNCTION("+orZm32HB1s", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataSupportedFakeBrokenStatus);
-    LIB_FUNCTION("LMSQUTxmGVg", "libSceSaveData", 1, "libSceSaveData", sceSaveDataSyncCloudList);
-    LIB_FUNCTION("wiT9jeC7xPw", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataSyncSaveDataMemory);
-    LIB_FUNCTION("yKDy8S5yLA0", "libSceSaveData", 1, "libSceSaveData", sceSaveDataTerminate);
-    LIB_FUNCTION("WAzWTZm1H+I", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataTransferringMount);
-    LIB_FUNCTION("BMR4F-Uek3E", "libSceSaveData", 1, "libSceSaveData", sceSaveDataUmount);
-    LIB_FUNCTION("2-8NWLS8QSA", "libSceSaveData", 1, "libSceSaveData", sceSaveDataUmountSys);
-    LIB_FUNCTION("VwadwBBBJ80", "libSceSaveData", 1, "libSceSaveData", sceSaveDataUmountWithBackup);
-    LIB_FUNCTION("v-AK1AxQhS0", "libSceSaveData", 1, "libSceSaveData",
-                 sceSaveDataUnregisterEventCallback);
-    LIB_FUNCTION("COwz3WBj+5s", "libSceSaveData", 1, "libSceSaveData", sceSaveDataUpload);
-    LIB_FUNCTION("AuTE0gFxZCI", "libSceSaveData", 1, "libSceSaveData", Func_02E4C4D201716422);
+void RegisterLib(HleModuleDefinition& module) {
+    Backup::RegisterImports(module);
+    auto& lib = module.AddLibrary("libSceSaveData", 1, "libSceSaveData");
+    lib.Export<&sceSaveDataAbort>("dQ2GohUHXzk");
+    lib.Export<&sceSaveDataBackup>("z1JA8-iJt3k");
+    lib.Export<&sceSaveDataBindPsnAccount>("kLJQ3XioYiU");
+    lib.Export<&sceSaveDataBindPsnAccountForSystemBackup>("hHHCPRqA3+g");
+    lib.Export<&sceSaveDataChangeDatabase>("ykwIZfVD08s");
+    lib.Export<&sceSaveDataChangeInternal>("G0hFeOdRCUs");
+    lib.Export<&sceSaveDataCheckBackupData>("RQOqDbk3bSU");
+    lib.Export<&sceSaveDataCheckBackupDataForCdlg>("rYvLW1z2poM");
+    lib.Export<&sceSaveDataCheckBackupDataInternal>("v1TrX+3ZB10");
+    lib.Export<&sceSaveDataCheckCloudData>("-eczr5e4dsI");
+    lib.Export<&sceSaveDataCheckIpmiIfSize>("4OPOZxfVkHA");
+    lib.Export<&sceSaveDataCheckSaveDataBroken>("1i0rfc+mfa8");
+    lib.Export<&sceSaveDataCheckSaveDataVersion>("p6A1adyQi3E");
+    lib.Export<&sceSaveDataCheckSaveDataVersionLatest>("S49B+I96kpk");
+    lib.Export<&sceSaveDataClearProgress>("Wz-4JZfeO9g");
+    lib.Export<&sceSaveDataCopy5>("YbCO38BOOl4");
+    lib.Export<&sceSaveDataCreateUploadData>("kbIIP9aXK9A");
+    lib.Export<&sceSaveDataDebug>("gW6G4HxBBXA");
+    lib.Export<&sceSaveDataDebugCleanMount>("bYCnxLexU7M");
+    lib.Export<&sceSaveDataDebugCompiledSdkVersion>("hVDqYB8+jkk");
+    lib.Export<&sceSaveDataDebugCreateSaveDataRoot>("K9gXXlrVLNI");
+    lib.Export<&sceSaveDataDebugGetThreadId>("5yHFvMwZX2o");
+    lib.Export<&sceSaveDataDebugRemoveSaveDataRoot>("UGTldPVEdB4");
+    lib.Export<&sceSaveDataDebugTarget>("AYBQmnRplrg");
+    lib.Export<&sceSaveDataDelete>("S1GkePI17zQ");
+    lib.Export<&sceSaveDataDelete5>("SQWusLoK8Pw");
+    lib.Export<&sceSaveDataDeleteAllUser>("pJrlpCgR8h4");
+    lib.Export<&sceSaveDataDeleteCloudData>("fU43mJUgKcM");
+    lib.Export<&sceSaveDataDeleteUser>("uZqc4JpFdeY");
+    lib.Export<&sceSaveDataDirNameSearch>("dyIhnXq-0SM");
+    lib.Export<&sceSaveDataDirNameSearchInternal>("xJ5NFWC3m+k");
+    lib.Export<&sceSaveDataDownload>("h1nP9EYv3uc");
+    lib.Export<&sceSaveDataGetAllSize>("A1ThglSGUwA");
+    lib.Export<&sceSaveDataGetAppLaunchedUser>("KuXcrMAQIMQ");
+    lib.Export<&sceSaveDataGetAutoUploadConditions>("itZ46iH14Vs");
+    lib.Export<&sceSaveDataGetAutoUploadRequestInfo>("PL20kjAXZZ4");
+    lib.Export<&sceSaveDataGetAutoUploadSetting>("G12foE0S77E");
+    lib.Export<&sceSaveDataGetBoundPsnAccountCount>("PzDtD6eBXIM");
+    lib.Export<&sceSaveDataGetClientThreadPriority>("tu0SDPl+h88");
+    lib.Export<&sceSaveDataGetCloudQuotaInfo>("6lZYZqQPfkY");
+    lib.Export<&sceSaveDataGetDataBaseFilePath>("CWlBd2Ay1M4");
+    lib.Export<&sceSaveDataGetEventInfo>("eBSSNIG6hMk");
+    lib.Export<&sceSaveDataGetEventResult>("j8xKtiFj0SY");
+    lib.Export<&sceSaveDataGetFormat>("UMpxor4AlKQ");
+    lib.Export<&sceSaveDataGetMountedSaveDataCount>("pc4guaUPVqA");
+    lib.Export<&sceSaveDataGetMountInfo>("65VH0Qaaz6s");
+    lib.Export<&sceSaveDataGetParam>("XgvSuIdnMlw");
+    lib.Export<&sceSaveDataGetProgress>("ANmSWUiyyGQ");
+    lib.Export<&sceSaveDataGetSaveDataCount>("SN7rTPHS+Cg");
+    lib.Export<&sceSaveDataGetSaveDataMemory>("7Bt5pBC-Aco");
+    lib.Export<&sceSaveDataGetSaveDataMemory2>("QwOO7vegnV8");
+    lib.Export<&sceSaveDataGetSaveDataRootDir>("+bRDRotfj0Y");
+    lib.Export<&sceSaveDataGetSaveDataRootPath>("3luF0xq0DkQ");
+    lib.Export<&sceSaveDataGetSaveDataRootUsbPath>("DwAvlQGvf1o");
+    lib.Export<&sceSaveDataGetSavePoint>("kb24-4DLyNo");
+    lib.Export<&sceSaveDataGetUpdatedDataCount>("OYmnApJ9q+U");
+    lib.Export<&sceSaveDataInitialize>("ZkZhskCPXFw");
+    lib.Export<&sceSaveDataInitialize2>("l1NmDeDpNGU");
+    lib.Export<&sceSaveDataInitialize3>("TywrFKCoLGY");
+    lib.Export<&sceSaveDataInitializeForCdlg>("g9uwUI3BlQ8");
+    lib.Export<&sceSaveDataIsDeletingUsbDb>("voAQW45oKuo");
+    lib.Export<&sceSaveDataIsMounted>("ieP6jP138Qo");
+    lib.Export<&sceSaveDataLoadIcon>("cGjO3wM3V28");
+    lib.Export<&sceSaveDataMount>("32HQAQdwM2o");
+    lib.Export<&sceSaveDataMount2>("0z45PIH+SNI");
+    lib.Export<&sceSaveDataMount5>("xz0YMi6BfNk");
+    lib.Export<&sceSaveDataMountInternal>("msCER7Iibm8");
+    lib.Export<&sceSaveDataMountSys>("-XYmdxjOqyA");
+    lib.Export<&sceSaveDataPromote5>("uNu7j3pL2mQ");
+    lib.Export<&sceSaveDataRebuildDatabase>("SgIY-XYA2Xg");
+    lib.Export<&sceSaveDataRegisterEventCallback>("hsKd5c21sQc");
+    lib.Export<&sceSaveDataRestoreBackupData>("lU9YRFsgwSU");
+    lib.Export<&sceSaveDataRestoreBackupDataForCdlg>("HuToUt1GQ8w");
+    lib.Export<&sceSaveDataRestoreLoadSaveDataMemory>("aoZKKNjlq3Y");
+    lib.Export<&sceSaveDataSaveIcon>("c88Yy54Mx0w");
+    lib.Export<&sceSaveDataSetAutoUploadSetting>("0VFHv-Fa4w8");
+    lib.Export<&sceSaveDataSetEventInfo>("52pL2GKkdjA");
+    lib.Export<&sceSaveDataSetParam>("85zul--eGXs");
+    lib.Export<&sceSaveDataSetSaveDataLibraryUser>("v3vg2+cooYw");
+    lib.Export<&sceSaveDataSetSaveDataMemory>("h3YURzXGSVQ");
+    lib.Export<&sceSaveDataSetSaveDataMemory2>("cduy9v4YmT4");
+    lib.Export<&sceSaveDataSetupSaveDataMemory>("v7AAAMo0Lz4");
+    lib.Export<&sceSaveDataSetupSaveDataMemory2>("oQySEUfgXRA");
+    lib.Export<&sceSaveDataShutdownStart>("zMgXM79jRhw");
+    lib.Export<&sceSaveDataSupportedFakeBrokenStatus>("+orZm32HB1s");
+    lib.Export<&sceSaveDataSyncCloudList>("LMSQUTxmGVg");
+    lib.Export<&sceSaveDataSyncSaveDataMemory>("wiT9jeC7xPw");
+    lib.Export<&sceSaveDataTerminate>("yKDy8S5yLA0");
+    lib.Export<&sceSaveDataTransferringMount>("WAzWTZm1H+I");
+    lib.Export<&sceSaveDataUmount>("BMR4F-Uek3E");
+    lib.Export<&sceSaveDataUmountSys>("2-8NWLS8QSA");
+    lib.Export<&sceSaveDataUmountWithBackup>("VwadwBBBJ80");
+    lib.Export<&sceSaveDataUnregisterEventCallback>("v-AK1AxQhS0");
+    lib.Export<&sceSaveDataUpload>("COwz3WBj+5s");
+    lib.Export<&Func_02E4C4D201716422>("AuTE0gFxZCI");
 };
 
 } // namespace Libraries::SaveData

@@ -15,8 +15,8 @@ constexpr u64 ORBIS_KERNEL_TOTAL_MEM_DEV_PRO = 7936_MB;
 constexpr u64 ORBIS_KERNEL_FLEXIBLE_MEMORY_BASE = 64_MB;
 constexpr u64 ORBIS_KERNEL_FLEXIBLE_MEMORY_SIZE = 512_MB;
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Kernel {
@@ -168,6 +168,6 @@ s32 PS4_SYSV_ABI sceKernelMemoryPoolGetBlockStats(OrbisKernelMemoryPoolBlockStat
 
 s32 PS4_SYSV_ABI sceKernelMunmap(VAddr addr, u64 len);
 
-void RegisterMemory(Core::Loader::SymbolsResolver* sym);
+void RegisterMemory(HleModuleDefinition& module);
 
 } // namespace Libraries::Kernel

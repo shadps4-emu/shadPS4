@@ -82,7 +82,7 @@ public:
         }
 
         UpdateVolumeIfChanged();
-        const u64 current_time = Kernel::sceKernelGetProcessTime();
+        const u64 current_time = Core::GetGuestProcessTime();
         convert(ptr, internal_buffer, buffer_frames, nullptr);
         HandleTiming(current_time);
 
@@ -201,7 +201,7 @@ private:
     }
 
     void UpdateVolumeIfChanged() {
-        const u64 current_time = Kernel::sceKernelGetProcessTime();
+        const u64 current_time = Core::GetGuestProcessTime();
 
         if (current_time - last_volume_check_time < VOLUME_CHECK_INTERVAL_US) {
             return;
