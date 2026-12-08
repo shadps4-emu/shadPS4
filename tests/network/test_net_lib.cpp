@@ -62,8 +62,8 @@ double Millis(std::chrono::steady_clock::time_point since) {
 class NetLib : public ::testing::Test {
 protected:
     static void RegisterAndBindNetModule() {
-        static Libraries::HleModuleDefinition module{.name = "libSceNet"};
-        module = {.name = "libSceNet"};
+        static Libraries::HleModuleDefinition module{"libSceNet"};
+        module = Libraries::HleModuleDefinition{"libSceNet"};
         RegisterLib(module);
         for (auto& table : module.imports) {
             for (auto& entry : table.entries) {
