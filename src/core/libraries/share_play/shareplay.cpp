@@ -140,43 +140,35 @@ int PS4_SYSV_ABI Func_F3DD6199DA15ED44() {
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("ggnCfalLU-8", "libSceSharePlay", 1, "libSceSharePlay", sceSharePlayCrashDaemon);
-    LIB_FUNCTION("OOrLKB0bSDs", "libSceSharePlay", 1, "libSceSharePlay",
-                 sceSharePlayGetCurrentConnectionInfo);
-    LIB_FUNCTION("+MCXJlWdi+s", "libSceSharePlay", 1, "libSceSharePlay",
-                 sceSharePlayGetCurrentConnectionInfoA);
-    LIB_FUNCTION("vUMkWXQff3w", "libSceSharePlay", 1, "libSceSharePlay",
-                 sceSharePlayGetCurrentInfo);
-    LIB_FUNCTION("Md7Mdkr8LBc", "libSceSharePlay", 1, "libSceSharePlay", sceSharePlayGetEvent);
-    LIB_FUNCTION("isruqthpYcw", "libSceSharePlay", 1, "libSceSharePlay", sceSharePlayInitialize);
-    LIB_FUNCTION("9zwJpai7jGc", "libSceSharePlay", 1, "libSceSharePlay",
-                 sceSharePlayNotifyDialogOpen);
-    LIB_FUNCTION("VUW2V9cUTP4", "libSceSharePlay", 1, "libSceSharePlay",
-                 sceSharePlayNotifyForceCloseForCdlg);
-    LIB_FUNCTION("XL0WwUJoQPg", "libSceSharePlay", 1, "libSceSharePlay",
-                 sceSharePlayNotifyOpenQuickMenu);
-    LIB_FUNCTION("6-1fKaa5HlY", "libSceSharePlay", 1, "libSceSharePlay",
-                 sceSharePlayResumeScreenForCdlg);
-    LIB_FUNCTION("U28jAuLHj6c", "libSceSharePlay", 1, "libSceSharePlay", sceSharePlayServerLock);
-    LIB_FUNCTION("3Oaux9ITEtY", "libSceSharePlay", 1, "libSceSharePlay", sceSharePlayServerUnLock);
-    LIB_FUNCTION("QZy+KmyqKPU", "libSceSharePlay", 1, "libSceSharePlay", sceSharePlaySetMode);
-    LIB_FUNCTION("co2NCj--pnc", "libSceSharePlay", 1, "libSceSharePlay",
-                 sceSharePlaySetProhibition);
-    LIB_FUNCTION("KADsbjNCgPo", "libSceSharePlay", 1, "libSceSharePlay",
-                 sceSharePlaySetProhibitionModeWithAppId);
-    LIB_FUNCTION("-F6NddfUsa4", "libSceSharePlay", 1, "libSceSharePlay", sceSharePlayStartStandby);
-    LIB_FUNCTION("rWVNHNnEx6g", "libSceSharePlay", 1, "libSceSharePlay",
-                 sceSharePlayStartStreaming);
-    LIB_FUNCTION("zEDkUWLVwFI", "libSceSharePlay", 1, "libSceSharePlay", sceSharePlayStopStandby);
-    LIB_FUNCTION("aGlema+JxUU", "libSceSharePlay", 1, "libSceSharePlay", sceSharePlayStopStreaming);
-    LIB_FUNCTION("UaLjloJinow", "libSceSharePlay", 1, "libSceSharePlay", sceSharePlayTerminate);
-    LIB_FUNCTION("LpPA6mprZ8Q", "libSceSharePlay", 1, "libSceSharePlay", Func_2E93C0EA6A6B67C4);
-    LIB_FUNCTION("wcI2co2I4Xc", "libSceSharePlay", 1, "libSceSharePlay", Func_C1C236728D88E177);
-    LIB_FUNCTION("6egMR0eB8RU", "libSceSharePlay", 1, "libSceSharePlay", Func_E9E80C474781F115);
-    LIB_FUNCTION("891hmdoV7UQ", "libSceSharePlay", 1, "libSceSharePlay", Func_F3DD6199DA15ED44);
-    LIB_FUNCTION("OOrLKB0bSDs", "libSceSharePlayCompat", 1, "libSceSharePlay",
-                 sceSharePlayGetCurrentConnectionInfo);
-};
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceSharePlay", 1, "libSceSharePlay");
+    lib.Export<&sceSharePlayCrashDaemon>("ggnCfalLU-8");
+    lib.Export<&sceSharePlayGetCurrentConnectionInfo>("OOrLKB0bSDs");
+    lib.Export<&sceSharePlayGetCurrentConnectionInfoA>("+MCXJlWdi+s");
+    lib.Export<&sceSharePlayGetCurrentInfo>("vUMkWXQff3w");
+    lib.Export<&sceSharePlayGetEvent>("Md7Mdkr8LBc");
+    lib.Export<&sceSharePlayInitialize>("isruqthpYcw");
+    lib.Export<&sceSharePlayNotifyDialogOpen>("9zwJpai7jGc");
+    lib.Export<&sceSharePlayNotifyForceCloseForCdlg>("VUW2V9cUTP4");
+    lib.Export<&sceSharePlayNotifyOpenQuickMenu>("XL0WwUJoQPg");
+    lib.Export<&sceSharePlayResumeScreenForCdlg>("6-1fKaa5HlY");
+    lib.Export<&sceSharePlayServerLock>("U28jAuLHj6c");
+    lib.Export<&sceSharePlayServerUnLock>("3Oaux9ITEtY");
+    lib.Export<&sceSharePlaySetMode>("QZy+KmyqKPU");
+    lib.Export<&sceSharePlaySetProhibition>("co2NCj--pnc");
+    lib.Export<&sceSharePlaySetProhibitionModeWithAppId>("KADsbjNCgPo");
+    lib.Export<&sceSharePlayStartStandby>("-F6NddfUsa4");
+    lib.Export<&sceSharePlayStartStreaming>("rWVNHNnEx6g");
+    lib.Export<&sceSharePlayStopStandby>("zEDkUWLVwFI");
+    lib.Export<&sceSharePlayStopStreaming>("aGlema+JxUU");
+    lib.Export<&sceSharePlayTerminate>("UaLjloJinow");
+    lib.Export<&Func_2E93C0EA6A6B67C4>("LpPA6mprZ8Q");
+    lib.Export<&Func_C1C236728D88E177>("wcI2co2I4Xc");
+    lib.Export<&Func_E9E80C474781F115>("6egMR0eB8RU");
+    lib.Export<&Func_F3DD6199DA15ED44>("891hmdoV7UQ");
+
+    auto& lib_compat = module.AddLibrary("libSceSharePlayCompat", 1, "libSceSharePlay");
+    lib_compat.Export<&sceSharePlayGetCurrentConnectionInfo>("OOrLKB0bSDs");
+}
 
 } // namespace Libraries::SharePlay

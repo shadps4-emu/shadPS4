@@ -6,11 +6,11 @@
 #include "common/elf_info.h"
 #include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
+#include "core/kernel/kernel.h"
 #include "core/libraries/kernel/memory.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
-#include "core/memory/kernel.h"
-#include "core/tls.h"
+#include "core/libraries/libs.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 
 namespace Core {
@@ -22,19 +22,55 @@ static s32 ResourceShortageError(u32 sdk_version) {
 
 MemoryManager::MemoryManager()
     : blockpool{impl}, dmem{impl}, vm_map{impl, dmem, blockpool, budget, flex_pool} {
-    ASSERT_MSG(Libraries::Kernel::sceKernelGetCompiledSdkVersion(&sdk_version) == 0,
-               "Failed to get compiled SDK version");
+    sdk_version = Common::ElfInfo::Instance().CompiledSdkVer();
 
     // Construct vma_map using the regions reserved by the address space
     vm_map.Init(impl.GetUsableRegions(), sdk_version);
     flex_pool.Init(ORBIS_KERNEL_TOTAL_MEM, 8_GB - ORBIS_KERNEL_TOTAL_MEM);
-    budget.mlock_limit.fill(ORBIS_KERNEL_FLEXIBLE_MEMORY_SIZE);
+
+    const bool is_neo = ::Libraries::Kernel::sceKernelIsNeoMode();
+    const bool is_devkit = EmulatorSettings.IsDevKit();
+    bigapp_memory = is_neo ? ORBIS_KERNEL_TOTAL_MEM_PRO : ORBIS_KERNEL_TOTAL_MEM;
+    if (is_devkit) {
+        bigapp_memory = is_neo ? ORBIS_KERNEL_TOTAL_MEM_DEV_PRO : ORBIS_KERNEL_TOTAL_MEM_DEV;
+    }
+    const s32 extra_dmem = EmulatorSettings.GetExtraDmemInMBytes();
+    const s32 extra_fmem = EmulatorSettings.GetExtraFmemInMBytes();
+    bigapp_memory += extra_dmem * 1_MB + extra_fmem * 1_MB;
+    bigapp_max_fmem_size = ORBIS_KERNEL_FLEXIBLE_MEMORY_SIZE + extra_fmem * 1_MB;
+
+    budget.SetMallocLimit(BudgetPtype::System, ORBIS_SYSTEM_MALLOC_LIMIT);
+    budget.SetMlockLimit(BudgetPtype::System,
+                         is_devkit ? ORBIS_SYSTEM_MLOCK_LIMIT_DEV : ORBIS_SYSTEM_MLOCK_LIMIT);
+    SetBigAppLimits(ORBIS_KERNEL_FLEXIBLE_MEMORY_BASE, true);
 }
 
 MemoryManager::~MemoryManager() = default;
 
-void MemoryManager::SetupMemoryRegions(u64 flexible_size, bool use_extended_mem1,
-                                       bool use_extended_mem2) {
+void MemoryManager::SetBigAppLimits(u64 size, bool force) {
+    if (!force && game_fmem_size == size) {
+        return;
+    }
+    game_fmem_size = size;
+    dmem_limit = bigapp_memory > size ? bigapp_memory - size : 0;
+    total_direct_size = dmem_limit;
+    total_flexible_size =
+        size > ORBIS_KERNEL_FLEXIBLE_MEMORY_BASE ? size - ORBIS_KERNEL_FLEXIBLE_MEMORY_BASE : 0;
+    budget.SetDmemLimit(BudgetPtype::BigApp, dmem_limit);
+    budget.SetMlockLimit(BudgetPtype::BigApp, total_flexible_size);
+    budget.SetMallocLimit(BudgetPtype::BigApp, game_fmem_size);
+}
+
+void MemoryManager::GrowBigAppFmem(u64 delta) {
+    if (!self_loading || delta == 0) {
+        return;
+    }
+    const u64 next = std::min(game_fmem_size + delta, bigapp_max_fmem_size);
+    SetBigAppLimits(next);
+}
+
+s32 MemoryManager::SetupMemoryRegions(u64 flexible_size, bool use_extended_mem1,
+                                      bool use_extended_mem2) {
     // Calculate actual direct and flexible memory sizes
     const bool is_neo = ::Libraries::Kernel::sceKernelIsNeoMode();
     auto total_size = is_neo ? ORBIS_KERNEL_TOTAL_MEM_PRO : ORBIS_KERNEL_TOTAL_MEM;
@@ -63,16 +99,22 @@ void MemoryManager::SetupMemoryRegions(u64 flexible_size, bool use_extended_mem1
         total_size -= 128_MB;
     }
 
-    // Update stored totals
-    total_flexible_size = flexible_size - ORBIS_KERNEL_FLEXIBLE_MEMORY_BASE;
-    total_direct_size = total_size - flexible_size;
+    if (flexible_size < game_fmem_size) {
+        LOG_ERROR(Kernel_Vmm, "Executable/stack fmem size ({:#x}) exceeds specified FMEM ({:#x})",
+                  game_fmem_size, flexible_size);
+        return ORBIS_KERNEL_ERROR_ENOMEM;
+    }
 
-    // Initialize dmem and flexible allocators to match limits
+    bigapp_memory = total_size;
+    self_loading = false;
+    SetBigAppLimits(flexible_size, true);
+
+    // Initialize dmem allocator to match finalized DMEM_LIMIT
     dmem.Init(total_direct_size);
-    budget.mlock_limit.fill(total_flexible_size);
 
     LOG_INFO(Kernel_Vmm, "Configured memory regions: flexible size = {:#x}, direct size = {:#x}",
              total_flexible_size, total_direct_size);
+    return ORBIS_OK;
 }
 
 void MemoryManager::CopySparseMemory(VAddr virtual_addr, u8* dest, u64 size) {

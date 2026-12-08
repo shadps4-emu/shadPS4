@@ -3,18 +3,18 @@
 
 #include <array>
 #include <cmath>
-#include <cstdint>
 #include <new>
 #include "common/logging/log.h"
 #include "core/emulator_settings.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/ime/ime.h"
+#include "core/libraries/ime/ime_dialog.h"
+#include "core/libraries/ime/ime_dialog_ui.h"
+#include "core/libraries/ime/ime_imports.h"
 #include "core/libraries/ime/ime_keyboard.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
-#include "ime_dialog.h"
-#include "ime_dialog_ui.h"
 
 static constexpr std::array<float, 2> MAX_X_POSITIONS = {3840.0f, 1920.0f};
 static constexpr std::array<float, 2> MAX_Y_POSITIONS = {2160.0f, 1080.0f};
@@ -42,6 +42,9 @@ static Libraries::UserService::OrbisUserServiceUserId g_ime_dlg_ext_keyboard_fil
 static bool g_ime_dlg_ext_keyboard_filter_registered = false;
 static bool g_ime_dlg_ext_keyboard_filter_active = false;
 static u32 g_ime_dlg_resource_id = 0;
+
+static const Ime::LibkernelImports* g_libkernel{};
+static const Ime::RtcImports* g_rtc{};
 
 static Error ValidateImeDialogParam(const OrbisImeDialogParam* param,
                                     const OrbisImeParamExtended* extended, bool internal);
@@ -299,14 +302,14 @@ static u32 GetCompiledSdkVersion() {
     if (!g_ime_dlg_sw_version_cached) {
         Libraries::Kernel::SwVersionStruct sw{};
         sw.struct_size = sizeof(sw);
-        if (Libraries::Kernel::sceKernelGetSystemSwVersion(&sw) == ORBIS_OK) {
+        if (g_libkernel->sceKernelGetSystemSwVersion(&sw) == ORBIS_OK) {
             g_ime_dlg_sw_version_hex = sw.hex_representation;
         }
         g_ime_dlg_sw_version_cached = true;
     }
 
     s32 ver = 0;
-    if (Libraries::Kernel::sceKernelGetCompiledSdkVersion(&ver) != ORBIS_OK) {
+    if (g_libkernel->sceKernelGetCompiledSdkVersion(&ver) != ORBIS_OK) {
         return 0;
     }
     return static_cast<u32>(ver);
@@ -1007,7 +1010,7 @@ OrbisImeDialogStatus PS4_SYSV_ABI sceImeDialogGetStatus() {
     }
 
     if (g_ime_dlg_status == OrbisImeDialogStatus::Running) {
-        Libraries::Ime::DispatchImeKeyboard(nullptr);
+        Libraries::Ime::DispatchImeKeyboard(nullptr, g_rtc);
         if (!g_ime_dlg_state.CallTextFilter()) {
             return g_ime_dlg_status;
         }
@@ -1398,27 +1401,26 @@ Error PS4_SYSV_ABI sceImeDialogTerm() {
     return Error::OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("oBmw4xrmfKs", "libSceImeDialog", 1, "libSceImeDialog", sceImeDialogAbort);
-    LIB_FUNCTION("bX4H+sxPI-o", "libSceImeDialog", 1, "libSceImeDialog", sceImeDialogForceClose);
-    LIB_FUNCTION("UFcyYDf+e88", "libSceImeDialog", 1, "libSceImeDialog",
-                 sceImeDialogForTestFunction);
-    LIB_FUNCTION("fy6ntM25pEc", "libSceImeDialog", 1, "libSceImeDialog",
-                 sceImeDialogGetCurrentStarState);
-    LIB_FUNCTION("8jqzzPioYl8", "libSceImeDialog", 1, "libSceImeDialog",
-                 sceImeDialogGetPanelPositionAndForm);
-    LIB_FUNCTION("wqsJvRXwl58", "libSceImeDialog", 1, "libSceImeDialog", sceImeDialogGetPanelSize);
-    LIB_FUNCTION("CRD+jSErEJQ", "libSceImeDialog", 1, "libSceImeDialog",
-                 sceImeDialogGetPanelSizeExtended);
-    LIB_FUNCTION("x01jxu+vxlc", "libSceImeDialog", 1, "libSceImeDialog", sceImeDialogGetResult);
-    LIB_FUNCTION("IADmD4tScBY", "libSceImeDialog", 1, "libSceImeDialog", sceImeDialogGetStatus);
-    LIB_FUNCTION("NUeBrN7hzf0", "libSceImeDialog", 1, "libSceImeDialog", sceImeDialogInit);
-    LIB_FUNCTION("KR6QDasuKco", "libSceImeDialog", 1, "libSceImeDialog", sceImeDialogInitInternal);
-    LIB_FUNCTION("oe92cnJQ9HE", "libSceImeDialog", 1, "libSceImeDialog", sceImeDialogInitInternal2);
-    LIB_FUNCTION("IoKIpNf9EK0", "libSceImeDialog", 1, "libSceImeDialog", sceImeDialogInitInternal3);
-    LIB_FUNCTION("-2WqB87KKGg", "libSceImeDialog", 1, "libSceImeDialog",
-                 sceImeDialogSetPanelPosition);
-    LIB_FUNCTION("gyTyVn+bXMw", "libSceImeDialog", 1, "libSceImeDialog", sceImeDialogTerm);
+void RegisterLib(HleModuleDefinition& module) {
+    g_libkernel = &module.AddImports<Ime::LibkernelImports>("libkernel", "libkernel", 1);
+    g_rtc = &module.AddImports<Ime::RtcImports>("libSceRtc", "libSceRtc", 1);
+
+    auto& lib = module.AddLibrary("libSceImeDialog", 1, "libSceImeDialog");
+    lib.Export<&sceImeDialogAbort>("oBmw4xrmfKs");
+    lib.Export<&sceImeDialogForceClose>("bX4H+sxPI-o");
+    lib.Export<&sceImeDialogForTestFunction>("UFcyYDf+e88");
+    lib.Export<&sceImeDialogGetCurrentStarState>("fy6ntM25pEc");
+    lib.Export<&sceImeDialogGetPanelPositionAndForm>("8jqzzPioYl8");
+    lib.Export<&sceImeDialogGetPanelSize>("wqsJvRXwl58");
+    lib.Export<&sceImeDialogGetPanelSizeExtended>("CRD+jSErEJQ");
+    lib.Export<&sceImeDialogGetResult>("x01jxu+vxlc");
+    lib.Export<&sceImeDialogGetStatus>("IADmD4tScBY");
+    lib.Export<&sceImeDialogInit>("NUeBrN7hzf0");
+    lib.Export<&sceImeDialogInitInternal>("KR6QDasuKco");
+    lib.Export<&sceImeDialogInitInternal2>("oe92cnJQ9HE");
+    lib.Export<&sceImeDialogInitInternal3>("IoKIpNf9EK0");
+    lib.Export<&sceImeDialogSetPanelPosition>("-2WqB87KKGg");
+    lib.Export<&sceImeDialogTerm>("gyTyVn+bXMw");
 };
 
 } // namespace Libraries::ImeDialog

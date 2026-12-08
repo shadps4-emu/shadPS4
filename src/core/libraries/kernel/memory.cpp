@@ -18,14 +18,14 @@
 #include "core/file_sys/devices/blockpool_device.h"
 #include "core/file_sys/devices/dmem_device.h"
 #include "core/file_sys/fs.h"
+#include "core/kernel/dynlib.h"
+#include "core/kernel/kernel.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/memory.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/posix_error.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
-#include "core/linker.h"
-#include "core/memory/kernel.h"
 
 namespace Libraries::Kernel {
 
@@ -465,8 +465,8 @@ s32 PS4_SYSV_ABI sceKernelAvailableFlexibleMemorySize(u64* out_size) {
 }
 
 void PS4_SYSV_ABI _sceKernelRtldSetApplicationHeapAPI(void* func[]) {
-    auto* linker = Common::Singleton<Core::Linker>::Instance();
-    linker->SetHeapAPI(func);
+    auto& dl = Core::CurProc().p_dynlib;
+    dl.SetHeapApi(func);
 }
 
 s32 PS4_SYSV_ABI sceKernelGetDirectMemoryType(u64 addr, s32* out_memory_type, VAddr* out_start,
@@ -906,7 +906,11 @@ s32 PS4_SYSV_ABI sceKernelGetPrtAperture(s32 id, VAddr* address, u64* size) {
     return ORBIS_OK;
 }
 
-void RegisterMemory(Core::Loader::SymbolsResolver* sym) {
+void RegisterMemory(HleModuleDefinition& module) {
+    module.AddLibrary("libkernel_dmem_aliasing2", 1, "libkernel");
+    module.AddLibrary("libkernel", 1, "libkernel");
+    module.AddLibrary("libkernel_avlfmem", 1, "libkernel");
+    module.AddLibrary("libScePosix", 1, "libkernel");
     ASSERT_MSG(sceKernelGetCompiledSdkVersion(&g_sdk_version) == ORBIS_OK,
                "Failed to get compiled SDK verision.");
 
@@ -928,72 +932,76 @@ void RegisterMemory(Core::Loader::SymbolsResolver* sym) {
     file->type = Core::FileSys::FileType::Blockpool;
     file->device = g_blockpool_device;
 
-    LIB_FUNCTION("usHTMoFoBTM", "libkernel_dmem_aliasing2", 1, "libkernel",
-                 sceKernelEnableDmemAliasing);
-    LIB_FUNCTION("usHTMoFoBTM", "libkernel", 1, "libkernel", sceKernelEnableDmemAliasing);
-    LIB_FUNCTION("rTXw65xmLIA", "libkernel", 1, "libkernel", sceKernelAllocateDirectMemory);
-    LIB_FUNCTION("B+vc2AO2Zrc", "libkernel", 1, "libkernel", sceKernelAllocateMainDirectMemory);
-    LIB_FUNCTION("C0f7TJcbfac", "libkernel", 1, "libkernel", sceKernelAvailableDirectMemorySize);
-    LIB_FUNCTION("hwVSPCmp5tM", "libkernel", 1, "libkernel", sceKernelCheckedReleaseDirectMemory);
-    LIB_FUNCTION("rVjRvHJ0X6c", "libkernel", 1, "libkernel", sceKernelVirtualQuery);
-    LIB_FUNCTION("7oxv3PPCumo", "libkernel", 1, "libkernel", sceKernelReserveVirtualRange);
-    LIB_FUNCTION("BC+OG5m9+bw", "libkernel", 1, "libkernel", sceKernelGetDirectMemoryType);
-    LIB_FUNCTION("pO96TwzOm5E", "libkernel", 1, "libkernel", sceKernelGetDirectMemorySize);
-    LIB_FUNCTION("yDBwVAolDgg", "libkernel", 1, "libkernel", sceKernelIsStack);
-    LIB_FUNCTION("jh+8XiK4LeE", "libkernel", 1, "libkernel", sceKernelIsAddressSanitizerEnabled);
-    LIB_FUNCTION("NcaWUxfMNIQ", "libkernel", 1, "libkernel", sceKernelMapNamedDirectMemory);
-    LIB_FUNCTION("L-Q3LEjIbgA", "libkernel", 1, "libkernel", sceKernelMapDirectMemory);
-    LIB_FUNCTION("BQQniolj9tQ", "libkernel", 1, "libkernel", sceKernelMapDirectMemory2);
-    LIB_FUNCTION("xAKAe6kFk90", "libkernel", 1, "libkernel", sceKernelInternalMapDirectMemory);
-    LIB_FUNCTION("0ttVHjPWLsE", "libkernel", 1, "libkernel", sceKernelInternalMapNamedDirectMemory);
-    LIB_FUNCTION("WFcfL2lzido", "libkernel", 1, "libkernel", sceKernelQueryMemoryProtection);
-    LIB_FUNCTION("BHouLQzh0X0", "libkernel", 1, "libkernel", sceKernelDirectMemoryQuery);
-    LIB_FUNCTION("MBuItvba6z8", "libkernel", 1, "libkernel", sceKernelReleaseDirectMemory);
-    LIB_FUNCTION("PGhQHd-dzv8", "libkernel", 1, "libkernel", sceKernelMmap);
-    LIB_FUNCTION("cQke9UuBQOk", "libkernel", 1, "libkernel", sceKernelMunmap);
-    LIB_FUNCTION("mL8NDH86iQI", "libkernel", 1, "libkernel", sceKernelMapNamedFlexibleMemory);
-    LIB_FUNCTION("kc+LEEIYakc", "libkernel", 1, "libkernel", sceKernelMapNamedSystemFlexibleMemory);
-    LIB_FUNCTION("aNz11fnnzi4", "libkernel", 1, "libkernel", sceKernelAvailableFlexibleMemorySize);
-    LIB_FUNCTION("aNz11fnnzi4", "libkernel_avlfmem", 1, "libkernel",
-                 sceKernelAvailableFlexibleMemorySize);
-    LIB_FUNCTION("IWIBBdTHit4", "libkernel", 1, "libkernel", sceKernelMapFlexibleMemory);
-    LIB_FUNCTION("p5EcQeEeJAE", "libkernel", 1, "libkernel", _sceKernelRtldSetApplicationHeapAPI);
-    LIB_FUNCTION("2SKEx6bSq-4", "libkernel", 1, "libkernel", sceKernelBatchMap);
-    LIB_FUNCTION("kBJzF8x4SyE", "libkernel", 1, "libkernel", sceKernelBatchMap2);
-    LIB_FUNCTION("DGMG3JshrZU", "libkernel", 1, "libkernel", sceKernelSetVirtualRangeName);
-    LIB_FUNCTION("mkgXxsoxWHg", "libkernel", 1, "libkernel", sceKernelClearVirtualRangeName);
-    LIB_FUNCTION("n1-v6FgU7MQ", "libkernel", 1, "libkernel", sceKernelConfiguredFlexibleMemorySize);
+    auto& lib_dmem_aliasing2 = module.AddLibrary("libkernel_dmem_aliasing2", 1, "libkernel");
+    lib_dmem_aliasing2.Export<&sceKernelEnableDmemAliasing>("usHTMoFoBTM");
 
-    LIB_FUNCTION("vSMAm3cxYTY", "libkernel", 1, "libkernel", sceKernelMprotect);
-    LIB_FUNCTION("YQOfxL4QfeU", "libkernel", 1, "libkernel", posix_mprotect);
-    LIB_FUNCTION("YQOfxL4QfeU", "libScePosix", 1, "libkernel", posix_mprotect);
-    LIB_FUNCTION("9bfdLIyuwCY", "libkernel", 1, "libkernel", sceKernelMtypeprotect);
+    auto& lib = module.AddLibrary("libkernel", 1, "libkernel");
+    lib.Export<&sceKernelEnableDmemAliasing>("usHTMoFoBTM");
+    lib.Export<&sceKernelAllocateDirectMemory>("rTXw65xmLIA");
+    lib.Export<&sceKernelAllocateMainDirectMemory>("B+vc2AO2Zrc");
+    lib.Export<&sceKernelAvailableDirectMemorySize>("C0f7TJcbfac");
+    lib.Export<&sceKernelCheckedReleaseDirectMemory>("hwVSPCmp5tM");
+    lib.Export<&sceKernelVirtualQuery>("rVjRvHJ0X6c");
+    lib.Export<&sceKernelReserveVirtualRange>("7oxv3PPCumo");
+    lib.Export<&sceKernelGetDirectMemoryType>("BC+OG5m9+bw");
+    lib.Export<&sceKernelGetDirectMemorySize>("pO96TwzOm5E");
+    lib.Export<&sceKernelIsStack>("yDBwVAolDgg");
+    lib.Export<&sceKernelIsAddressSanitizerEnabled>("jh+8XiK4LeE");
+    lib.Export<&sceKernelMapNamedDirectMemory>("NcaWUxfMNIQ");
+    lib.Export<&sceKernelMapDirectMemory>("L-Q3LEjIbgA");
+    lib.Export<&sceKernelMapDirectMemory2>("BQQniolj9tQ");
+    lib.Export<&sceKernelInternalMapDirectMemory>("xAKAe6kFk90");
+    lib.Export<&sceKernelInternalMapNamedDirectMemory>("0ttVHjPWLsE");
+    lib.Export<&sceKernelQueryMemoryProtection>("WFcfL2lzido");
+    lib.Export<&sceKernelDirectMemoryQuery>("BHouLQzh0X0");
+    lib.Export<&sceKernelReleaseDirectMemory>("MBuItvba6z8");
+    lib.Export<&sceKernelMmap>("PGhQHd-dzv8");
+    lib.Export<&sceKernelMunmap>("cQke9UuBQOk");
+    lib.Export<&sceKernelMapNamedFlexibleMemory>("mL8NDH86iQI");
+    lib.Export<&sceKernelMapNamedSystemFlexibleMemory>("kc+LEEIYakc");
+    lib.Export<&sceKernelAvailableFlexibleMemorySize>("aNz11fnnzi4");
+    lib.Export<&sceKernelMapFlexibleMemory>("IWIBBdTHit4");
+    lib.Export<&_sceKernelRtldSetApplicationHeapAPI>("p5EcQeEeJAE");
+    lib.Export<&sceKernelBatchMap>("2SKEx6bSq-4");
+    lib.Export<&sceKernelBatchMap2>("kBJzF8x4SyE");
+    lib.Export<&sceKernelSetVirtualRangeName>("DGMG3JshrZU");
+    lib.Export<&sceKernelClearVirtualRangeName>("mkgXxsoxWHg");
+    lib.Export<&sceKernelConfiguredFlexibleMemorySize>("n1-v6FgU7MQ");
+    lib.Export<&sceKernelMprotect>("vSMAm3cxYTY");
+    lib.Export<&posix_mprotect>("YQOfxL4QfeU");
+    lib.Export<&sceKernelMtypeprotect>("9bfdLIyuwCY");
+
+    auto& lib_avlfmem = module.AddLibrary("libkernel_avlfmem", 1, "libkernel");
+    lib_avlfmem.Export<&sceKernelAvailableFlexibleMemorySize>("aNz11fnnzi4");
+
+    auto& lib_posix = module.AddLibrary("libScePosix", 1, "libkernel");
+    lib_posix.Export<&posix_mprotect>("YQOfxL4QfeU");
 
     // Memory pool
-    LIB_FUNCTION("qCSfqDILlns", "libkernel", 1, "libkernel", sceKernelMemoryPoolExpand);
-    LIB_FUNCTION("pU-QydtGcGY", "libkernel", 1, "libkernel", sceKernelMemoryPoolReserve);
-    LIB_FUNCTION("Vzl66WmfLvk", "libkernel", 1, "libkernel", sceKernelMemoryPoolCommit);
-    LIB_FUNCTION("LXo1tpFqJGs", "libkernel", 1, "libkernel", sceKernelMemoryPoolDecommit);
-    LIB_FUNCTION("YN878uKRBbE", "libkernel", 1, "libkernel", sceKernelMemoryPoolBatch);
-    LIB_FUNCTION("bvD+95Q6asU", "libkernel", 1, "libkernel", sceKernelMemoryPoolGetBlockStats);
+    lib.Export<&sceKernelMemoryPoolExpand>("qCSfqDILlns");
+    lib.Export<&sceKernelMemoryPoolReserve>("pU-QydtGcGY");
+    lib.Export<&sceKernelMemoryPoolCommit>("Vzl66WmfLvk");
+    lib.Export<&sceKernelMemoryPoolDecommit>("LXo1tpFqJGs");
+    lib.Export<&sceKernelMemoryPoolBatch>("YN878uKRBbE");
+    lib.Export<&sceKernelMemoryPoolGetBlockStats>("bvD+95Q6asU");
+    lib.Export<&posix_mmap>("BPE9s9vQQXo");
+    lib.Export<&posix_munmap>("UqDGjXA5yUM");
+    lib.Export<&sceKernelMlock>("3k6kx-zOOSQ");
+    lib.Export<&posix_mlock>("mTBZfEal2Bw");
+    lib.Export<&sceKernelMunlock>("xQIIfJ860sk");
+    lib.Export<&posix_munlock>("OG4RsDwLguo");
+    lib.Export<&sceKernelReleaseFlexibleMemory>("teiItL2boFw");
+    lib.Export<&posix_msync>("tZY4+SZNFhA");
 
-    LIB_FUNCTION("BPE9s9vQQXo", "libkernel", 1, "libkernel", posix_mmap);
-    LIB_FUNCTION("BPE9s9vQQXo", "libScePosix", 1, "libkernel", posix_mmap);
-    LIB_FUNCTION("UqDGjXA5yUM", "libkernel", 1, "libkernel", posix_munmap);
-    LIB_FUNCTION("UqDGjXA5yUM", "libScePosix", 1, "libkernel", posix_munmap);
-    LIB_FUNCTION("3k6kx-zOOSQ", "libkernel", 1, "libkernel", sceKernelMlock);
-    LIB_FUNCTION("mTBZfEal2Bw", "libkernel", 1, "libkernel", posix_mlock);
-    LIB_FUNCTION("mTBZfEal2Bw", "libScePosix", 1, "libkernel", posix_mlock);
-    LIB_FUNCTION("xQIIfJ860sk", "libkernel", 1, "libkernel", sceKernelMunlock);
-    LIB_FUNCTION("OG4RsDwLguo", "libkernel", 1, "libkernel", posix_munlock);
-    LIB_FUNCTION("OG4RsDwLguo", "libScePosix", 1, "libkernel", posix_munlock);
-    LIB_FUNCTION("teiItL2boFw", "libkernel", 1, "libkernel", sceKernelReleaseFlexibleMemory);
-    LIB_FUNCTION("tZY4+SZNFhA", "libkernel", 1, "libkernel", posix_msync);
-    LIB_FUNCTION("tZY4+SZNFhA", "libScePosix", 1, "libkernel", posix_msync);
+    lib_posix.Export<&posix_mmap>("BPE9s9vQQXo");
+    lib_posix.Export<&posix_munmap>("UqDGjXA5yUM");
+    lib_posix.Export<&posix_mlock>("mTBZfEal2Bw");
+    lib_posix.Export<&posix_munlock>("OG4RsDwLguo");
+    lib_posix.Export<&posix_msync>("tZY4+SZNFhA");
 
     // PRT memory management
-    LIB_FUNCTION("BohYr-F7-is", "libkernel", 1, "libkernel", sceKernelSetPrtAperture);
-    LIB_FUNCTION("L0v2Go5jOuM", "libkernel", 1, "libkernel", sceKernelGetPrtAperture);
+    lib.Export<&sceKernelSetPrtAperture>("BohYr-F7-is");
+    lib.Export<&sceKernelGetPrtAperture>("L0v2Go5jOuM");
 }
 
 } // namespace Libraries::Kernel

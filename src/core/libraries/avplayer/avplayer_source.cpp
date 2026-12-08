@@ -5,12 +5,12 @@
 #include "common/singleton.h"
 #include "common/thread.h"
 #include "core/file_sys/fs.h"
+#include "core/kernel/kernel.h"
 #include "core/libraries/avplayer/avplayer_error.h"
 #include "core/libraries/avplayer/avplayer_file_streamer.h"
 #include "core/libraries/avplayer/avplayer_handle_streamer.h"
 #include "core/libraries/avplayer/avplayer_source.h"
 #include "core/libraries/videodec/video_utils.h"
-#include "core/memory/kernel.h"
 
 #include <magic_enum/magic_enum.hpp>
 
@@ -45,6 +45,51 @@ static bool IsStreamSupported(AVStream* stream) {
     const auto codec_id = stream->codecpar->codec_id;
     return codec_id == AV_CODEC_ID_H264 || codec_id == AV_CODEC_ID_HEVC ||
            codec_id == AV_CODEC_ID_AAC;
+}
+
+static constexpr size_t AvSourceThreadStackSize = 1_MB;
+
+static void StartPthread(Kernel::PthreadT& thread, std::stop_source& stop,
+                         Kernel::PthreadEntryFunc entry, void* arg) {
+    stop = std::stop_source{};
+    Kernel::PthreadAttrT attr{};
+    g_libkernel->posix_pthread_attr_init(&attr);
+    g_libkernel->posix_pthread_attr_setstacksize(&attr, AvSourceThreadStackSize);
+    g_libkernel->posix_pthread_create(&thread, &attr, entry, arg);
+    g_libkernel->posix_pthread_attr_destroy(&attr);
+}
+
+static void JoinPthread(Kernel::PthreadT& thread) {
+    if (thread) {
+        g_libkernel->posix_pthread_join(thread, nullptr);
+        thread = nullptr;
+    }
+}
+
+static void StopPthread(Kernel::PthreadT& thread, std::stop_source& stop) {
+    if (thread) {
+        stop.request_stop();
+        JoinPthread(thread);
+    }
+    stop = std::stop_source{};
+}
+
+void* PS4_SYSV_ABI AvPlayerSource::DemuxerThreadEntry(void* arg) {
+    auto* self = static_cast<AvPlayerSource*>(arg);
+    self->DemuxerThread(self->m_demuxer_stop.get_token());
+    return nullptr;
+}
+
+void* PS4_SYSV_ABI AvPlayerSource::VideoDecoderThreadEntry(void* arg) {
+    auto* self = static_cast<AvPlayerSource*>(arg);
+    self->VideoDecoderThread(self->m_video_decoder_stop.get_token());
+    return nullptr;
+}
+
+void* PS4_SYSV_ABI AvPlayerSource::AudioDecoderThreadEntry(void* arg) {
+    auto* self = static_cast<AvPlayerSource*>(arg);
+    self->AudioDecoderThread(self->m_audio_decoder_stop.get_token());
+    return nullptr;
 }
 
 AvPlayerSource::AvPlayerSource(AvPlayerStateCallback& state) : m_state(state) {}
@@ -314,9 +359,9 @@ bool AvPlayerSource::Start() {
             m_audio_buffers.Push(GuestBuffer(m_memory_replacement, 0x10, size, false));
         }
     }
-    m_demuxer_thread.Run([this](std::stop_token stop) { this->DemuxerThread(stop); });
-    m_video_decoder_thread.Run([this](std::stop_token stop) { this->VideoDecoderThread(stop); });
-    m_audio_decoder_thread.Run([this](std::stop_token stop) { this->AudioDecoderThread(stop); });
+    StartPthread(m_demuxer_thread, m_demuxer_stop, DemuxerThreadEntry, this);
+    StartPthread(m_video_decoder_thread, m_video_decoder_stop, VideoDecoderThreadEntry, this);
+    StartPthread(m_audio_decoder_thread, m_audio_decoder_stop, AudioDecoderThreadEntry, this);
     m_start_time = std::chrono::high_resolution_clock::now();
     return true;
 }
@@ -333,9 +378,9 @@ bool AvPlayerSource::Stop() {
         m_up_data_streamer->Reset();
     }
 
-    m_video_decoder_thread.Stop();
-    m_audio_decoder_thread.Stop();
-    m_demuxer_thread.Stop();
+    StopPthread(m_video_decoder_thread, m_video_decoder_stop);
+    StopPthread(m_audio_decoder_thread, m_audio_decoder_stop);
+    StopPthread(m_demuxer_thread, m_demuxer_stop);
 
     m_current_audio_frame.reset();
     m_current_video_frame.reset();
@@ -619,12 +664,12 @@ void AvPlayerSource::DemuxerThread(std::stop_token stop) {
     m_video_buffers_cv.Notify();
     m_audio_buffers_cv.Notify();
 
-    m_video_decoder_thread.Join();
-    m_audio_decoder_thread.Join();
+    JoinPthread(m_video_decoder_thread);
+    JoinPthread(m_audio_decoder_thread);
     m_state.OnEOF();
 
     LOG_INFO(Lib_AvPlayer, "Demuxer Thread exited normally");
-    m_demuxer_thread.Join();
+    JoinPthread(m_demuxer_thread);
 }
 
 AvPlayerSource::AVFramePtr AvPlayerSource::ConvertVideoFrame(const AVFrame& frame) {
@@ -780,7 +825,7 @@ void AvPlayerSource::VideoDecoderThread(std::stop_token stop) {
     }
 
     LOG_INFO(Lib_AvPlayer, "Video Decoder Thread exited normally");
-    m_video_decoder_thread.Join();
+    JoinPthread(m_video_decoder_thread);
 }
 
 AvPlayerSource::AVFramePtr AvPlayerSource::ConvertAudioFrame(const AVFrame& frame) {
@@ -899,12 +944,12 @@ void AvPlayerSource::AudioDecoderThread(std::stop_token stop) {
     }
 
     LOG_INFO(Lib_AvPlayer, "Audio Decoder Thread exited normally");
-    m_audio_decoder_thread.Join();
+    JoinPthread(m_audio_decoder_thread);
 }
 
 bool AvPlayerSource::HasRunningThreads() const {
-    return m_demuxer_thread.Joinable() || m_video_decoder_thread.Joinable() ||
-           m_audio_decoder_thread.Joinable();
+    return m_demuxer_thread != nullptr || m_video_decoder_thread != nullptr ||
+           m_audio_decoder_thread != nullptr;
 }
 
 } // namespace Libraries::AvPlayer

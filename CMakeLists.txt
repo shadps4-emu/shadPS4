@@ -6,6 +6,7 @@ cmake_minimum_required(VERSION 3.24)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
+include_directories(SYSTEM "${CMAKE_CURRENT_SOURCE_DIR}/externals/boost-pfr/include")
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 if(APPLE)
@@ -605,6 +606,7 @@ set(IME_LIB src/core/libraries/ime/error_dialog.cpp
             src/core/libraries/ime/ime.cpp
             src/core/libraries/ime/ime.h
             src/core/libraries/ime/ime_error.h
+            src/core/libraries/ime/ime_imports.h
 )
 
 set(PAD_LIB src/core/libraries/pad/pad.cpp
@@ -1029,8 +1031,6 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/loader/dwarf.h
          src/core/loader/elf.cpp
          src/core/loader/elf.h
-         src/core/loader/symbols_resolver.h
-         src/core/loader/symbols_resolver.cpp
          src/core/libraries/libs.h
          src/core/libraries/libs.cpp
          ${AJM_LIB}
@@ -1059,29 +1059,35 @@ set(CORE src/core/aerolib/stubs.cpp
          ${CAMERA_LIBS}
          ${COMPANION_LIBS}
          ${DEV_TOOLS}
-         src/core/memory/address_space.cpp
-         src/core/memory/address_space.h
-         src/core/memory/blockpool.cpp
-         src/core/memory/blockpool.h
-         src/core/memory/budget.h
-         src/core/memory/dmem_map.cpp
-         src/core/memory/dmem_map.h
-         src/core/memory/kernel.cpp
-         src/core/memory/kernel.h
-         src/core/memory/flexible_pool.h
-         src/core/memory/rmap_splay_tree.h
-         src/core/memory/splay_tree.h
-         src/core/memory/vm_map.cpp
-         src/core/memory/vm_map.h
-         src/core/memory/vm_object.h
+         src/core/kernel/address_space.cpp
+         src/core/kernel/address_space.h
+         src/core/kernel/blockpool.cpp
+         src/core/kernel/blockpool.h
+         src/core/kernel/budget.h
+         src/core/kernel/dmem_map.cpp
+         src/core/kernel/dmem_map.h
+         src/core/kernel/kernel.cpp
+         src/core/kernel/kernel.h
+         src/core/kernel/flexible_pool.h
+         src/core/kernel/rmap_splay_tree.h
+         src/core/kernel/queue.h
+         src/core/kernel/splay_tree.h
+         src/core/kernel/vm_map.cpp
+         src/core/kernel/vm_map.h
+         src/core/kernel/vm_object.h
          src/core/debug_state.cpp
          src/core/debug_state.h
          src/core/debugger.cpp
          src/core/debugger.h
-         src/core/linker.cpp
-         src/core/linker.h
-         src/core/module.cpp
-         src/core/module.h
+         src/core/kernel/dynlib.cpp
+         src/core/kernel/dynlib.h
+         src/core/kernel/dynlib_hle.cpp
+         src/core/kernel/exec.cpp
+         src/core/kernel/exec.h
+         src/core/kernel/self.cpp
+         src/core/kernel/self.h
+         src/core/kernel/self_patches.cpp
+         src/core/kernel/self_patches.h
          src/core/platform.h
          src/core/signals.cpp
          src/core/signals.h

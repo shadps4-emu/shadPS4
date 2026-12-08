@@ -10,9 +10,9 @@
 #include "common/enum.h"
 #include "common/sx_lock.h"
 #include "common/types.h"
-#include "core/memory/budget.h"
-#include "core/memory/splay_tree.h"
-#include "core/memory/vm_object.h"
+#include "core/kernel/budget.h"
+#include "core/kernel/splay_tree.h"
+#include "core/kernel/vm_object.h"
 
 namespace Vulkan {
 class Rasterizer;
@@ -223,6 +223,10 @@ public:
         return m_wire_future;
     }
 
+    BudgetPtype GetProcessBudget() const {
+        return m_process_budget;
+    }
+
     Tree::iterator Insert(Tree::iterator prev, VAddr start, VAddr end,
                           std::shared_ptr<VmObject> object, u64 offset, MemoryProt prot,
                           MemoryProt max_prot, VmEntryFlags eflags, std::string_view name);
@@ -286,6 +290,10 @@ public:
 
     u32 SdkVersion() const {
         return m_sdk_version;
+    }
+
+    void SetSdkVersion(u32 version) {
+        m_sdk_version = version;
     }
 
     Tree& GetTree() {

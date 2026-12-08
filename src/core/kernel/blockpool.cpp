@@ -3,11 +3,11 @@
 
 #include <algorithm>
 #include <utility>
+#include "core/kernel/address_space.h"
+#include "core/kernel/blockpool.h"
+#include "core/kernel/dmem_map.h"
+#include "core/kernel/vm_map.h"
 #include "core/libraries/kernel/memory.h"
-#include "core/memory/address_space.h"
-#include "core/memory/blockpool.h"
-#include "core/memory/dmem_map.h"
-#include "core/memory/vm_map.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 
 namespace Core {

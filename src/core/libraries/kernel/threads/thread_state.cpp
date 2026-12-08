@@ -4,11 +4,11 @@
 #include <boost/container/small_vector.hpp>
 #include "common/alignment.h"
 #include "common/scope_exit.h"
+#include "core/kernel/kernel.h"
 #include "core/libraries/kernel/posix_error.h"
 #include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/kernel/threads/sleepq.h"
 #include "core/libraries/kernel/threads/thread_state.h"
-#include "core/memory/kernel.h"
 #include "core/tls.h"
 
 namespace Libraries::Kernel {
@@ -111,14 +111,14 @@ Pthread* ThreadState::Alloc(Pthread* curthread) {
     if (curthread != nullptr) {
         std::scoped_lock lk{tcb_lock};
         tcb = TcbCtor(thread, 0 /* not initial tls */);
-    } else {
-        tcb = TcbCtor(thread, 1 /* initial tls */);
     }
-    if (tcb != nullptr) {
+    if (tcb != nullptr || curthread == nullptr) {
         // Initialize thread struct memory to 0. This is safe since it will be constructed
         // immediately after.
         std::memset(static_cast<void*>(thread), 0, sizeof(Pthread));
         std::construct_at(thread);
+        // The primary thread's TLS is built by libkernel startup after
+        // _malloc_init, rather than during host thread allocation.
         thread->tcb = tcb;
         auto ctx = std::make_unique<HostThreadContext>();
         ctx->sleepqueue = new SleepQueue{};
@@ -135,10 +135,10 @@ Pthread* ThreadState::Alloc(Pthread* curthread) {
 }
 
 void ThreadState::Free(Pthread* curthread, Pthread* thread) {
-    if (curthread != nullptr) {
+    if (thread->tcb && curthread != nullptr) {
         std::scoped_lock lk{tcb_lock};
         TcbDtor(thread->tcb);
-    } else {
+    } else if (thread->tcb) {
         TcbDtor(thread->tcb);
     }
     thread->tcb = nullptr;

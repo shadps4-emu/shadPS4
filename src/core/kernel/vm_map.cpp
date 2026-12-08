@@ -3,12 +3,12 @@
 
 #include "common/assert.h"
 #include "common/elf_info.h"
+#include "core/kernel/address_space.h"
+#include "core/kernel/blockpool.h"
+#include "core/kernel/dmem_map.h"
+#include "core/kernel/vm_map.h"
 #include "core/libraries/kernel/orbis_error.h"
-#include "core/memory/address_space.h"
-#include "core/memory/blockpool.h"
-#include "core/memory/dmem_map.h"
-#include "core/memory/vm_map.h"
-#include "core/tls.h"
+#include "core/libraries/libs.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 
 namespace Core {
@@ -647,7 +647,7 @@ s32 VmMap::Protect(DmemManager& dmem, VAddr start, VAddr end, MemoryProt new_pro
             constexpr auto WriteProt = MemoryProt::CpuWrite | MemoryProt::GpuWrite;
             if (False(old & WriteProt) && True(entry->protection & WriteProt) &&
                 True(entry->eflags & VmEntryFlags::CopyOnWrite) && entry->wired_count != 0 &&
-                entry->object->IsPageable()) {
+                entry->object->IsPageable() && entry->object->type != VmObjectType::Self) {
                 ReplaceObject(std::addressof(*entry));
                 entry->eflags &= ~(VmEntryFlags::CopyOnWrite | VmEntryFlags::NeedsCopy);
             }
@@ -829,7 +829,8 @@ s32 VmMap::Wire(VAddr start, VAddr end, VmMapWireFlags flags) {
         }
 
         if (!entry->object ||
-            (entry->object->IsPageable() && True(entry->eflags & VmEntryFlags::NeedsCopy) &&
+            (entry->object->IsPageable() && entry->object->type != VmObjectType::Self &&
+             True(entry->eflags & VmEntryFlags::NeedsCopy) &&
              True(entry->protection & MemoryProt::CpuWrite))) {
             ReplaceObject(std::addressof(*entry));
             entry->eflags &= ~VmEntryFlags::NeedsCopy;

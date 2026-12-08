@@ -12,13 +12,12 @@
 #include "core/emulator_settings.h"
 #include "core/libraries/ime/ime.h"
 #include "core/libraries/ime/ime_dialog.h"
-#include "core/libraries/ime/ime_error.h"
+#include "core/libraries/ime/ime_imports.h"
 #include "core/libraries/ime/ime_keyboard.h"
 #include "core/libraries/ime/ime_ui.h"
 #include "core/libraries/ime/ime_ui_shared.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
-#include "core/tls.h"
 #include "core/user_settings.h"
 
 namespace Libraries::Ime {
@@ -45,11 +44,14 @@ void ReleaseImeFrontend(ImeFrontend frontend) {
     g_ime_frontend.compare_exchange_strong(frontend, ImeFrontend::None);
 }
 
+const LibkernelImports* g_libkernel{};
+const RtcImports* g_rtc{};
+
 namespace {
 
 u32 GetCompiledSdkVersion() {
     s32 ver = 0;
-    if (Libraries::Kernel::sceKernelGetCompiledSdkVersion(&ver) != ORBIS_OK) {
+    if (g_libkernel->sceKernelGetCompiledSdkVersion(&ver) != ORBIS_OK) {
         return 0;
     }
     return static_cast<u32>(ver);
@@ -1126,7 +1128,7 @@ Error PS4_SYSV_ABI sceImeUpdate(OrbisImeEventHandler handler) {
         return Error::NOT_OPENED;
     }
     if (g_ime_handler && handler == g_ime_handler->GetHandler()) {
-        const auto keyboard_result = DispatchImeKeyboard(handler);
+        const auto keyboard_result = DispatchImeKeyboard(handler, g_rtc);
         if (keyboard_result != Error::OK) {
             return keyboard_result;
         }
@@ -1136,7 +1138,7 @@ Error PS4_SYSV_ABI sceImeUpdate(OrbisImeEventHandler handler) {
         return Error::OK;
     }
     if (keyboard) {
-        return DispatchImeKeyboard(handler);
+        return DispatchImeKeyboard(handler, g_rtc);
     }
     return GetCompiledSdkVersion() < 0x1500000U ? Error::OK : Error::NOT_OPENED;
 }
@@ -1236,61 +1238,65 @@ int PS4_SYSV_ABI sceImeVshUpdateContext2() {
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("mN+ZoSN-8hQ", "libSceIme", 1, "libSceIme", FinalizeImeModule);
-    LIB_FUNCTION("uTW+63goeJs", "libSceIme", 1, "libSceIme", InitializeImeModule);
-    LIB_FUNCTION("Lf3DeGWC6xg", "libSceIme", 1, "libSceIme", sceImeCheckFilterText);
-    LIB_FUNCTION("zHuMUGb-AQI", "libSceIme", 1, "libSceIme", sceImeCheckRemoteEventParam);
-    LIB_FUNCTION("OTb0Mg+1i1k", "libSceIme", 1, "libSceIme", sceImeCheckUpdateTextInfo);
-    LIB_FUNCTION("TmVP8LzcFcY", "libSceIme", 1, "libSceIme", sceImeClose);
-    LIB_FUNCTION("Ho5NVQzpKHo", "libSceIme", 1, "libSceIme", sceImeConfigGet);
-    LIB_FUNCTION("P5dPeiLwm-M", "libSceIme", 1, "libSceIme", sceImeConfigSet);
-    LIB_FUNCTION("tKLmVIUkpyM", "libSceIme", 1, "libSceIme", sceImeConfirmCandidate);
-    LIB_FUNCTION("NYDsL9a0oEo", "libSceIme", 1, "libSceIme", sceImeDicAddWord);
-    LIB_FUNCTION("l01GKoyiQrY", "libSceIme", 1, "libSceIme", sceImeDicDeleteLearnDics);
-    LIB_FUNCTION("E2OcGgi-FPY", "libSceIme", 1, "libSceIme", sceImeDicDeleteUserDics);
-    LIB_FUNCTION("JAiMBkOTYKI", "libSceIme", 1, "libSceIme", sceImeDicDeleteWord);
-    LIB_FUNCTION("JoPdCUXOzMU", "libSceIme", 1, "libSceIme", sceImeDicGetWords);
-    LIB_FUNCTION("FuEl46uHDyo", "libSceIme", 1, "libSceIme", sceImeDicReplaceWord);
-    LIB_FUNCTION("E+f1n8e8DAw", "libSceIme", 1, "libSceIme", sceImeDisableController);
-    LIB_FUNCTION("evjOsE18yuI", "libSceIme", 1, "libSceIme", sceImeFilterText);
-    LIB_FUNCTION("wVkehxutK-U", "libSceIme", 1, "libSceIme", sceImeForTestFunction);
-    LIB_FUNCTION("T6FYjZXG93o", "libSceIme", 1, "libSceIme", sceImeGetPanelPositionAndForm);
-    LIB_FUNCTION("ziPDcIjO0Vk", "libSceIme", 1, "libSceIme", sceImeGetPanelSize);
-    LIB_FUNCTION("PMVehSlfZ94", "libSceIme", 1, "libSceIme", sceImeKeyboardClose);
-    LIB_FUNCTION("VkqLPArfFdc", "libSceIme", 1, "libSceIme", sceImeKeyboardGetInfo);
-    LIB_FUNCTION("dKadqZFgKKQ", "libSceIme", 1, "libSceIme", sceImeKeyboardGetResourceId);
-    LIB_FUNCTION("eaFXjfJv3xs", "libSceIme", 1, "libSceIme", sceImeKeyboardOpen);
-    LIB_FUNCTION("oYkJlMK51SA", "libSceIme", 1, "libSceIme", sceImeKeyboardOpenInternal);
-    LIB_FUNCTION("ua+13Hk9kKs", "libSceIme", 1, "libSceIme", sceImeKeyboardSetMode);
-    LIB_FUNCTION("3Hx2Uw9xnv8", "libSceIme", 1, "libSceIme", sceImeKeyboardUpdate);
-    LIB_FUNCTION("RPydv-Jr1bc", "libSceIme", 1, "libSceIme", sceImeOpen);
-    LIB_FUNCTION("16UI54cWRQk", "libSceIme", 1, "libSceIme", sceImeOpenInternal);
-    LIB_FUNCTION("WmYDzdC4EHI", "libSceIme", 1, "libSceIme", sceImeParamInit);
-    LIB_FUNCTION("TQaogSaqkEk", "libSceIme", 1, "libSceIme", sceImeSetCandidateIndex);
-    LIB_FUNCTION("WLxUN2WMim8", "libSceIme", 1, "libSceIme", sceImeSetCaret);
-    LIB_FUNCTION("ieCNrVrzKd4", "libSceIme", 1, "libSceIme", sceImeSetText);
-    LIB_FUNCTION("TXYHFRuL8UY", "libSceIme", 1, "libSceIme", sceImeSetTextGeometry);
-    LIB_FUNCTION("-4GCfYdNF1s", "libSceIme", 1, "libSceIme", sceImeUpdate);
-    LIB_FUNCTION("oOwl47ouxoM", "libSceIme", 1, "libSceIme", sceImeVshClearPreedit);
-    LIB_FUNCTION("gtoTsGM9vEY", "libSceIme", 1, "libSceIme", sceImeVshClose);
-    LIB_FUNCTION("wTKF4mUlSew", "libSceIme", 1, "libSceIme", sceImeVshConfirmPreedit);
-    LIB_FUNCTION("rM-1hkuOhh0", "libSceIme", 1, "libSceIme", sceImeVshDisableController);
-    LIB_FUNCTION("42xMaQ+GLeQ", "libSceIme", 1, "libSceIme", sceImeVshGetPanelPositionAndForm);
-    LIB_FUNCTION("ZmmV6iukhyo", "libSceIme", 1, "libSceIme", sceImeVshInformConfirmdString);
-    LIB_FUNCTION("EQBusz6Uhp8", "libSceIme", 1, "libSceIme", sceImeVshInformConfirmdString2);
-    LIB_FUNCTION("LBicRa-hj3A", "libSceIme", 1, "libSceIme", sceImeVshOpen);
-    LIB_FUNCTION("-IAOwd2nO7g", "libSceIme", 1, "libSceIme", sceImeVshSendTextInfo);
-    LIB_FUNCTION("qDagOjvJdNk", "libSceIme", 1, "libSceIme", sceImeVshSetCaretGeometry);
-    LIB_FUNCTION("tNOlmxee-Nk", "libSceIme", 1, "libSceIme", sceImeVshSetCaretIndexInPreedit);
-    LIB_FUNCTION("rASXozKkQ9g", "libSceIme", 1, "libSceIme", sceImeVshSetPanelPosition);
-    LIB_FUNCTION("idvMaIu5H+k", "libSceIme", 1, "libSceIme", sceImeVshSetParam);
-    LIB_FUNCTION("ga5GOgThbjo", "libSceIme", 1, "libSceIme", sceImeVshSetPreeditGeometry);
-    LIB_FUNCTION("RuSca8rS6yA", "libSceIme", 1, "libSceIme", sceImeVshSetSelectGeometry);
-    LIB_FUNCTION("J7COZrgSFRA", "libSceIme", 1, "libSceIme", sceImeVshSetSelectionText);
-    LIB_FUNCTION("WqAayyok5p0", "libSceIme", 1, "libSceIme", sceImeVshUpdate);
-    LIB_FUNCTION("O7Fdd+Oc-qQ", "libSceIme", 1, "libSceIme", sceImeVshUpdateContext);
-    LIB_FUNCTION("fwcPR7+7Rks", "libSceIme", 1, "libSceIme", sceImeVshUpdateContext2);
+void RegisterLib(HleModuleDefinition& module) {
+    g_libkernel = &module.AddImports<LibkernelImports>("libkernel", "libkernel", 1);
+    g_rtc = &module.AddImports<RtcImports>("libSceRtc", "libSceRtc", 1);
+
+    auto& lib = module.AddLibrary("libSceIme", 1, "libSceIme");
+    lib.Export<&FinalizeImeModule>("mN+ZoSN-8hQ");
+    lib.Export<&InitializeImeModule>("uTW+63goeJs");
+    lib.Export<&sceImeCheckFilterText>("Lf3DeGWC6xg");
+    lib.Export<&sceImeCheckRemoteEventParam>("zHuMUGb-AQI");
+    lib.Export<&sceImeCheckUpdateTextInfo>("OTb0Mg+1i1k");
+    lib.Export<&sceImeClose>("TmVP8LzcFcY");
+    lib.Export<&sceImeConfigGet>("Ho5NVQzpKHo");
+    lib.Export<&sceImeConfigSet>("P5dPeiLwm-M");
+    lib.Export<&sceImeConfirmCandidate>("tKLmVIUkpyM");
+    lib.Export<&sceImeDicAddWord>("NYDsL9a0oEo");
+    lib.Export<&sceImeDicDeleteLearnDics>("l01GKoyiQrY");
+    lib.Export<&sceImeDicDeleteUserDics>("E2OcGgi-FPY");
+    lib.Export<&sceImeDicDeleteWord>("JAiMBkOTYKI");
+    lib.Export<&sceImeDicGetWords>("JoPdCUXOzMU");
+    lib.Export<&sceImeDicReplaceWord>("FuEl46uHDyo");
+    lib.Export<&sceImeDisableController>("E+f1n8e8DAw");
+    lib.Export<&sceImeFilterText>("evjOsE18yuI");
+    lib.Export<&sceImeForTestFunction>("wVkehxutK-U");
+    lib.Export<&sceImeGetPanelPositionAndForm>("T6FYjZXG93o");
+    lib.Export<&sceImeGetPanelSize>("ziPDcIjO0Vk");
+    lib.Export<&sceImeKeyboardClose>("PMVehSlfZ94");
+    lib.Export<&sceImeKeyboardGetInfo>("VkqLPArfFdc");
+    lib.Export<&sceImeKeyboardGetResourceId>("dKadqZFgKKQ");
+    lib.Export<&sceImeKeyboardOpen>("eaFXjfJv3xs");
+    lib.Export<&sceImeKeyboardOpenInternal>("oYkJlMK51SA");
+    lib.Export<&sceImeKeyboardSetMode>("ua+13Hk9kKs");
+    lib.Export<&sceImeKeyboardUpdate>("3Hx2Uw9xnv8");
+    lib.Export<&sceImeOpen>("RPydv-Jr1bc");
+    lib.Export<&sceImeOpenInternal>("16UI54cWRQk");
+    lib.Export<&sceImeParamInit>("WmYDzdC4EHI");
+    lib.Export<&sceImeSetCandidateIndex>("TQaogSaqkEk");
+    lib.Export<&sceImeSetCaret>("WLxUN2WMim8");
+    lib.Export<&sceImeSetText>("ieCNrVrzKd4");
+    lib.Export<&sceImeSetTextGeometry>("TXYHFRuL8UY");
+    lib.Export<&sceImeUpdate>("-4GCfYdNF1s");
+    lib.Export<&sceImeVshClearPreedit>("oOwl47ouxoM");
+    lib.Export<&sceImeVshClose>("gtoTsGM9vEY");
+    lib.Export<&sceImeVshConfirmPreedit>("wTKF4mUlSew");
+    lib.Export<&sceImeVshDisableController>("rM-1hkuOhh0");
+    lib.Export<&sceImeVshGetPanelPositionAndForm>("42xMaQ+GLeQ");
+    lib.Export<&sceImeVshInformConfirmdString>("ZmmV6iukhyo");
+    lib.Export<&sceImeVshInformConfirmdString2>("EQBusz6Uhp8");
+    lib.Export<&sceImeVshOpen>("LBicRa-hj3A");
+    lib.Export<&sceImeVshSendTextInfo>("-IAOwd2nO7g");
+    lib.Export<&sceImeVshSetCaretGeometry>("qDagOjvJdNk");
+    lib.Export<&sceImeVshSetCaretIndexInPreedit>("tNOlmxee-Nk");
+    lib.Export<&sceImeVshSetPanelPosition>("rASXozKkQ9g");
+    lib.Export<&sceImeVshSetParam>("idvMaIu5H+k");
+    lib.Export<&sceImeVshSetPreeditGeometry>("ga5GOgThbjo");
+    lib.Export<&sceImeVshSetSelectGeometry>("RuSca8rS6yA");
+    lib.Export<&sceImeVshSetSelectionText>("J7COZrgSFRA");
+    lib.Export<&sceImeVshUpdate>("WqAayyok5p0");
+    lib.Export<&sceImeVshUpdateContext>("O7Fdd+Oc-qQ");
+    lib.Export<&sceImeVshUpdateContext2>("fwcPR7+7Rks");
 };
 
 } // namespace Libraries::Ime

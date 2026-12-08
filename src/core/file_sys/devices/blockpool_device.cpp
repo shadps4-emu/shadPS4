@@ -3,8 +3,8 @@
 
 #include "common/logging/log.h"
 #include "core/file_sys/devices/blockpool_device.h"
+#include "core/kernel/kernel.h"
 #include "core/libraries/kernel/file_system.h"
-#include "core/memory/kernel.h"
 
 namespace Core::Devices {
 

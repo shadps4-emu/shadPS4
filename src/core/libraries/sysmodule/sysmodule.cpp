@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <mutex>
+#include "core/libraries/sysmodule/libkernel_imports.h"
 
 #include "common/elf_info.h"
 #include "common/logging/log.h"
+#include "core/kernel/dynlib.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
@@ -12,9 +14,10 @@
 #include "core/libraries/sysmodule/sysmodule.h"
 #include "core/libraries/sysmodule/sysmodule_error.h"
 #include "core/libraries/sysmodule/sysmodule_internal.h"
-#include "core/linker.h"
 
 namespace Libraries::SysModule {
+
+const LibkernelImports* g_libkernel{};
 
 static std::mutex g_mutex{};
 
@@ -25,18 +28,18 @@ s32 PS4_SYSV_ABI sceSysmoduleGetModuleHandleInternal(OrbisSysModuleInternal id, 
     }
 
     std::scoped_lock lk{g_mutex};
-    return getModuleHandle(id, handle);
+    return GetModule(id, handle);
 }
 
 s32 PS4_SYSV_ABI sceSysmoduleGetModuleInfoForUnwind(VAddr addr, s32 flags,
                                                     Kernel::OrbisModuleInfoForUnwind* info) {
     LOG_TRACE(Lib_SysModule, "sceSysmoduleGetModuleInfoForUnwind called");
-    s32 res = Kernel::sceKernelGetModuleInfoForUnwind(addr, flags, info);
+    s32 res = g_libkernel->sceKernelGetModuleInfoForUnwind(addr, flags, info);
     if (res != ORBIS_OK) {
         return res;
     }
 
-    if (shouldHideName(info->name.data())) {
+    if (ShouldHideName(info->name.data())) {
         std::ranges::fill(info->name, '\0');
     }
     return ORBIS_OK;
@@ -58,7 +61,7 @@ s32 PS4_SYSV_ABI sceSysmoduleIsLoaded(OrbisSysModule id) {
     }
 
     std::scoped_lock lk{g_mutex};
-    return getModuleHandle(id, nullptr);
+    return GetModule(id, nullptr);
 }
 
 s32 PS4_SYSV_ABI sceSysmoduleIsLoadedInternal(OrbisSysModuleInternal id) {
@@ -67,12 +70,12 @@ s32 PS4_SYSV_ABI sceSysmoduleIsLoadedInternal(OrbisSysModuleInternal id) {
     }
 
     std::scoped_lock lk{g_mutex};
-    return getModuleHandle(id, nullptr);
+    return GetModule(id, nullptr);
 }
 
 s32 PS4_SYSV_ABI sceSysmoduleLoadModule(OrbisSysModule id) {
     LOG_INFO(Lib_SysModule, "called, id = {:#x}", id);
-    s32 result = validateModuleId(id);
+    s32 result = ValidateModuleId(id);
     if (result < ORBIS_OK) {
         return result;
     }
@@ -80,12 +83,12 @@ s32 PS4_SYSV_ABI sceSysmoduleLoadModule(OrbisSysModule id) {
     // Only locks for internal loadModule call.
     {
         std::scoped_lock lk{g_mutex};
-        result = loadModule(id, 0, nullptr, nullptr);
+        result = LoadModule(id, 0, nullptr, nullptr);
     }
 
     if (result == ORBIS_KERNEL_ERROR_ESTART) {
         s32 sdk_ver = 0;
-        result = Kernel::sceKernelGetCompiledSdkVersion(&sdk_ver);
+        result = g_libkernel->sceKernelGetCompiledSdkVersion(&sdk_ver);
         if (sdk_ver < Common::ElfInfo::FW_1150 || result != ORBIS_OK) {
             return ORBIS_KERNEL_ERROR_EINVAL;
         } else {
@@ -105,23 +108,23 @@ s32 PS4_SYSV_ABI sceSysmoduleLoadModuleByNameInternal() {
 
 s32 PS4_SYSV_ABI sceSysmoduleLoadModuleInternal(OrbisSysModuleInternal id) {
     LOG_INFO(Lib_SysModule, "called, id = {:#x}", id);
-    s32 result = validateModuleId(id);
+    s32 result = ValidateModuleId(id);
     if (result < ORBIS_OK) {
         return result;
     }
 
     // This specific module ID is loaded unlocked.
     if (id == 0x80000039) {
-        return loadModule(id, 0, nullptr, nullptr);
+        return LoadModule(id, 0, nullptr, nullptr);
     }
     std::scoped_lock lk{g_mutex};
-    return loadModule(id, 0, nullptr, nullptr);
+    return LoadModule(id, 0, nullptr, nullptr);
 }
 
 s32 PS4_SYSV_ABI sceSysmoduleLoadModuleInternalWithArg(OrbisSysModuleInternal id, s32 argc,
                                                        const void* argv, u64 unk, s32* res_out) {
     LOG_INFO(Lib_SysModule, "called, id = {:#x}", id);
-    s32 result = validateModuleId(id);
+    s32 result = ValidateModuleId(id);
     if (result < ORBIS_OK) {
         return result;
     }
@@ -131,7 +134,7 @@ s32 PS4_SYSV_ABI sceSysmoduleLoadModuleInternalWithArg(OrbisSysModuleInternal id
     }
 
     std::scoped_lock lk{g_mutex};
-    return loadModule(id, argc, argv, res_out);
+    return LoadModule(id, argc, argv, res_out);
 }
 
 s32 PS4_SYSV_ABI sceSysmoduleMapLibcForLibkernel() {
@@ -141,7 +144,7 @@ s32 PS4_SYSV_ABI sceSysmoduleMapLibcForLibkernel() {
 
 s32 PS4_SYSV_ABI sceSysmodulePreloadModuleForLibkernel() {
     LOG_DEBUG(Lib_SysModule, "called");
-    return preloadModulesForLibkernel();
+    return PreloadModulesForLibkernel();
 }
 
 s32 PS4_SYSV_ABI sceSysmoduleUnloadModule(OrbisSysModule id) {
@@ -151,7 +154,7 @@ s32 PS4_SYSV_ABI sceSysmoduleUnloadModule(OrbisSysModule id) {
     }
 
     std::scoped_lock lk{g_mutex};
-    return unloadModule(id, 0, nullptr, nullptr, false);
+    return UnloadModule(id, 0, nullptr, nullptr, false);
 }
 
 s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleByNameInternal() {
@@ -169,36 +172,26 @@ s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleInternalWithArg() {
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("D8cuU4d72xM", "libSceSysmodule", 1, "libSceSysmodule",
-                 sceSysmoduleGetModuleHandleInternal);
-    LIB_FUNCTION("4fU5yvOkVG4", "libSceSysmodule", 1, "libSceSysmodule",
-                 sceSysmoduleGetModuleInfoForUnwind);
-    LIB_FUNCTION("ctfO7dQ7geg", "libSceSysmodule", 1, "libSceSysmodule",
-                 sceSysmoduleIsCalledFromSysModule);
-    LIB_FUNCTION("no6T3EfiS3E", "libSceSysmodule", 1, "libSceSysmodule",
-                 sceSysmoduleIsCameraPreloaded);
-    LIB_FUNCTION("fMP5NHUOaMk", "libSceSysmodule", 1, "libSceSysmodule", sceSysmoduleIsLoaded);
-    LIB_FUNCTION("ynFKQ5bfGks", "libSceSysmodule", 1, "libSceSysmodule",
-                 sceSysmoduleIsLoadedInternal);
-    LIB_FUNCTION("g8cM39EUZ6o", "libSceSysmodule", 1, "libSceSysmodule", sceSysmoduleLoadModule);
-    LIB_FUNCTION("CU8m+Qs+HN4", "libSceSysmodule", 1, "libSceSysmodule",
-                 sceSysmoduleLoadModuleByNameInternal);
-    LIB_FUNCTION("39iV5E1HoCk", "libSceSysmodule", 1, "libSceSysmodule",
-                 sceSysmoduleLoadModuleInternal);
-    LIB_FUNCTION("hHrGoGoNf+s", "libSceSysmodule", 1, "libSceSysmodule",
-                 sceSysmoduleLoadModuleInternalWithArg);
-    LIB_FUNCTION("lZ6RvVl0vo0", "libSceSysmodule", 1, "libSceSysmodule",
-                 sceSysmoduleMapLibcForLibkernel);
-    LIB_FUNCTION("DOO+zuW1lrE", "libSceSysmodule", 1, "libSceSysmodule",
-                 sceSysmodulePreloadModuleForLibkernel);
-    LIB_FUNCTION("eR2bZFAAU0Q", "libSceSysmodule", 1, "libSceSysmodule", sceSysmoduleUnloadModule);
-    LIB_FUNCTION("vpTHmA6Knvg", "libSceSysmodule", 1, "libSceSysmodule",
-                 sceSysmoduleUnloadModuleByNameInternal);
-    LIB_FUNCTION("vXZhrtJxkGc", "libSceSysmodule", 1, "libSceSysmodule",
-                 sceSysmoduleUnloadModuleInternal);
-    LIB_FUNCTION("aKa6YfBKZs4", "libSceSysmodule", 1, "libSceSysmodule",
-                 sceSysmoduleUnloadModuleInternalWithArg);
+void RegisterLib(HleModuleDefinition& module) {
+    g_libkernel = &module.AddImports<LibkernelImports>("libkernel", "libkernel", 1);
+
+    auto& lib = module.AddLibrary("libSceSysmodule", 1, "libSceSysmodule");
+    lib.Export<&sceSysmoduleGetModuleHandleInternal>("D8cuU4d72xM");
+    lib.Export<&sceSysmoduleGetModuleInfoForUnwind>("4fU5yvOkVG4");
+    lib.Export<&sceSysmoduleIsCalledFromSysModule>("ctfO7dQ7geg");
+    lib.Export<&sceSysmoduleIsCameraPreloaded>("no6T3EfiS3E");
+    lib.Export<&sceSysmoduleIsLoaded>("fMP5NHUOaMk");
+    lib.Export<&sceSysmoduleIsLoadedInternal>("ynFKQ5bfGks");
+    lib.Export<&sceSysmoduleLoadModule>("g8cM39EUZ6o");
+    lib.Export<&sceSysmoduleLoadModuleByNameInternal>("CU8m+Qs+HN4");
+    lib.Export<&sceSysmoduleLoadModuleInternal>("39iV5E1HoCk");
+    lib.Export<&sceSysmoduleLoadModuleInternalWithArg>("hHrGoGoNf+s");
+    lib.Export<&sceSysmoduleMapLibcForLibkernel>("lZ6RvVl0vo0");
+    lib.Export<&sceSysmodulePreloadModuleForLibkernel>("DOO+zuW1lrE");
+    lib.Export<&sceSysmoduleUnloadModule>("eR2bZFAAU0Q");
+    lib.Export<&sceSysmoduleUnloadModuleByNameInternal>("vpTHmA6Knvg");
+    lib.Export<&sceSysmoduleUnloadModuleInternal>("vXZhrtJxkGc");
+    lib.Export<&sceSysmoduleUnloadModuleInternalWithArg>("aKa6YfBKZs4");
 };
 
 } // namespace Libraries::SysModule
