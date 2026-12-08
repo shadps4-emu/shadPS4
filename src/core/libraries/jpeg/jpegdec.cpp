@@ -251,7 +251,7 @@ s32 PS4_SYSV_ABI sceJpegDecDecode(OrbisJpegDecHandle handle, const OrbisJpegDecD
     if (static_cast<u32>(w) > handle->max_width) {
         LOG_ERROR(Lib_Jpeg, "Image width exceeds handle max_width ({} > {})", w, handle->max_width);
         stbi_image_free(decoded);
-        return ORBIS_JPEG_DEC_ERROR_EXCEED_MAX_WIDTH;
+        return ORBIS_JPEG_DEC_ERROR_INVALID_WORK_MEMORY;
     }
 
     const u32 out_w = (static_cast<u32>(w) + ratio - 1) / ratio;
@@ -343,14 +343,16 @@ s32 PS4_SYSV_ABI sceJpegDecDecodeWithInputControl(OrbisJpegDecHandle handle,
     return sceJpegDecDecode(handle, param, image_info);
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("uNAUmANZMEw", "libSceJpegDec", 1, "libSceJpegDec", sceJpegDecQueryMemorySize);
-    LIB_FUNCTION("JPh3Zgg0Zwc", "libSceJpegDec", 1, "libSceJpegDec", sceJpegDecCreate);
-    LIB_FUNCTION("Hwh11+m5KoI", "libSceJpegDec", 1, "libSceJpegDec", sceJpegDecDelete);
-    LIB_FUNCTION("1kzQRoWEgSA", "libSceJpegDec", 1, "libSceJpegDec", sceJpegDecDecode);
-    LIB_FUNCTION("LSinoSQH790", "libSceJpegDec", 1, "libSceJpegDec", sceJpegDecParseHeader);
-    LIB_FUNCTION("919MhccOiII", "libSceJpegDec_jvm", 1, "libSceJpegDec",
-                 sceJpegDecDecodeWithInputControl);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceJpegDec", 1, "libSceJpegDec");
+    lib.Export<&sceJpegDecQueryMemorySize>("uNAUmANZMEw");
+    lib.Export<&sceJpegDecCreate>("JPh3Zgg0Zwc");
+    lib.Export<&sceJpegDecDelete>("Hwh11+m5KoI");
+    lib.Export<&sceJpegDecDecode>("1kzQRoWEgSA");
+    lib.Export<&sceJpegDecParseHeader>("LSinoSQH790");
+
+    auto& lib_jvm = module.AddLibrary("libSceJpegDec_jvm", 1, "libSceJpegDec");
+    lib_jvm.Export<&sceJpegDecDecodeWithInputControl>("919MhccOiII");
 }
 
 } // namespace Libraries::JpegDec

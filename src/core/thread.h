@@ -16,12 +16,18 @@ using ThreadFunc = DWORD (*)(void*);
 using ThreadFunc = void* (*)(void*);
 #endif
 
+struct NativeStack {
+    void* stack_pointer;
+    void* stack_limit;
+    void* stack_base;
+};
+
 class NativeThread {
 public:
     NativeThread();
     ~NativeThread();
 
-    int Create(ThreadFunc func, void* arg);
+    int Create(ThreadFunc func, void* arg, const NativeStack* stack = nullptr);
     void Exit();
 
     void Initialize();

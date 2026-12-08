@@ -5,8 +5,8 @@
 #include "common/types.h"
 #include "signindialog_error.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::SigninDialog {
@@ -35,5 +35,5 @@ s32 PS4_SYSV_ABI sceSigninDialogGetResult(OrbisSigninDialogResult* result);
 s32 PS4_SYSV_ABI sceSigninDialogClose();
 s32 PS4_SYSV_ABI sceSigninDialogTerminate();
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::SigninDialog
