@@ -102,10 +102,10 @@ int ThreadState::CreateStack(PthreadAttr* attr) {
 
     /* Map the stack page */
     auto* memory = Core::Memory::Instance();
-    s32 ret =
+    Core::KernelError ret =
         memory->MapMemory(&stackaddr, stacksize, Core::MemoryProt::CpuReadWrite,
                           Core::MemoryMapFlags::Stack | Core::MemoryMapFlags::Anon, -1, 0, "");
-    ASSERT_MSG(ret == 0, "Unable to map stack memory");
+    ASSERT_MSG(ret == Core::KernelError::Ok, "Unable to map stack memory");
 
     /* Map the additional stack space as system memory, we don't want
      * our additional space taking from the game's limited flexible size.
@@ -115,7 +115,7 @@ int ThreadState::CreateStack(PthreadAttr* attr) {
                             Core::MemoryMapFlags::Fixed | Core::MemoryMapFlags::NoOverwrite |
                                 Core::MemoryMapFlags::Anon | Core::MemoryMapFlags::System,
                             -1, 0, "");
-    ASSERT_MSG(ret == 0, "Unable to map additional stack space");
+    ASSERT_MSG(ret == Core::KernelError::Ok, "Unable to map additional stack space");
 
     if (guardsize != 0) {
         /* Map the guard page */
@@ -123,7 +123,7 @@ int ThreadState::CreateStack(PthreadAttr* attr) {
                                 Core::MemoryMapFlags::Fixed | Core::MemoryMapFlags::NoOverwrite |
                                     Core::MemoryMapFlags::Void,
                                 -1, 0, "stack guard");
-        ASSERT_MSG(ret == 0, "Unable to map guard page");
+        ASSERT_MSG(ret == Core::KernelError::Ok, "Unable to map guard page");
     }
     attr->stackaddr_attr = (void*)stackaddr;
 
@@ -137,10 +137,10 @@ int ThreadState::CreateStack(PthreadAttr* attr) {
 void* AllocateSystemStack(size_t size) {
     auto* memory = Core::Memory::Instance();
     VAddr addr = memory->GetAddressSpace().SystemReservedVirtualBase();
-    const s32 ret =
+    const auto ret =
         memory->MapMemory(&addr, size, Core::MemoryProt::CpuReadWrite,
                           Core::MemoryMapFlags::Anon | Core::MemoryMapFlags::System, -1, 0, "");
-    ASSERT_MSG(ret == 0, "Unable to map system stack memory");
+    ASSERT_MSG(ret == Core::KernelError::Ok, "Unable to map system stack memory");
     return reinterpret_cast<void*>(addr);
 }
 

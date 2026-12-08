@@ -15,7 +15,6 @@
 #include "core/kernel/self.h"
 #include "core/kernel/self_patches.h"
 #include "core/libraries/kernel/kernel.h"
-#include "core/libraries/kernel/orbis_error.h"
 #include "core/loader/dwarf.h"
 
 #include "core/file_sys/backends/host_fs.h"
@@ -36,7 +35,7 @@ struct ImageParams {
     const elf_program_header* dynlib_data{};
 };
 
-static s32 ScanPhdr(ImageParams& imgp, std::span<const elf_program_header> headers) {
+static KernelError ScanPhdr(ImageParams& imgp, std::span<const elf_program_header> headers) {
     for (const auto& phdr : headers) {
         switch (phdr.p_type) {
         case PT_LOAD:
@@ -46,13 +45,13 @@ static s32 ScanPhdr(ImageParams& imgp, std::span<const elf_program_header> heade
         case PT_GNU_EH_FRAME:
             if (phdr.p_filesz > phdr.p_memsz || phdr.p_memsz > 0x7fffffff ||
                 phdr.p_offset > 0xffffffff) {
-                return ORBIS_KERNEL_ERROR_ENOEXEC;
+                return KernelError::NoExec;
             }
             break;
         case PT_SCE_DYNLIBDATA:
         case PT_SCE_COMMENT:
             if (phdr.p_memsz != 0 || phdr.p_filesz > 0x7fffffff || phdr.p_offset > 0xffffffff) {
-                return ORBIS_KERNEL_ERROR_ENOEXEC;
+                return KernelError::NoExec;
             }
             break;
         default:
@@ -64,7 +63,7 @@ static s32 ScanPhdr(ImageParams& imgp, std::span<const elf_program_header> heade
         case PT_SCE_RELRO: {
             if ((phdr.p_align | phdr.p_offset | phdr.p_vaddr) % GUEST_PAGE_SIZE != 0 ||
                 phdr.p_vaddr > ~0ull - phdr.p_memsz - GUEST_PAGE_SIZE) {
-                return ORBIS_KERNEL_ERROR_ENOEXEC;
+                return KernelError::NoExec;
             }
             imgp.min_addr = std::min(imgp.min_addr, phdr.p_vaddr);
             imgp.max_addr = std::max(imgp.max_addr,
@@ -82,7 +81,7 @@ static s32 ScanPhdr(ImageParams& imgp, std::span<const elf_program_header> heade
         }
         case PT_TLS:
             if (phdr.p_align > 0x20) {
-                return ORBIS_KERNEL_ERROR_ENOEXEC;
+                return KernelError::NoExec;
             }
             break;
         case PT_DYNAMIC:
@@ -99,11 +98,11 @@ static s32 ScanPhdr(ImageParams& imgp, std::span<const elf_program_header> heade
     if (imgp.max_addr <= imgp.min_addr ||
         (imgp.dynamic &&
          (!imgp.dynamic->p_filesz || !imgp.dynlib_data || !imgp.dynlib_data->p_filesz))) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     }
     if (imgp.relro) {
         if (!imgp.text || !imgp.data || !imgp.relro->p_vaddr || !imgp.relro->p_memsz) {
-            return ORBIS_KERNEL_ERROR_EINVAL;
+            return KernelError::Inval;
         }
         const auto follows = [](const elf_program_header& first, const elf_program_header& next) {
             const auto end = first.p_vaddr + first.p_memsz;
@@ -111,10 +110,10 @@ static s32 ScanPhdr(ImageParams& imgp, std::span<const elf_program_header> heade
                    Common::AlignUp(end, 2_MB) == next.p_vaddr;
         };
         if (!follows(*imgp.text, *imgp.relro) || !follows(*imgp.relro, *imgp.data)) {
-            return ORBIS_KERNEL_ERROR_EINVAL;
+            return KernelError::Inval;
         }
     }
-    return 0;
+    return KernelError::Ok;
 }
 
 static BudgetPtype ClassifyModule(std::string_view path, u64 type, BudgetPtype process_budget) {
@@ -218,7 +217,8 @@ static MemoryProt ElfSegmentProtection(const elf_program_header& phdr) {
     return protection;
 }
 
-static s32 ProtectFinalSegments(MemoryManager& memory, const Loader::Elf& elf, VAddr relocbase) {
+static KernelError ProtectFinalSegments(MemoryManager& memory, const Loader::Elf& elf,
+                                        VAddr relocbase) {
     for (const auto& phdr : elf.GetProgramHeader()) {
         if ((phdr.p_type != PT_LOAD && phdr.p_type != PT_SCE_RELRO) || phdr.p_memsz == 0) {
             continue;
@@ -226,21 +226,21 @@ static s32 ProtectFinalSegments(MemoryManager& memory, const Loader::Elf& elf, V
         if (phdr.p_type != PT_SCE_RELRO && (phdr.p_flags & PF_EXEC) == 0) {
             continue;
         }
-        if (const s32 error = memory.Protect(relocbase + phdr.p_vaddr, GetAlignedSize(phdr),
-                                             ElfSegmentProtection(phdr));
-            error != ORBIS_OK) {
+        if (const KernelError error = memory.Protect(relocbase + phdr.p_vaddr, GetAlignedSize(phdr),
+                                                     ElfSegmentProtection(phdr));
+            error != KernelError::Ok) {
             return error;
         }
     }
-    return ORBIS_OK;
+    return KernelError::Ok;
 }
 
-static s32 SelfLoadSection(Loader::Elf& elf, VmMap& map, MemoryManager& memory,
-                           const std::shared_ptr<VmObject>& object, u16 id, VAddr addr,
-                           const elf_program_header& phdr, std::string_view name) {
+static KernelError SelfLoadSection(Loader::Elf& elf, VmMap& map, MemoryManager& memory,
+                                   const std::shared_ptr<VmObject>& object, u16 id, VAddr addr,
+                                   const elf_program_header& phdr, std::string_view name) {
     if (phdr.p_memsz < phdr.p_filesz ||
         (phdr.p_flags & (PF_WRITE | PF_EXEC)) == (PF_WRITE | PF_EXEC) || (addr & 0x3fff) != 0) {
-        return ORBIS_KERNEL_ERROR_ENOEXEC;
+        return KernelError::NoExec;
     }
     const u64 size = GetAlignedSize(phdr);
     const u64 file_size =
@@ -252,17 +252,18 @@ static s32 SelfLoadSection(Loader::Elf& elf, VmMap& map, MemoryManager& memory,
 
     if (file_size) {
         VAddr start = addr;
-        if (const s32 error = map.MapMemory(&start, file_size, prot, MemoryProt::All,
-                                            MemoryMapFlags::Fixed, object, u64{id} << 32, name);
-            error != ORBIS_OK) {
+        if (const KernelError error =
+                map.MapMemory(&start, file_size, prot, MemoryProt::All, MemoryMapFlags::Fixed,
+                              object, u64{id} << 32, name);
+            error != KernelError::Ok) {
             return error;
         }
         if (object->vm_container == VmContainer::Game &&
-            map.Wire(start, start + file_size, VmMapWireFlags::User) != ORBIS_OK) {
-            return ORBIS_KERNEL_ERROR_ENOMEM;
+            map.Wire(start, start + file_size, VmMapWireFlags::User) != KernelError::Ok) {
+            return KernelError::NoMem;
         }
         if (!elf.TryLoadSegment(start, phdr.p_offset, std::min(file_size, phdr.p_filesz))) {
-            return ORBIS_KERNEL_ERROR_ENOEXEC;
+            return KernelError::NoExec;
         }
     }
 
@@ -274,23 +275,23 @@ static s32 SelfLoadSection(Loader::Elf& elf, VmMap& map, MemoryManager& memory,
         tail->vm_container = object->vm_container;
         auto& flex_pool = memory.GetFlexiblePool();
         if (!flex_pool.Allocate(tail->size, tail->anon.backing)) {
-            return ORBIS_KERNEL_ERROR_ENOMEM;
+            return KernelError::NoMem;
         }
         VAddr start = addr + file_size;
-        if (const s32 error =
+        if (const KernelError error =
                 map.MapMemory(&start, tail->size, prot, MemoryProt::All,
                               MemoryMapFlags::Fixed | MemoryMapFlags::Anon, tail, 0, name);
-            error != ORBIS_OK) {
+            error != KernelError::Ok) {
             flex_pool.Free(tail->anon.backing);
             return error;
         }
         if (tail->vm_container == VmContainer::Game &&
-            map.Wire(start, addr + size, VmMapWireFlags::User) != ORBIS_OK) {
-            return ORBIS_KERNEL_ERROR_ENOMEM;
+            map.Wire(start, addr + size, VmMapWireFlags::User) != KernelError::Ok) {
+            return KernelError::NoMem;
         }
         if (phdr.p_filesz > file_size &&
             !elf.TryLoadSegment(start, phdr.p_offset + file_size, phdr.p_filesz - file_size)) {
-            return ORBIS_KERNEL_ERROR_EIO;
+            return KernelError::Io;
         }
     }
 
@@ -300,14 +301,14 @@ static s32 SelfLoadSection(Loader::Elf& elf, VmMap& map, MemoryManager& memory,
             return memory.Protect(addr, size, final_prot);
         }
     }
-    return ORBIS_OK;
+    return KernelError::Ok;
 }
 
-static s32 SelfLoadSectionRelro(Loader::Elf& elf, VmMap& map, MemoryManager& memory,
-                                const VmObject& object, VAddr addr, const elf_program_header& phdr,
-                                std::string_view name) {
+static KernelError SelfLoadSectionRelro(Loader::Elf& elf, VmMap& map, MemoryManager& memory,
+                                        const VmObject& object, VAddr addr,
+                                        const elf_program_header& phdr, std::string_view name) {
     if ((addr & 0x3fff) != 0) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     }
     auto relro = std::make_shared<VmObject>();
     relro->type = VmObjectType::Default;
@@ -316,48 +317,48 @@ static s32 SelfLoadSectionRelro(Loader::Elf& elf, VmMap& map, MemoryManager& mem
     relro->vm_container = object.vm_container;
     auto& flex_pool = memory.GetFlexiblePool();
     if (!flex_pool.Allocate(relro->size, relro->anon.backing)) {
-        return ORBIS_KERNEL_ERROR_ENOMEM;
+        return KernelError::NoMem;
     }
     constexpr auto max_prot = MemoryProt::CpuReadWrite | MemoryProt::GpuReadWrite;
-    if (const s32 error =
+    if (const KernelError error =
             map.MapMemory(&addr, relro->size, MemoryProt::CpuReadWrite, max_prot,
                           MemoryMapFlags::Fixed | MemoryMapFlags::Anon, relro, 0, name);
-        error != ORBIS_OK) {
+        error != KernelError::Ok) {
         flex_pool.Free(relro->anon.backing);
         return error;
     }
-    if (const s32 error = map.Wire(addr, addr + relro->size, VmMapWireFlags::User);
-        error != ORBIS_OK) {
+    if (const KernelError error = map.Wire(addr, addr + relro->size, VmMapWireFlags::User);
+        error != KernelError::Ok) {
         return error;
     }
     if (!elf.TryLoadSegment(addr, phdr.p_offset, phdr.p_filesz)) {
-        return ORBIS_KERNEL_ERROR_EIO;
+        return KernelError::Io;
     }
-    return ORBIS_OK;
+    return KernelError::Ok;
 }
 
 template <typename Image>
-static s32 LoadSelfImage(Image& obj, SelfImageKind kind, bool wire = false,
-                         ExecStack* stack = nullptr) {
+static KernelError LoadSelfImage(Image& obj, SelfImageKind kind, bool wire = false,
+                                 ExecStack* stack = nullptr) {
     const auto& path = obj.lib_path;
     auto* mounts = Common::Singleton<FileSys::MntPoints>::Instance();
     auto handle = mounts->Open(path, false);
     if (!handle) {
-        return ORBIS_KERNEL_ERROR_ENOENT;
+        return KernelError::NoEnt;
     }
     if (kind == SelfImageKind::SharedObject) {
         FileSys::FileStat stat{};
         handle->Stat(stat);
         if (stat.is_directory) {
-            return ORBIS_KERNEL_ERROR_EACCES;
+            return KernelError::Acces;
         }
     }
     if (handle->Size() < 0x20) {
-        return ORBIS_KERNEL_ERROR_ENOEXEC;
+        return KernelError::NoExec;
     }
     obj.elf.Open(std::move(handle));
     if (!obj.elf.IsElfFile()) {
-        return ORBIS_KERNEL_ERROR_ENOEXEC;
+        return KernelError::NoExec;
     }
     // Retrieve elf header and program header
     const auto elf_header = obj.elf.GetElfHeader();
@@ -365,22 +366,22 @@ static s32 LoadSelfImage(Image& obj, SelfImageKind kind, bool wire = false,
     if ((kind == SelfImageKind::SharedObject && type != ET_SCE_DYNAMIC) ||
         (kind == SelfImageKind::Executable && type != ET_SCE_DYNEXEC && type != ET_SCE_EXEC &&
          type != ET_SCE_REPLAY_EXEC && type != ET_EXEC)) {
-        return ORBIS_KERNEL_ERROR_ENOEXEC;
+        return KernelError::NoExec;
     }
     const bool shared = kind == SelfImageKind::SharedObject;
     const auto elf_pheader = obj.elf.GetProgramHeader();
     ImageParams imgp;
-    if (const auto error = ScanPhdr(imgp, elf_pheader); error != 0) {
+    if (const auto error = ScanPhdr(imgp, elf_pheader); error != KernelError::Ok) {
         return error;
     }
     if (shared && !imgp.dynamic) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     }
     if (!shared && type == ET_SCE_DYNEXEC && !imgp.dynamic) {
-        return ORBIS_KERNEL_ERROR_ENOEXEC;
+        return KernelError::NoExec;
     }
     if (!shared && type == ET_EXEC && imgp.dynamic) {
-        return ORBIS_KERNEL_ERROR_ENOEXEC;
+        return KernelError::NoExec;
     }
     if (imgp.dynamic) {
         const auto containing = std::ranges::find_if(elf_pheader, [&](const auto& phdr) {
@@ -389,19 +390,20 @@ static s32 LoadSelfImage(Image& obj, SelfImageKind kind, bool wire = false,
                    imgp.dynamic->p_offset - phdr.p_offset <= phdr.p_filesz - imgp.dynamic->p_filesz;
         });
         if (containing == elf_pheader.end()) {
-            return ORBIS_KERNEL_ERROR_EINVAL;
+            return KernelError::Inval;
         }
         const u64 dynamic_offset = imgp.dynamic->p_offset - containing->p_offset;
         if (dynamic_offset % alignof(elf_dynamic) ||
             (imgp.dynlib_data && &*containing == imgp.dynlib_data &&
              (imgp.dynamic->p_filesz > imgp.dynlib_data->p_filesz ||
               dynamic_offset > imgp.dynlib_data->p_filesz - imgp.dynamic->p_filesz))) {
-            return ORBIS_KERNEL_ERROR_ENOEXEC;
+            return KernelError::NoExec;
         }
     }
 
     if (!shared && stack) {
-        if (const s32 error = ExecMapMainStack(*obj.memory, *stack); error != ORBIS_OK) {
+        if (const KernelError error = ExecMapMainStack(*obj.memory, *stack);
+            error != KernelError::Ok) {
             return error;
         }
     }
@@ -442,15 +444,15 @@ static s32 LoadSelfImage(Image& obj, SelfImageKind kind, bool wire = false,
     if (fixed) {
         flags |= MemoryMapFlags::Fixed | MemoryMapFlags::NoOverwrite;
     }
-    const s32 result = vm_map.MapMemory(&image_base, obj.mapsize, MemoryProt::NoAccess,
-                                        MemoryProt::NoAccess, flags, nullptr, 0, obj.name);
-    if (result != ORBIS_OK) {
+    const KernelError result = vm_map.MapMemory(&image_base, obj.mapsize, MemoryProt::NoAccess,
+                                                MemoryProt::NoAccess, flags, nullptr, 0, obj.name);
+    if (result != KernelError::Ok) {
         unmap_stack();
         return result;
     }
 #ifdef ARCH_X86_64
-    if (const s32 error = SelfPatches::ReserveTrampoline(image_base, obj.mapsize, vm_map);
-        error != ORBIS_OK) {
+    if (const KernelError error = SelfPatches::ReserveTrampoline(image_base, obj.mapsize, vm_map);
+        error != KernelError::Ok) {
         obj.memory->UnmapMemory(image_base, obj.mapsize);
         unmap_stack();
         return error;
@@ -498,18 +500,18 @@ static s32 LoadSelfImage(Image& obj, SelfImageKind kind, bool wire = false,
             continue;
         }
         const VAddr addr = obj.relocbase + phdr.p_vaddr;
-        const s32 error =
+        const KernelError error =
             phdr.p_type == PT_SCE_RELRO && process_budget == BudgetPtype::BigApp
                 ? SelfLoadSectionRelro(obj.elf, vm_map, *obj.memory, *object, addr, phdr, obj.name)
                 : SelfLoadSection(obj.elf, vm_map, *obj.memory, object, i, addr, phdr, obj.name);
-        if (error != ORBIS_OK) {
+        if (error != KernelError::Ok) {
             unmap_image();
             return error;
         }
-        if (wire &&
-            vm_map.Wire(addr, addr + GetAlignedSize(phdr), VmMapWireFlags::User) != ORBIS_OK) {
+        if (wire && vm_map.Wire(addr, addr + GetAlignedSize(phdr), VmMapWireFlags::User) !=
+                        KernelError::Ok) {
             unmap_image();
-            return ORBIS_KERNEL_ERROR_ENOMEM;
+            return KernelError::NoMem;
         }
     }
 
@@ -643,39 +645,39 @@ static s32 LoadSelfImage(Image& obj, SelfImageKind kind, bool wire = false,
         SelfPatches::SetMainImage(obj.name, obj.image_base, obj.mapsize);
     }
 #ifdef ARCH_X86_64
-    if (const s32 error =
+    if (const KernelError error =
             SelfPatches::RegisterPatchModule(obj.image_base, obj.mapsize, address_space);
-        error != ORBIS_OK) {
+        error != KernelError::Ok) {
         unmap_image();
         return error;
     }
     SelfPatches::ApplyPatches(obj.name, use_static_patching, executable_segments, function_starts);
 #endif
-    if (const s32 error = ProtectFinalSegments(*obj.memory, obj.elf, obj.relocbase);
-        error != ORBIS_OK) {
+    if (const KernelError error = ProtectFinalSegments(*obj.memory, obj.elf, obj.relocbase);
+        error != KernelError::Ok) {
         unmap_image();
         return error;
     }
-    return 0;
+    return KernelError::Ok;
 }
 
-s32 SelfLoadSharedObject(LibraryInfo& obj, bool wire) {
-    if (const s32 error = LoadSelfImage(obj, SelfImageKind::SharedObject, wire);
-        error != ORBIS_OK) {
+KernelError SelfLoadSharedObject(LibraryInfo& obj, bool wire) {
+    if (const KernelError error = LoadSelfImage(obj, SelfImageKind::SharedObject, wire);
+        error != KernelError::Ok) {
         return error;
     }
     return AcquirePerFileInfoObj(obj);
 }
 
-s32 ExecSelfImgact(Proc& process, const std::filesystem::path& path, ExecveImage& image) {
+KernelError ExecSelfImgact(Proc& process, const std::filesystem::path& path, ExecveImage& image) {
     image = {};
     ExecImageParams image_params{};
     image_params.lib_path = path.generic_string();
     image_params.name = path.filename().string();
     image_params.memory = process.p_dynlib.p_vmspace;
-    if (const s32 error =
+    if (const KernelError error =
             LoadSelfImage(image_params, SelfImageKind::Executable, false, &image.stack);
-        error != ORBIS_OK) {
+        error != KernelError::Ok) {
         return error;
     }
 
@@ -703,14 +705,16 @@ s32 ExecSelfImgact(Proc& process, const std::filesystem::path& path, ExecveImage
         .osreldate = OrbisOsRelDate,
     };
 
-    if (const s32 error = process.p_dynlib.ProcInitializeStep1(image_params, image.main_object);
-        error != ORBIS_OK) {
+    if (const KernelError error =
+            process.p_dynlib.ProcInitializeStep1(image_params, image.main_object);
+        error != KernelError::Ok) {
         unmap_all();
         image = {};
         return error;
     }
 
-    if (const s32 error = process.p_dynlib.ProcInitializeStep2(); error != ORBIS_OK) {
+    if (const KernelError error = process.p_dynlib.ProcInitializeStep2();
+        error != KernelError::Ok) {
         process.p_dynlib.DiscardExecObject();
         unmap_all();
         image = {};
@@ -718,7 +722,7 @@ s32 ExecSelfImgact(Proc& process, const std::filesystem::path& path, ExecveImage
     }
 
     process.p_dynlib.CopyExecutableSdkVersion();
-    return ORBIS_OK;
+    return KernelError::Ok;
 }
 
 } // namespace Core

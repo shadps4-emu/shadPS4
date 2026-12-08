@@ -10,7 +10,6 @@
 #include "core/kernel/dynlib.h"
 #include "core/kernel/kernel.h"
 #include "core/kernel/self_patches.h"
-#include "core/libraries/kernel/orbis_error.h"
 #include "core/loader/dwarf.h"
 
 namespace Core::SelfPatches {
@@ -40,7 +39,7 @@ bool UseStaticPatching() {
 #endif
 }
 
-s32 ReserveTrampoline(VAddr relocbase, u64 mapsize, VmMap& vm_map) {
+KernelError ReserveTrampoline(VAddr relocbase, u64 mapsize, VmMap& vm_map) {
     VAddr address = relocbase + mapsize;
     return vm_map.MapMemory(&address, TrampolineSize, MemoryProt::NoAccess, MemoryProt::NoAccess,
                             MemoryMapFlags::Void | MemoryMapFlags::Fixed |
@@ -48,14 +47,14 @@ s32 ReserveTrampoline(VAddr relocbase, u64 mapsize, VmMap& vm_map) {
                             nullptr, 0, "CPU patch trampolines");
 }
 
-s32 RegisterPatchModule(VAddr image_base, u64 mapsize, AddressSpace& address_space) {
+KernelError RegisterPatchModule(VAddr image_base, u64 mapsize, AddressSpace& address_space) {
     const VAddr address = image_base + mapsize;
     if (address_space.Map(address, TrampolineSize, -1, true) != reinterpret_cast<void*>(address)) {
-        return ORBIS_KERNEL_ERROR_ENOMEM;
+        return KernelError::NoMem;
     }
     Core::RegisterPatchModule(reinterpret_cast<void*>(image_base), mapsize,
                               reinterpret_cast<void*>(address), TrampolineSize);
-    return ORBIS_OK;
+    return KernelError::Ok;
 }
 
 void UnregisterPatchModule(VAddr image_base) {

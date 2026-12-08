@@ -235,24 +235,25 @@ public:
 
     Tree::iterator ClipEnd(Tree::iterator entry, VAddr addr);
 
-    s32 MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryProt max_prot,
-                  MemoryMapFlags flags, std::shared_ptr<VmObject> object, u64 offset,
-                  std::string_view name);
+    KernelError MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryProt max_prot,
+                          MemoryMapFlags flags, std::shared_ptr<VmObject> object, u64 offset,
+                          std::string_view name);
 
-    s32 FindAddress(VAddr* addr, u64 size, MemoryMapFlags flags, VmObject* object);
+    KernelError FindAddress(VAddr* addr, u64 size, MemoryMapFlags flags, VmObject* object);
 
-    s32 Delete(VAddr start, VAddr end);
+    KernelError Delete(VAddr start, VAddr end);
 
     bool UpgradeLock();
 
     bool UnmapFromGpu(const std::vector<std::pair<VAddr, u64>>& ranges);
 
-    s32 Protect(DmemManager& dmem, VAddr start, VAddr end, MemoryProt new_prot, bool set_max);
+    KernelError Protect(DmemManager& dmem, VAddr start, VAddr end, MemoryProt new_prot,
+                        bool set_max);
 
-    s32 ProtectType(DmemManager& dmem, VAddr start, VAddr end, DmemMemoryType mtype,
-                    MemoryProt new_prot);
+    KernelError ProtectType(DmemManager& dmem, VAddr start, VAddr end, DmemMemoryType mtype,
+                            MemoryProt new_prot);
 
-    s32 Wire(VAddr start, VAddr end, VmMapWireFlags flags);
+    KernelError Wire(VAddr start, VAddr end, VmMapWireFlags flags);
 
     void UnwireRange(Tree::iterator first_entry, VAddr upto_addr, VmMapWireFlags flags);
 

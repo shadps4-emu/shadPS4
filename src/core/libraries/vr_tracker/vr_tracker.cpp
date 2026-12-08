@@ -118,8 +118,9 @@ s32 PS4_SYSV_ABI sceVrTrackerInit(const OrbisVrTrackerInitParam* param) {
     // The memory type for the whole range should be the same here,
     // so the memory should be contained in one VMA.
     VAddr addr_to_check = std::bit_cast<VAddr>(param->direct_memory_garlic);
-    s32 result = memory->VirtualQuery(addr_to_check, 0, &info);
-    ASSERT_MSG(result == 0 && info.end - addr_to_check >= param->direct_memory_garlic_size,
+    Core::KernelError result = memory->VirtualQuery(addr_to_check, 0, &info);
+    ASSERT_MSG(result == Core::KernelError::Ok &&
+                   info.end - addr_to_check >= param->direct_memory_garlic_size,
                "Insufficient garlic memory provided");
 
     g_garlic_memory_pointer = param->direct_memory_garlic;
@@ -127,7 +128,8 @@ s32 PS4_SYSV_ABI sceVrTrackerInit(const OrbisVrTrackerInitParam* param) {
 
     addr_to_check = std::bit_cast<VAddr>(param->direct_memory_onion);
     result = memory->VirtualQuery(addr_to_check, 0, &info);
-    ASSERT_MSG(result == 0 && info.end - addr_to_check >= param->direct_memory_onion_size,
+    ASSERT_MSG(result == Core::KernelError::Ok &&
+                   info.end - addr_to_check >= param->direct_memory_onion_size,
                "Insufficient onion memory provided");
 
     g_onion_memory_pointer = param->direct_memory_onion;
@@ -135,7 +137,8 @@ s32 PS4_SYSV_ABI sceVrTrackerInit(const OrbisVrTrackerInitParam* param) {
 
     addr_to_check = std::bit_cast<VAddr>(param->work_memory);
     result = memory->VirtualQuery(addr_to_check, 0, &info);
-    ASSERT_MSG(result == 0 && info.end - addr_to_check >= param->work_memory_size,
+    ASSERT_MSG(result == Core::KernelError::Ok &&
+                   info.end - addr_to_check >= param->work_memory_size,
                "Insufficient work memory provided");
 
     g_work_memory_pointer = param->work_memory;

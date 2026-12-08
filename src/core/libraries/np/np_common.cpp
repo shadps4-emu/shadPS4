@@ -66,7 +66,7 @@ static const LibkernelImports* Libkernel() {
     auto& process = Core::CurProc();
     const auto* definition = process.hle_modules.FindModule("libSceNpCommon");
     ASSERT(definition && g_libkernel);
-    ASSERT(process.p_dynlib.BindHleModuleImports(*definition) == ORBIS_OK);
+    ASSERT(process.p_dynlib.BindHleModuleImports(*definition) == Core::KernelError::Ok);
     g_bound_libkernel.store(g_libkernel, std::memory_order_release);
     return g_libkernel;
 }

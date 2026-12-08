@@ -8,16 +8,14 @@
 #include "core/file_sys/fs.h"
 #include "core/kernel/kernel.h"
 #include "core/libraries/kernel/memory.h"
-#include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 
 namespace Core {
 
-static s32 ResourceShortageError(u32 sdk_version) {
-    return sdk_version >= Common::ElfInfo::FW_350 ? ORBIS_KERNEL_ERROR_ENOMEM
-                                                  : ORBIS_KERNEL_ERROR_EINVAL;
+static KernelError ResourceShortageError(u32 sdk_version) {
+    return sdk_version >= Common::ElfInfo::FW_350 ? KernelError::NoMem : KernelError::Inval;
 }
 
 MemoryManager::MemoryManager()
@@ -69,8 +67,8 @@ void MemoryManager::GrowBigAppFmem(u64 delta) {
     SetBigAppLimits(next);
 }
 
-s32 MemoryManager::SetupMemoryRegions(u64 flexible_size, bool use_extended_mem1,
-                                      bool use_extended_mem2) {
+KernelError MemoryManager::SetupMemoryRegions(u64 flexible_size, bool use_extended_mem1,
+                                              bool use_extended_mem2) {
     // Calculate actual direct and flexible memory sizes
     const bool is_neo = ::Libraries::Kernel::sceKernelIsNeoMode();
     auto total_size = is_neo ? ORBIS_KERNEL_TOTAL_MEM_PRO : ORBIS_KERNEL_TOTAL_MEM;
@@ -102,7 +100,7 @@ s32 MemoryManager::SetupMemoryRegions(u64 flexible_size, bool use_extended_mem1,
     if (flexible_size < game_fmem_size) {
         LOG_ERROR(Kernel_Vmm, "Executable/stack fmem size ({:#x}) exceeds specified FMEM ({:#x})",
                   game_fmem_size, flexible_size);
-        return ORBIS_KERNEL_ERROR_ENOMEM;
+        return KernelError::NoMem;
     }
 
     bigapp_memory = total_size;
@@ -114,7 +112,7 @@ s32 MemoryManager::SetupMemoryRegions(u64 flexible_size, bool use_extended_mem1,
 
     LOG_INFO(Kernel_Vmm, "Configured memory regions: flexible size = {:#x}, direct size = {:#x}",
              total_flexible_size, total_direct_size);
-    return ORBIS_OK;
+    return KernelError::Ok;
 }
 
 void MemoryManager::CopySparseMemory(VAddr virtual_addr, u8* dest, u64 size) {
@@ -154,15 +152,16 @@ bool MemoryManager::TryWriteBacking(void* address, const void* data, u64 size) {
     return written;
 }
 
-s32 MemoryManager::MapDirectMemory(VAddr* out_addr, u64 size, DmemMemoryType mtype, MemoryProt prot,
-                                   MemoryMapFlags flags, PAddr phys_addr, u32 alignment_shift) {
+KernelError MemoryManager::MapDirectMemory(VAddr* out_addr, u64 size, DmemMemoryType mtype,
+                                           MemoryProt prot, MemoryMapFlags flags, PAddr phys_addr,
+                                           u32 alignment_shift) {
     return dmem.MapDirectMemory(vm_map, out_addr, size, mtype, prot, flags, phys_addr,
                                 alignment_shift);
 }
 
-s32 MemoryManager::PoolMap(VAddr virtual_addr, u64 size, MemoryProt prot, s32 mtype) {
+KernelError MemoryManager::PoolMap(VAddr virtual_addr, u64 size, MemoryProt prot, s32 mtype) {
     if (!Common::Is64KBAligned(virtual_addr) || !Common::Is64KBAligned(size)) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     }
 
     std::shared_lock lk{vm_map.lock};
@@ -170,23 +169,23 @@ s32 MemoryManager::PoolMap(VAddr virtual_addr, u64 size, MemoryProt prot, s32 mt
     auto [entry, found] = vm_map.LookupEntryReadOnly(virtual_addr);
     if (!found || !entry->IsBlockpool() || virtual_addr + size > entry->end) {
         LOG_ERROR(Kernel_Vmm, "Attempting to commit non-pooled memory at {:#x}", virtual_addr);
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     }
 
     if (blockpool.HasCommittedBlocks(*entry, virtual_addr, size)) {
-        return ORBIS_KERNEL_ERROR_EBUSY;
+        return KernelError::Busy;
     }
 
     if (size && !blockpool.Map(*entry, virtual_addr, size, prot, mtype)) {
-        return ORBIS_KERNEL_ERROR_ENOMEM;
+        return KernelError::NoMem;
     }
 
-    return ORBIS_OK;
+    return KernelError::Ok;
 }
 
-s32 MemoryManager::PoolUnmap(VAddr virtual_addr, u64 size) {
+KernelError MemoryManager::PoolUnmap(VAddr virtual_addr, u64 size) {
     if (!Common::Is64KBAligned(virtual_addr) || !Common::Is64KBAligned(size)) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     }
 
     std::shared_lock lk{vm_map.lock};
@@ -194,7 +193,7 @@ s32 MemoryManager::PoolUnmap(VAddr virtual_addr, u64 size) {
     auto [entry, found] = vm_map.LookupEntryReadOnly(virtual_addr);
     if (!found || !entry->IsBlockpool() || virtual_addr + size > entry->end) {
         LOG_ERROR(Kernel_Vmm, "Attempting to decommit non-pooled memory at {:#x}", virtual_addr);
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     }
 
     if (size) {
@@ -204,21 +203,22 @@ s32 MemoryManager::PoolUnmap(VAddr virtual_addr, u64 size) {
         blockpool.Unmap(*entry, virtual_addr, size);
     }
 
-    return ORBIS_OK;
+    return KernelError::Ok;
 }
 
-s32 MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryMapFlags flags,
-                             s32 fd, u64 offset, std::string_view name) {
+KernelError MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot,
+                                     MemoryMapFlags flags, s32 fd, u64 offset,
+                                     std::string_view name) {
     if (True(flags & MemoryMapFlags::Sanitizer) && !EmulatorSettings.IsDevKit()) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     }
 
     if (size == 0) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     }
 
     if (True(flags & (MemoryMapFlags::Anon | MemoryMapFlags::Void)) && (offset != 0 || fd != -1)) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     }
 
     if (True(prot & MemoryProt::CpuWrite)) {
@@ -228,7 +228,7 @@ s32 MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryM
 
     if (True(flags & MemoryMapFlags::Stack)) {
         if ((prot & (MemoryProt::CpuReadWrite)) != MemoryProt::CpuReadWrite || fd != -1) {
-            return ORBIS_KERNEL_ERROR_EINVAL;
+            return KernelError::Inval;
         }
         flags |= MemoryMapFlags::Anon;
         offset = 0;
@@ -245,10 +245,10 @@ s32 MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryM
     if (True(flags & MemoryMapFlags::Fixed)) {
         addr -= page_offset;
         if ((addr & PAGE_MASK) != 0) {
-            return ORBIS_KERNEL_ERROR_EINVAL;
+            return KernelError::Inval;
         }
         if (addr < vm_map.MinOffset() || addr + size > vm_map.MaxOffset()) {
-            return ORBIS_KERNEL_ERROR_EINVAL;
+            return KernelError::Inval;
         }
     } else {
         addr = (addr + PAGE_MASK) & ~PAGE_MASK;
@@ -286,12 +286,13 @@ s32 MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryM
         auto* table = Common::Singleton<Core::FileSys::HandleTable>::Instance();
         auto* file = table->GetFile(fd);
         if (!file) {
-            return ORBIS_KERNEL_ERROR_EBADF;
+            return KernelError::BadF;
         }
         switch (file->type) {
         case Core::FileSys::FileType::Device: {
             max_prot = MemoryProt::All;
-            if (s32 ret = file->device->mmap(offset, size, prot, &max_prot, flags, &object)) {
+            if (const auto ret = file->device->mmap(offset, size, prot, &max_prot, flags, &object);
+                ret != KernelError::Ok) {
                 return ret;
             }
             break;
@@ -300,7 +301,7 @@ s32 MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryM
             Core::FileSys::FileStat stat{};
             file->handle->Stat(stat);
             if (offset + size > Common::AlignUpPow2(stat.size, PAGE_SIZE)) {
-                return ORBIS_KERNEL_ERROR_EACCES;
+                return KernelError::Acces;
             }
             max_prot = MemoryProt::CpuReadWrite | MemoryProt::GpuReadWrite;
             auto* host_file = file->GetHostFile();
@@ -337,19 +338,19 @@ s32 MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryM
             if (alignment == 0) {
                 flags |= MapAlignment(BlockpoolMinAlignment);
             } else if (alignment < BlockpoolMinAlignment) {
-                return ORBIS_KERNEL_ERROR_EINVAL;
+                return KernelError::Inval;
             }
             constexpr auto BlockpoolProt = MemoryProt::CpuReadWrite | MemoryProt::GpuReadWrite;
             if (offset != 0 || page_offset != 0 || !Common::Is2MBAligned(size) ||
                 (flags & (MemoryMapFlags::Shared | MemoryMapFlags::Private)) !=
                     MemoryMapFlags::Shared ||
                 (prot & BlockpoolProt) != BlockpoolProt) {
-                return ORBIS_KERNEL_ERROR_EINVAL;
+                return KernelError::Inval;
             }
             if (True(flags & MemoryMapFlags::Fixed) &&
                 (!Common::Is2MBAligned(addr) ||
                  (addr < 0xff0000000ULL && addr + size > 0x7f0000000ULL))) {
-                return ORBIS_KERNEL_ERROR_EINVAL;
+                return KernelError::Inval;
             }
             max_prot = MemoryProt::All;
             object = std::make_shared<VmObject>();
@@ -359,14 +360,16 @@ s32 MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryM
             break;
         }
         case Core::FileSys::FileType::Directory:
-            return ORBIS_KERNEL_ERROR_EINVAL;
+            return KernelError::Inval;
         default:
             max_prot = MemoryProt::All;
             break;
         }
     }
 
-    if (s32 ret = vm_map.MapMemory(&addr, size, prot, max_prot, flags, object, offset, name)) {
+    if (const KernelError ret =
+            vm_map.MapMemory(&addr, size, prot, max_prot, flags, object, offset, name);
+        ret != Core::KernelError::Ok) {
         if (True(flags & MemoryMapFlags::Anon)) {
             flex_pool.Free(object->anon.backing);
         }
@@ -379,11 +382,11 @@ s32 MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryM
 
     if (vm_map.IsWireFuture() &&
         False(flags & (MemoryMapFlags::Void | MemoryMapFlags::Sanitizer))) {
-        if (s32 ret =
-                vm_map.Wire(addr, addr + size, VmMapWireFlags::User | VmMapWireFlags::HolesOk)) {
+        if (const KernelError ret =
+                vm_map.Wire(addr, addr + size, VmMapWireFlags::User | VmMapWireFlags::HolesOk);
+            ret != KernelError::Ok) {
             UnmapMemory(addr, size);
-            return ret == ORBIS_KERNEL_ERROR_EINVAL ? ResourceShortageError(vm_map.SdkVersion())
-                                                    : ret;
+            return ret == KernelError::Inval ? ResourceShortageError(vm_map.SdkVersion()) : ret;
         }
     }
 
@@ -392,28 +395,28 @@ s32 MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryM
     }
 
     *out_addr = addr + page_offset;
-    return ORBIS_OK;
+    return KernelError::Ok;
 }
 
-s32 MemoryManager::UnmapMemory(VAddr addr, u64 size) {
+KernelError MemoryManager::UnmapMemory(VAddr addr, u64 size) {
     std::scoped_lock lk{vm_map.lock};
     size = Common::AlignUpPow2((addr & (PAGE_SIZE - 1)) + size, PAGE_SIZE);
     addr = Common::AlignDownPow2(addr, PAGE_SIZE);
     return vm_map.Delete(addr, addr + size);
 }
 
-s32 MemoryManager::QueryProtection(VAddr addr, VAddr* out_start, VAddr* out_end, u32* out_prot,
-                                   VmEntryFlags* out_eflags) {
+KernelError MemoryManager::QueryProtection(VAddr addr, VAddr* out_start, VAddr* out_end,
+                                           u32* out_prot, VmEntryFlags* out_eflags) {
     addr = Common::AlignDownPow2(addr, PAGE_SIZE);
     if (addr > vm_map.MaxOffset()) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     }
 
     std::shared_lock lk{vm_map.lock};
 
     auto [entry, found] = vm_map.LookupEntryReadOnly(addr);
     if (!found) {
-        return ORBIS_KERNEL_ERROR_EACCES;
+        return KernelError::Acces;
     }
 
     VAddr start, end;
@@ -445,44 +448,44 @@ s32 MemoryManager::QueryProtection(VAddr addr, VAddr* out_start, VAddr* out_end,
         *out_eflags = entry->eflags;
     }
 
-    return ORBIS_OK;
+    return KernelError::Ok;
 }
 
-s32 MemoryManager::Protect(VAddr start, u64 size, MemoryProt new_prot) {
+KernelError MemoryManager::Protect(VAddr start, u64 size, MemoryProt new_prot) {
     size = Common::AlignUpPow2((start & (PAGE_SIZE - 1)) + size, PAGE_SIZE);
     start = Common::AlignDownPow2(start, PAGE_SIZE);
-    s32 result = vm_map.Protect(dmem, start, start + size, new_prot, 0);
-    if (result == ORBIS_OK) {
+    KernelError result = vm_map.Protect(dmem, start, start + size, new_prot, 0);
+    if (result == KernelError::Ok) {
         InvalidateMemory(start, size);
     }
     return result;
 }
 
-s32 MemoryManager::ProtectType(VAddr start, u64 size, DmemMemoryType new_mtype,
-                               MemoryProt new_prot) {
+KernelError MemoryManager::ProtectType(VAddr start, u64 size, DmemMemoryType new_mtype,
+                                       MemoryProt new_prot) {
     if (new_mtype > DmemMemoryType::WbGarlic || new_mtype < DmemMemoryType::WbOnion) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     }
     if (True(new_prot & ~MemoryProt::All)) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+        return KernelError::Inval;
     }
     const VAddr end = Common::AlignUpPow2(start + size, PAGE_SIZE);
     start = Common::AlignDownPow2(start, PAGE_SIZE);
-    s32 result = vm_map.ProtectType(dmem, start, end, new_mtype, new_prot);
-    if (result == ORBIS_OK) {
+    KernelError result = vm_map.ProtectType(dmem, start, end, new_mtype, new_prot);
+    if (result == KernelError::Ok) {
         InvalidateMemory(start, size);
     }
     return result;
 }
 
-s32 MemoryManager::VirtualQuery(VAddr addr, s32 flags,
-                                ::Libraries::Kernel::OrbisVirtualQueryInfo* info) {
+KernelError MemoryManager::VirtualQuery(VAddr addr, s32 flags,
+                                        ::Libraries::Kernel::OrbisVirtualQueryInfo* info) {
     std::shared_lock lk{vm_map.lock};
 
     auto [entry, found] = vm_map.LookupEntryReadOnly(addr);
     if (!found) {
         if ((flags & 1) == 0 || ++entry == vm_map.GetTree().end()) {
-            return ORBIS_KERNEL_ERROR_EACCES;
+            return KernelError::Acces;
         }
         addr = entry->start;
     }
@@ -493,7 +496,7 @@ s32 MemoryManager::VirtualQuery(VAddr addr, s32 flags,
     if (entry->IsBlockpool()) {
         blockpool.Query(addr, entry->start, entry->Size(), entry->object->blockpool.blocks.data(),
                         info);
-        return ORBIS_OK;
+        return KernelError::Ok;
     }
 
     info->start = entry->start;
@@ -512,7 +515,7 @@ s32 MemoryManager::VirtualQuery(VAddr addr, s32 flags,
             s32 memory_type;
             PAddr dmem_start, dmem_end;
             ASSERT(dmem.GetDirectMemoryType(addr + relofs, &memory_type, &dmem_start, &dmem_end) ==
-                   0);
+                   KernelError::Ok);
 
             info->start = std::max<u64>(dmem_start - relofs, entry->start);
             info->end = std::min<u64>(dmem_end - relofs, entry->end);
@@ -524,11 +527,11 @@ s32 MemoryManager::VirtualQuery(VAddr addr, s32 flags,
                       info->start, info->end, info->offset, info->protection, info->memory_type,
                       u32(info->is_flexible), u32(info->is_direct), u32(info->is_stack),
                       u32(info->is_pooled), u32(info->is_committed), info->name);
-            return ORBIS_OK;
+            return KernelError::Ok;
         }
         if (!entry->object->IsPageable()) {
             ASSERT(entry->object->type != VmObjectType::PhysShm);
-            return ORBIS_OK;
+            return KernelError::Ok;
         }
     }
 
@@ -538,7 +541,7 @@ s32 MemoryManager::VirtualQuery(VAddr addr, s32 flags,
         info->is_stack = True(entry->eflags & (VmEntryFlags::GrowsUp | VmEntryFlags::GrowsDown));
     }
 
-    return ORBIS_OK;
+    return KernelError::Ok;
 }
 
 void MemoryManager::NameVirtualRange(VAddr start, u64 size, std::string_view name) {

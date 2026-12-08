@@ -126,28 +126,30 @@ public:
 
     void CopySparseMemory(VAddr source, u8* dest, u64 size);
 
-    s32 SetupMemoryRegions(u64 flexible_size, bool use_extended_mem1, bool use_extended_mem2);
+    KernelError SetupMemoryRegions(u64 flexible_size, bool use_extended_mem1,
+                                   bool use_extended_mem2);
 
-    s32 MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryMapFlags flags, s32 fd,
-                  u64 offset, std::string_view name);
+    KernelError MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryMapFlags flags, s32 fd,
+                          u64 offset, std::string_view name);
 
-    s32 UnmapMemory(VAddr virtual_addr, u64 size);
+    KernelError UnmapMemory(VAddr virtual_addr, u64 size);
 
-    s32 MapDirectMemory(VAddr* out_addr, u64 size, DmemMemoryType mtype, MemoryProt prot,
-                        MemoryMapFlags flags, PAddr phys_addr, u32 alignment_shift);
+    KernelError MapDirectMemory(VAddr* out_addr, u64 size, DmemMemoryType mtype, MemoryProt prot,
+                                MemoryMapFlags flags, PAddr phys_addr, u32 alignment_shift);
 
-    s32 PoolMap(VAddr virtual_addr, u64 size, MemoryProt prot, s32 mtype);
+    KernelError PoolMap(VAddr virtual_addr, u64 size, MemoryProt prot, s32 mtype);
 
-    s32 PoolUnmap(VAddr virtual_addr, u64 size);
+    KernelError PoolUnmap(VAddr virtual_addr, u64 size);
 
-    s32 QueryProtection(VAddr addr, VAddr* start, VAddr* end, u32* prot,
-                        VmEntryFlags* eflags = nullptr);
+    KernelError QueryProtection(VAddr addr, VAddr* start, VAddr* end, u32* prot,
+                                VmEntryFlags* eflags = nullptr);
 
-    s32 Protect(VAddr start, u64 size, MemoryProt new_prot);
+    KernelError Protect(VAddr start, u64 size, MemoryProt new_prot);
 
-    s32 ProtectType(VAddr start, u64 size, DmemMemoryType new_mtype, MemoryProt new_prot);
+    KernelError ProtectType(VAddr start, u64 size, DmemMemoryType new_mtype, MemoryProt new_prot);
 
-    s32 VirtualQuery(VAddr addr, s32 flags, ::Libraries::Kernel::OrbisVirtualQueryInfo* info);
+    KernelError VirtualQuery(VAddr addr, s32 flags,
+                             ::Libraries::Kernel::OrbisVirtualQueryInfo* info);
 
     void NameVirtualRange(VAddr virtual_addr, u64 size, std::string_view name);
 
