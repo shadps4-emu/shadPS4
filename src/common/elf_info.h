@@ -63,6 +63,21 @@ static_assert(sizeof(PSFAttributes) == 4);
 class ElfInfo {
     friend class Core::Emulator;
 
+public:
+    struct MetadataSnapshot {
+        bool initialized = false;
+        std::string game_serial{};
+        std::string title{};
+        std::string app_ver{};
+        u32 firmware_ver = 0;
+        u32 raw_firmware_ver = 0;
+        u32 sdk_ver = 0;
+        PSFAttributes psf_attributes{};
+        std::vector<u8> splash_data{};
+        std::filesystem::path game_folder{};
+    };
+
+private:
     bool initialized = false;
 
     std::string game_serial{};
@@ -156,6 +171,52 @@ public:
 
     void SetNpCommIds(std::vector<std::string> ids) {
         npCommIds = std::move(ids);
+    }
+
+    [[nodiscard]] MetadataSnapshot SaveMetadata() const {
+        return MetadataSnapshot{
+            .initialized = initialized,
+            .game_serial = game_serial,
+            .title = title,
+            .app_ver = app_ver,
+            .firmware_ver = firmware_ver,
+            .raw_firmware_ver = raw_firmware_ver,
+            .sdk_ver = sdk_ver,
+            .psf_attributes = psf_attributes,
+            .splash_data = splash_data,
+            .game_folder = game_folder,
+        };
+    }
+
+    void RestoreMetadata(const MetadataSnapshot& snapshot) {
+        initialized = snapshot.initialized;
+        game_serial = snapshot.game_serial;
+        title = snapshot.title;
+        app_ver = snapshot.app_ver;
+        firmware_ver = snapshot.firmware_ver;
+        raw_firmware_ver = snapshot.raw_firmware_ver;
+        sdk_ver = snapshot.sdk_ver;
+        psf_attributes = snapshot.psf_attributes;
+        splash_data = snapshot.splash_data;
+        game_folder = snapshot.game_folder;
+    }
+
+    static u32 ParsePubtoolSdkVer(std::string_view pubtool_info, u32 default_ver) {
+        u64 sdk_ver_offset = pubtool_info.find("sdk_ver");
+        if (sdk_ver_offset == pubtool_info.npos) {
+            return default_ver;
+        }
+        sdk_ver_offset += 8;
+        if (sdk_ver_offset >= pubtool_info.size()) {
+            return default_ver;
+        }
+        u64 sdk_ver_len = pubtool_info.find(",", sdk_ver_offset);
+        if (sdk_ver_len == pubtool_info.npos) {
+            sdk_ver_len = pubtool_info.size();
+        }
+        sdk_ver_len -= sdk_ver_offset;
+        const std::string sdk_ver_string{pubtool_info.substr(sdk_ver_offset, sdk_ver_len)};
+        return static_cast<u32>(std::stoul(sdk_ver_string, nullptr, 16));
     }
 };
 

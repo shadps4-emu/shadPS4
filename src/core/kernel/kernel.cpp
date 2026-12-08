@@ -6,7 +6,9 @@
 #include "common/elf_info.h"
 #include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
+#include "core/kernel/dynlib.h"
 #include "core/kernel/kernel.h"
+#include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/memory.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
@@ -25,7 +27,6 @@ MemoryManager::MemoryManager()
     // Construct vma_map using the regions reserved by the address space
     vm_map.Init(impl.GetUsableRegions(), sdk_version);
     flex_pool.Init(ORBIS_KERNEL_TOTAL_MEM, 8_GB - ORBIS_KERNEL_TOTAL_MEM);
-
     const bool is_neo = ::Libraries::Kernel::sceKernelIsNeoMode();
     const bool is_devkit = EmulatorSettings.IsDevKit();
     bigapp_memory = is_neo ? ORBIS_KERNEL_TOTAL_MEM_PRO : ORBIS_KERNEL_TOTAL_MEM;
@@ -107,8 +108,16 @@ KernelError MemoryManager::SetupMemoryRegions(u64 flexible_size, bool use_extend
     self_loading = false;
     SetBigAppLimits(flexible_size, true);
 
+    const bool is_system_primary =
+        Core::PrimaryProc().process_type == Libraries::Kernel::ORBIS_KERNEL_PROCESS_TYPE_SYSTEM;
+    const bool enable_vsh_partition =
+        is_system_primary && total_direct_size < DmemManager::VSH_DMEM_BASE;
+    if (is_system_primary) {
+        budget.SetMlockLimit(BudgetPtype::System, flex_pool.GetTotalSize());
+    }
+
     // Initialize dmem allocator to match finalized DMEM_LIMIT
-    dmem.Init(total_direct_size);
+    dmem.Init(total_direct_size, enable_vsh_partition);
 
     LOG_INFO(Kernel_Vmm, "Configured memory regions: flexible size = {:#x}, direct size = {:#x}",
              total_flexible_size, total_direct_size);
@@ -206,6 +215,92 @@ KernelError MemoryManager::PoolUnmap(VAddr virtual_addr, u64 size) {
     return KernelError::Ok;
 }
 
+KernelError MemoryManager::PoolMove(VAddr dest_addr, VAddr src_addr, u64 size) {
+    if (!Common::Is64KBAligned(dest_addr | src_addr | size)) {
+        return KernelError::Inval;
+    }
+    if (size == 0) {
+        return KernelError::Ok;
+    }
+    if (dest_addr + size < dest_addr || src_addr + size < src_addr ||
+        (dest_addr < src_addr + size && src_addr < dest_addr + size)) {
+        return KernelError::Inval;
+    }
+
+    std::shared_lock lk{vm_map.lock};
+
+    auto [src_entry, src_found] = vm_map.LookupEntryReadOnly(src_addr);
+    auto [dst_entry, dst_found] = vm_map.LookupEntryReadOnly(dest_addr);
+    if (!src_found || !src_entry->IsBlockpool() || src_addr + size > src_entry->end || !dst_found ||
+        !dst_entry->IsBlockpool() || dest_addr + size > dst_entry->end) {
+        return KernelError::Inval;
+    }
+
+    return blockpool.Move(*dst_entry, dest_addr, *src_entry, src_addr, size);
+}
+
+KernelError MemoryManager::Mincore(VAddr addr, u64 len, u8* vec) {
+    const VAddr start = Common::AlignDownPow2(addr, PAGE_SIZE);
+    const VAddr end = Common::AlignUpPow2(addr + len, PAGE_SIZE);
+    if (end <= start) {
+        return KernelError::NoMem;
+    }
+
+    std::shared_lock lk{vm_map.lock};
+    for (VAddr cur = start; cur < end;) {
+        auto [entry, found] = vm_map.LookupEntryReadOnly(cur);
+        if (!found || entry->start > cur || entry->end <= cur) {
+            return KernelError::NoMem;
+        }
+        cur = std::min(end, entry->end);
+    }
+
+    constexpr u8 InCoreBits = 0x1f;
+    size_t idx = 0;
+    for (VAddr cur = start; cur < end;) {
+        auto [entry, found] = vm_map.LookupEntryReadOnly(cur);
+        const VAddr seg_end = std::min(end, entry->end);
+        const bool is_blockpool = entry->IsBlockpool();
+        const bool has_object = entry->object != nullptr;
+        for (VAddr page = cur; page < seg_end; page += PAGE_SIZE, ++idx) {
+            if (!has_object) {
+                vec[idx] = 0;
+            } else if (is_blockpool) {
+                const u64 blk = Blockpool::ToBlocks(page - entry->start);
+                vec[idx] = entry->object->blockpool.blocks[blk].valid ? InCoreBits : 0;
+            } else {
+                vec[idx] = InCoreBits;
+            }
+        }
+        cur = seg_end;
+    }
+
+    return KernelError::Ok;
+}
+
+KernelError MemoryManager::SyncMemory(VAddr addr, u64 len, s32 flags) {
+    const VAddr start = Common::AlignDownPow2(addr, PAGE_SIZE);
+    const VAddr end = Common::AlignUpPow2(addr + len, PAGE_SIZE);
+    if (end <= start) {
+        return KernelError::Inval;
+    }
+
+    constexpr s32 MsInvalidate = 0x2;
+    std::shared_lock lk{vm_map.lock};
+    for (VAddr cur = start; cur < end;) {
+        auto [entry, found] = vm_map.LookupEntryReadOnly(cur);
+        if (!found || entry->start > cur || entry->end <= cur) {
+            return KernelError::NoMem;
+        }
+        if ((flags & MsInvalidate) != 0) {
+            return KernelError::Busy;
+        }
+        cur = std::min(end, entry->end);
+    }
+
+    return KernelError::Ok;
+}
+
 KernelError MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot,
                                      MemoryMapFlags flags, s32 fd, u64 offset,
                                      std::string_view name) {
@@ -261,13 +356,18 @@ KernelError MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot,
     std::shared_ptr<VmObject> object = nullptr;
     std::unique_lock<std::mutex> vnode_lock;
 
+    const auto* proc = Core::TryCurProc();
+    const bool is_system_proc =
+        proc != nullptr &&
+        proc->process_type == Libraries::Kernel::ORBIS_KERNEL_PROCESS_TYPE_SYSTEM;
+
     if (True(flags & MemoryMapFlags::Void)) {
         prot = MemoryProt::NoAccess;
         max_prot = MemoryProt::NoAccess;
     } else if (True(flags & MemoryMapFlags::Anon)) {
         max_prot = MemoryProt::All;
         const BudgetPtype budget_ptype =
-            True(flags & (MemoryMapFlags::System | MemoryMapFlags::Sanitizer))
+            (is_system_proc || True(flags & (MemoryMapFlags::System | MemoryMapFlags::Sanitizer)))
                 ? BudgetPtype::System
                 : BudgetPtype::BigApp;
         object = std::make_shared<VmObject>();
@@ -325,7 +425,8 @@ KernelError MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot,
             if (!object) {
                 object = std::make_shared<VmObject>();
                 object->type = VmObjectType::Vnode;
-                object->budget_ptype = is_app_file ? BudgetPtype::BigApp : BudgetPtype::Invalid;
+                object->budget_ptype =
+                    (is_app_file && !is_system_proc) ? BudgetPtype::BigApp : BudgetPtype::Invalid;
                 vnode_object = object;
             }
             object->ExtendSize(offset + size);
@@ -374,6 +475,10 @@ KernelError MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot,
             flex_pool.Free(object->anon.backing);
         }
         return ret;
+    }
+
+    if (object && object->type == VmObjectType::Vnode) {
+        object->vnode.file = nullptr;
     }
 
     if (True(flags & MemoryMapFlags::Shared)) {
@@ -554,6 +659,16 @@ void MemoryManager::InvalidateMemory(const VAddr addr, const u64 size) const {
     if (rasterizer) {
         rasterizer->InvalidateMemory(addr, size);
     }
+}
+
+void MemoryManager::ReleaseProcessMemory(s32 pid) {
+    if (pid == 0) {
+        return;
+    }
+    dmem.FreeByPid(pid);
+    vm_map.DeleteByPid(pid);
+    std::scoped_lock vnode_lock{vnode_mutex};
+    std::erase_if(vnode_objects, [](const auto& kv) { return kv.second.expired(); });
 }
 
 } // namespace Core

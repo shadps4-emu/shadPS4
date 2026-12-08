@@ -5,6 +5,7 @@
 
 #include <bit>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -141,6 +142,12 @@ public:
 
     KernelError PoolUnmap(VAddr virtual_addr, u64 size);
 
+    KernelError PoolMove(VAddr dest_addr, VAddr src_addr, u64 size);
+
+    KernelError Mincore(VAddr addr, u64 len, u8* vec);
+
+    KernelError SyncMemory(VAddr addr, u64 len, s32 flags);
+
     KernelError QueryProtection(VAddr addr, VAddr* start, VAddr* end, u32* prot,
                                 VmEntryFlags* eflags = nullptr);
 
@@ -154,6 +161,8 @@ public:
     void NameVirtualRange(VAddr virtual_addr, u64 size, std::string_view name);
 
     void InvalidateMemory(VAddr addr, u64 size) const;
+
+    void ReleaseProcessMemory(s32 pid);
 
 private:
     AddressSpace impl;

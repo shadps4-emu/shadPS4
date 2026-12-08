@@ -29,6 +29,7 @@ public:
 
     int Create(ThreadFunc func, void* arg, const NativeStack* stack = nullptr);
     void Exit();
+    void Join();
 
     void Initialize();
 
