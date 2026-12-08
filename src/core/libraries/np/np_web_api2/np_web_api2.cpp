@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <mutex>
 #include "common/logging/log.h"
 #include "core/emulator_settings.h"
 #include "core/libraries/error_codes.h"
@@ -443,7 +444,10 @@ s32 PS4_SYSV_ABI sceNpWebApi2SendRequestAsyncRestricted() {
 void RegisterLib(HleModuleDefinition& module) {
     module.AddLibrary("libSceNpWebApi2", 1, "libSceNpWebApi2");
     module.AddLibrary("libSceNpWebApi2AsyncRestricted", 1, "libSceNpWebApi2");
-    Libraries::Np::NpManager::RegisterNpCallback("npwebapi2_push", processPushEvents);
+    static std::once_flag cb_once;
+    std::call_once(cb_once, [] {
+        Libraries::Np::NpManager::RegisterNpCallback("npwebapi2_push", processPushEvents);
+    });
 
     auto& lib = module.AddLibrary("libSceNpWebApi2", 1, "libSceNpWebApi2");
     lib.Export<&sceNpWebApi2AbortRequest>("zpiPsH7dbFQ");
