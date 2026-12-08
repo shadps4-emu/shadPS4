@@ -13,6 +13,7 @@
 #include "core/debug_state.h"
 #include "core/emulator_settings.h"
 #include "core/kernel/address_space.h"
+#include "core/kernel/dynlib.h"
 #include "core/kernel/kernel.h"
 #include "core/libraries/gnmdriver/gnm_error.h"
 #include "core/libraries/gnmdriver/gnmdriver_init.h"
@@ -83,7 +84,6 @@ std::mutex m_wait_idle{};
 std::mutex m_submit_lock{};
 static u64 frames_submitted{};      // frame counter
 static bool send_init_packet{true}; // initialize HW state before first game's submit in a frame
-static s32 sdk_version{0};
 
 static u32 asc_next_offs_dw[Liverpool::NumComputeRings];
 
@@ -2308,6 +2308,7 @@ static inline s32 PerformSubmit(u32 count, const u32* dcb_gpu_addrs[], u32* dcb_
     }
 
     if (send_init_packet) {
+        const s32 sdk_version = Core::GetGuestCompiledSdkVersion();
         if (sdk_version < Common::ElfInfo::FW_200) {
             liverpool->SubmitGfx(InitSequence, {});
         } else if (sdk_version < Common::ElfInfo::FW_400) {
@@ -2990,7 +2991,7 @@ int PS4_SYSV_ABI sceGnmIsDebugResetAvailable() {
 
 int PS4_SYSV_ABI sceGnmDrawInitToDefaultContextStateInternalCommand(u32* cmdbuf, u32 size) {
     LOG_TRACE(Lib_GnmDriver, "called");
-    if (sdk_version >= Common::ElfInfo::FW_400) {
+    if (Core::GetGuestCompiledSdkVersion() >= Common::ElfInfo::FW_400) {
         return sceGnmDrawInitToDefaultContextState400(cmdbuf, size);
     }
     return sceGnmDrawInitToDefaultContextState(cmdbuf, size);
@@ -2998,7 +2999,7 @@ int PS4_SYSV_ABI sceGnmDrawInitToDefaultContextStateInternalCommand(u32* cmdbuf,
 
 int PS4_SYSV_ABI sceGnmDrawInitToDefaultContextStateInternalSize() {
     LOG_TRACE(Lib_GnmDriver, "called");
-    if (sdk_version >= Common::ElfInfo::FW_400) {
+    if (Core::GetGuestCompiledSdkVersion() >= Common::ElfInfo::FW_400) {
         return 0x100;
     }
     return 0x20;
@@ -3048,6 +3049,9 @@ int PS4_SYSV_ABI Func_F916890425496553() {
 }
 
 static s32 PS4_SYSV_ABI InitializeGnmDriver(u64, const void*, void*) {
+    if (Core::CurProc().pid != Core::PrimaryProc().pid) {
+        return ORBIS_OK;
+    }
     PAddr phys_addr{};
     s32 result = g_libkernel->sceKernelAllocateDirectMemory(
         0, g_libkernel->sceKernelGetDirectMemorySize(), 0x10000, 0x10000, 3, &phys_addr);
@@ -3062,11 +3066,6 @@ static s32 PS4_SYSV_ABI InitializeGnmDriver(u64, const void*, void*) {
         return result;
     }
 
-    const s32 sdk_result = g_libkernel->sceKernelGetCompiledSdkVersion(&sdk_version);
-    if (sdk_result != ORBIS_OK) {
-        sdk_version = 0;
-    }
-
     if (EmulatorSettings.IsCopyGpuBuffers()) {
         liverpool->ReserveCopyBufferSpace();
     }
@@ -3079,9 +3078,12 @@ static s32 PS4_SYSV_ABI InitializeGnmDriver(u64, const void*, void*) {
 void RegisterLib(HleModuleDefinition& module) {
     g_libkernel = &module.AddImports<LibkernelImports>("libkernel", "libkernel", 1);
 
-    LOG_INFO(Lib_GnmDriver, "Initializing presenter");
-    liverpool = std::make_unique<AmdGpu::Liverpool>();
-    presenter = std::make_unique<Vulkan::Presenter>(*g_window, liverpool.get());
+    static std::once_flag gpu_once;
+    std::call_once(gpu_once, [] {
+        LOG_INFO(Lib_GnmDriver, "Initializing presenter");
+        liverpool = std::make_unique<AmdGpu::Liverpool>();
+        presenter = std::make_unique<Vulkan::Presenter>(*g_window, liverpool.get());
+    });
 
     module.dt_init = InitializeGnmDriver;
     auto& lib = module.AddLibrary("libSceGnmDriver", 1, "libSceGnmDriver");
