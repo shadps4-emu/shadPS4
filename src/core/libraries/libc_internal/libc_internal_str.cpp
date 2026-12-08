@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstring>
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "core/libraries/error_codes.h"
@@ -60,16 +61,17 @@ const char* PS4_SYSV_ABI internal_strchr(const char* str, int c) {
     return std::strchr(str, c);
 }
 
-void RegisterlibSceLibcInternalStr(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("5Xa2ACNECdo", "libSceLibcInternal", 1, "libSceLibcInternal", internal_strcpy_s);
-    LIB_FUNCTION("K+gcnFFJKVc", "libSceLibcInternal", 1, "libSceLibcInternal", internal_strcat_s);
-    LIB_FUNCTION("Ovb2dSJOAuE", "libSceLibcInternal", 1, "libSceLibcInternal", internal_strcmp);
-    LIB_FUNCTION("aesyjrHVWy4", "libSceLibcInternal", 1, "libSceLibcInternal", internal_strncmp);
-    LIB_FUNCTION("j4ViWNHEgww", "libSceLibcInternal", 1, "libSceLibcInternal", internal_strlen);
-    LIB_FUNCTION("6sJWiWSRuqk", "libSceLibcInternal", 1, "libSceLibcInternal", internal_strncpy);
-    LIB_FUNCTION("YNzNkJzYqEg", "libSceLibcInternal", 1, "libSceLibcInternal", internal_strncpy_s);
-    LIB_FUNCTION("Ls4tzzhimqQ", "libSceLibcInternal", 1, "libSceLibcInternal", internal_strcat);
-    LIB_FUNCTION("ob5xAW4ln-0", "libSceLibcInternal", 1, "libSceLibcInternal", internal_strchr);
+void RegisterlibSceLibcInternalStr(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceLibcInternal", 1, "libSceLibcInternal");
+    lib.Export<&internal_strcpy_s>("5Xa2ACNECdo");
+    lib.Export<&internal_strcat_s>("K+gcnFFJKVc");
+    lib.Export<&internal_strcmp>("Ovb2dSJOAuE");
+    lib.Export<&internal_strncmp>("aesyjrHVWy4");
+    lib.Export<&internal_strlen>("j4ViWNHEgww");
+    lib.Export<&internal_strncpy>("6sJWiWSRuqk");
+    lib.Export<&internal_strncpy_s>("YNzNkJzYqEg");
+    lib.Export<&internal_strcat>("Ls4tzzhimqQ");
+    lib.Export<&internal_strchr>("ob5xAW4ln-0");
 }
 
 } // namespace Libraries::LibcInternal

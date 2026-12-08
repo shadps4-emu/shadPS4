@@ -2273,854 +2273,450 @@ int PS4_SYSV_ABI Func_D2B814603E7B4477() {
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
+void RegisterLib(HleModuleDefinition& module) {
     g_shadnet_enabled = EmulatorSettings.IsShadNetEnabled();
-    LIB_FUNCTION("Psl9mfs3duM", "libSceUserServiceForShellCore", 1, "libSceUserService",
-                 sceUserServiceInitializeForShellCore);
-    LIB_FUNCTION("CydP+QtA0KI", "libSceUserServiceForShellCore", 1, "libSceUserService",
-                 sceUserServiceTerminateForShellCore);
-    LIB_FUNCTION("GC18r56Bp7Y", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceDestroyUser);
-    LIB_FUNCTION("g6ojqW3c8Z4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetAccessibilityKeyremapData);
-    LIB_FUNCTION("xrtki9sUopg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetAccessibilityKeyremapEnable);
-    LIB_FUNCTION("ZKJtxdgvzwg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetAccessibilityPressAndHoldDelay);
-    LIB_FUNCTION("qWYHOFwqCxY", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetAccessibilityVibration);
-    LIB_FUNCTION("1zDEFUmBdoo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetAccessibilityZoom);
-    LIB_FUNCTION("hD-H81EN9Vg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetAccessibilityZoomEnabled);
-    LIB_FUNCTION("7zu3F7ykVeo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetAccountRemarks);
-    LIB_FUNCTION("oJzfZxZchX4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetAgeVerified);
-    LIB_FUNCTION("6r4hDyrRUGg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetAppearOfflineSetting);
-    LIB_FUNCTION("PhXZbj4wVhE", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetAppSortOrder);
-    LIB_FUNCTION("nqDEnj7M0QE", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetAutoLoginEnabled);
-    LIB_FUNCTION("WGXOvoUwrOs", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetCreatedVersion);
-    LIB_FUNCTION("5G-MA1x5utw", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetCurrentUserGroupIndex);
-    LIB_FUNCTION("1U5cFdTdso0", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetDefaultNewUserGroupName);
-    LIB_FUNCTION("NiTGNLkBc-Q", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetDeletedUserInfo);
-    LIB_FUNCTION("RdpmnHZ3Q9M", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetDiscPlayerFlag);
-    LIB_FUNCTION("yH17Q6NWtVg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetEvent);
-    LIB_FUNCTION("zs60MvClEkc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetEventCalendarType);
-    LIB_FUNCTION("TwELPoqW8tA", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetEventFilterTeamEvent);
-    LIB_FUNCTION("ygVuZ1Hb-nc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetEventSortEvent);
-    LIB_FUNCTION("aaC3005VtY4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetEventSortTitle);
-    LIB_FUNCTION("kUaJUV1b+PM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetEventUiFlag);
-    LIB_FUNCTION("3wTtZ3c2+0A", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetEventVsh);
-    LIB_FUNCTION("uRU0lQe+9xY", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetFaceRecognitionDeleteCount);
-    LIB_FUNCTION("fbCC0yo2pVQ", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetFaceRecognitionRegisterCount);
-    LIB_FUNCTION("k-7kxXGr+r0", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetFileBrowserFilter);
-    LIB_FUNCTION("fCBpPJbELDk", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetFileBrowserSortContent);
-    LIB_FUNCTION("UYR9fcPXDUE", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetFileBrowserSortTitle);
-    LIB_FUNCTION("FsOBy3JfbrM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetFileSelectorFilter);
-    LIB_FUNCTION("IAB7wscPwio", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetFileSelectorSortContent);
-    LIB_FUNCTION("6Et3d4p1u8c", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetFileSelectorSortTitle);
-    LIB_FUNCTION("eNb53LQJmIM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetForegroundUser);
-    LIB_FUNCTION("eMGF77hKF6U", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetFriendCustomListLastFocus);
-    LIB_FUNCTION("wBGmrRTUC14", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetFriendFlag);
-    LIB_FUNCTION("64PEUYPuK98", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsAccessTokenNiconicoLive);
-    LIB_FUNCTION("8Y+aDvVGLiw", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsAccessTokenTwitch);
-    LIB_FUNCTION("V7ZG7V+dd08", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsAccessTokenUstream);
-    LIB_FUNCTION("QqZ1A3vukFM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsAnonymousUserId);
-    LIB_FUNCTION("FP4TKrdRXXM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsBcTags);
-    LIB_FUNCTION("yX-TpbFAYxo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsBcTitle);
-    LIB_FUNCTION("Mm4+PSflHbM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsBroadcastChannel);
-    LIB_FUNCTION("NpEYVDOyjRk", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsBroadcastersComment);
-    LIB_FUNCTION("WvM21J1SI0U", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsBroadcastersCommentColor);
-    LIB_FUNCTION("HxNRiCWfVFw", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsBroadcastService);
-    LIB_FUNCTION("6ZQ4kfhM37c", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsBroadcastUiLayout);
-    LIB_FUNCTION("YmmFiEoegko", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsCamCrop);
-    LIB_FUNCTION("Y5U66nk0bUc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsCameraBgFilter);
-    LIB_FUNCTION("LbQ-jU9jOsk", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsCameraBrightness);
-    LIB_FUNCTION("91kOKRnkrhE", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsCameraChromaKeyLevel);
-    LIB_FUNCTION("1ppzHkQhiNs", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsCameraContrast);
-    LIB_FUNCTION("jIe8ZED06XI", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsCameraDepthLevel);
-    LIB_FUNCTION("0H51EFxR3mc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsCameraEdgeLevel);
-    LIB_FUNCTION("rLEw4n5yI40", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsCameraEffect);
-    LIB_FUNCTION("+Prbx5iagl0", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsCameraEliminationLevel);
-    LIB_FUNCTION("F0wuEvioQd4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsCameraPosition);
-    LIB_FUNCTION("GkcHilidQHk", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsCameraReflection);
-    LIB_FUNCTION("zBLxX8JRMoo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsCameraSize);
-    LIB_FUNCTION("O1nURsxyYmk", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsCameraTransparency);
-    LIB_FUNCTION("4TOEFdmFVcI", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsCommunityId);
-    LIB_FUNCTION("+29DSndZ9Oc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsFloatingMessage);
-    LIB_FUNCTION("ki81gh1yZDM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsHintFlag);
-    LIB_FUNCTION("zR+J2PPJgSU", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsInitSpectating);
-    LIB_FUNCTION("8IqdtMmc5Uc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsIsCameraHidden);
-    LIB_FUNCTION("f5lAVp0sFNo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsIsFacebookEnabled);
-    LIB_FUNCTION("W3neFYAvZss", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsIsMuteEnabled);
-    LIB_FUNCTION("4IXuUaBxzEg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsIsRecDisabled);
-    LIB_FUNCTION("hyW5w855fk4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsIsRecievedMessageHidden);
-    LIB_FUNCTION("Xp9Px0V0tas", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsIsTwitterEnabled);
-    LIB_FUNCTION("uMkqgm70thg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsLanguageFilter);
-    LIB_FUNCTION("LyXzCtzleAQ", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsLfpsSortOrder);
-    LIB_FUNCTION("CvwCMJtzp1I", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsLiveQuality);
-    LIB_FUNCTION("Z+dzNaClq7w", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsLiveQuality2);
-    LIB_FUNCTION("X5On-7hVCs0", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsLiveQuality3);
-    LIB_FUNCTION("+qAE4tRMrXk", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsLiveQuality4);
-    LIB_FUNCTION("4ys00CRU6V8", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsLiveQuality5);
-    LIB_FUNCTION("75cwn1y2ffk", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsMessageFilterLevel);
-    LIB_FUNCTION("+NVJMeISrM4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsTtsFlags);
-    LIB_FUNCTION("eQrBbMmZ1Ss", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsTtsPitch);
-    LIB_FUNCTION("BCDA6jn4HVY", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsTtsSpeed);
-    LIB_FUNCTION("SBurFYk7M74", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetGlsTtsVolume);
-    LIB_FUNCTION("YVzw4T1fnS4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetHmuBrightness);
-    LIB_FUNCTION("O8ONJV3b8jg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetHmuZoom);
-    LIB_FUNCTION("VjLkKY0CQew", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetHoldAudioOutDevice);
-    LIB_FUNCTION("J-KEr4gUEvQ", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetHomeDirectory);
-    LIB_FUNCTION("yLNm3n7fgpw", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetImeAutoCapitalEnabled);
-    LIB_FUNCTION("gnViUj0ab8U", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetImeInitFlag);
-    LIB_FUNCTION("zru8Zhuy1UY", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetImeInputType);
-    LIB_FUNCTION("2-b8QbU+HNc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetImeLastUnit);
-    LIB_FUNCTION("NNblpSGxrY8", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetImePointerMode);
-    LIB_FUNCTION("YUhBM-ASEcA", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetImePredictiveTextEnabled);
-    LIB_FUNCTION("IWEla-izyTs", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetImeRunCount);
-    LIB_FUNCTION("CdWp0oHWGr0", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetInitialUser);
-    LIB_FUNCTION("PQlF4cjUz9U", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetIPDLeft);
-    LIB_FUNCTION("UDx67PTzB20", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetIPDRight);
-    LIB_FUNCTION("IKk3EGj+xRI", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetIsFakePlus);
-    LIB_FUNCTION("MzVmbq2IVCo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetIsQuickSignup);
-    LIB_FUNCTION("Lgi5A4fQwHc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetIsRemotePlayAllowed);
-    LIB_FUNCTION("u-dCVE6fQAU", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetJapaneseInputType);
-    LIB_FUNCTION("Ta52bXx5Tek", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetKeyboardType);
-    LIB_FUNCTION("XUT7ad-BUMc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetKeyRepeatSpeed);
-    LIB_FUNCTION("iWpzXixD0UE", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetKeyRepeatStartingTime);
-    LIB_FUNCTION("uAPBw-7641s", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetKratosPrimaryUser);
-    LIB_FUNCTION("4nUbGGBcGco", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetLastLoginOrder);
-    LIB_FUNCTION("q+7UTGELzj4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetLightBarBaseBrightness);
-    LIB_FUNCTION("QNk7qD4dlD4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetLoginFlag);
-    LIB_FUNCTION("fPhymKNvK-A", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetLoginUserIdList);
-    LIB_FUNCTION("YfDgKz5SolU", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetMicLevel);
-    LIB_FUNCTION("sukPd-xBDjM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetMouseHandType);
-    LIB_FUNCTION("Y5zgw69ndoE", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetMousePointerSpeed);
-    LIB_FUNCTION("3oqgIFPVkV8", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetNotificationBehavior);
-    LIB_FUNCTION("5iqtUryI-hI", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetNotificationSettings);
-    LIB_FUNCTION("6dfDreosXGY", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetNpAccountId);
-    LIB_FUNCTION("Veo1PbQZzG4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetNpAccountUpgradeFlag);
-    LIB_FUNCTION("OySMIASmH0Y", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetNpAge);
-    LIB_FUNCTION("nlOWAiRyxkA", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetNpAuthErrorFlag);
-    LIB_FUNCTION("8vhI2SwEfes", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetNpCountryCode);
-    LIB_FUNCTION("YyC7QCLoSxY", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetNpDateOfBirth);
-    LIB_FUNCTION("-YcNkLzNGmY", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetNpEnv);
-    LIB_FUNCTION("J4ten1IOe5w", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetNpLanguageCode);
-    LIB_FUNCTION("ruF+U6DexT4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetNpLanguageCode2);
-    LIB_FUNCTION("W5RgPUuv35Y", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetNpLoginId);
-    LIB_FUNCTION("j-CnRJn3K+Q", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetNpMAccountId);
-    LIB_FUNCTION("5Ds-y6A1nAI", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetNpNpId);
-    LIB_FUNCTION("auc64RJAcus", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetNpOfflineAccountAdult);
-    LIB_FUNCTION("fEy0EW0AR18", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetNpOfflineAccountId);
-    LIB_FUNCTION("if-BeWwY0aU", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetNpOnlineId);
-    LIB_FUNCTION("wCGnkXhpRL4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetNpSubAccount);
-    LIB_FUNCTION("zNvCnHpkPmM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPadSpeakerVolume);
-    LIB_FUNCTION("lXKtAHMrwig", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetParentalBdAge);
-    LIB_FUNCTION("t04S4aC0LCM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetParentalBrowser);
-    LIB_FUNCTION("5vtFYXFJ7OU", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetParentalDvd);
-    LIB_FUNCTION("d9DOmIk9-y4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetParentalDvdRegion);
-    LIB_FUNCTION("OdiXSuoIK7c", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetParentalGame);
-    LIB_FUNCTION("oXARzvLAiyc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetParentalGameAgeLevel);
-    LIB_FUNCTION("yXvfR+AcgaY", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetParentalMorpheus);
-    LIB_FUNCTION("UeIv6aNXlOw", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPartyMuteList);
-    LIB_FUNCTION("aq1jwlgyOV4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPartyMuteListA);
-    LIB_FUNCTION("yARnQeWzhdM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPartySettingFlags);
-    LIB_FUNCTION("X5rJZNDZ2Ss", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPasscode);
-    LIB_FUNCTION("m1h-E6BU6CA", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcAdditionalTime);
-    LIB_FUNCTION("HsOlaoGngDc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcFlag);
-    LIB_FUNCTION("3DuTkVXaj9Y", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcFridayDuration);
-    LIB_FUNCTION("5dM-i0Ox2d8", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcFridayHoursEnd);
-    LIB_FUNCTION("vcd5Kfs1QeA", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcFridayHoursStart);
-    LIB_FUNCTION("Q5Um9Yri-VA", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcMode);
-    LIB_FUNCTION("NnvYm9PFJiw", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcMondayDuration);
-    LIB_FUNCTION("42K0F17ml9c", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcMondayHoursEnd);
-    LIB_FUNCTION("WunW7G5bHYo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcMondayHoursStart);
-    LIB_FUNCTION("JrFGcFUL0lg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcPlayTime);
-    LIB_FUNCTION("R6ldE-2ON1w", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcPlayTimeLastUpdated);
-    LIB_FUNCTION("DembpCGx9DU", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcSaturdayDuration);
-    LIB_FUNCTION("Cf8NftzheE4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcSaturdayHoursEnd);
-    LIB_FUNCTION("+1qj-S-k6m0", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcSaturdayHoursStart);
-    LIB_FUNCTION("JVMIyR8vDec", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcSundayDuration);
-    LIB_FUNCTION("J+bKHRzY4nw", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcSundayHoursEnd);
-    LIB_FUNCTION("J+cECJ7CBFM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcSundayHoursStart);
-    LIB_FUNCTION("z-hJNdfLRN0", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcThursdayDuration);
-    LIB_FUNCTION("BkOBCo0sdLM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcThursdayHoursEnd);
-    LIB_FUNCTION("T70Qyzo51uw", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcThursdayHoursStart);
-    LIB_FUNCTION("UPDgXiV1Zp0", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcTuesdayDuration);
-    LIB_FUNCTION("Kpds+6CpTus", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcTuesdayHoursEnd);
-    LIB_FUNCTION("azCh0Ibz8ls", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcTuesdayHoursStart);
-    LIB_FUNCTION("NjEMsEjXlTY", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcTzOffset);
-    LIB_FUNCTION("VwF4r--aouQ", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcWednesdayDuration);
-    LIB_FUNCTION("nxGZSi5FEwc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcWednesdayHoursEnd);
-    LIB_FUNCTION("7Wes8MVwuoM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPbtcWednesdayHoursStart);
-    LIB_FUNCTION("yAWUqugjPvE", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPlayTogetherFlags);
-    LIB_FUNCTION("VSQR9qYpaCM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetPsnPasswordForDebug);
-    LIB_FUNCTION("OVdVBcejvmQ", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetRegisteredHomeUserIdList);
-    LIB_FUNCTION("5EiQCnL2G1Y", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetRegisteredUserIdList);
-    LIB_FUNCTION("UxrSdH6jA3E", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetSaveDataAutoUpload);
-    LIB_FUNCTION("pVsEKLk5bIA", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetSaveDataSort);
-    LIB_FUNCTION("88+nqBN-SQM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetSaveDataTutorialFlag);
-    LIB_FUNCTION("xzQVBcKYoI8", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetSecureHomeDirectory);
-    LIB_FUNCTION("zsJcWtE81Rk", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetShareButtonAssign);
-    LIB_FUNCTION("NjhK36GfEGQ", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetShareDailymotionAccessToken);
-    LIB_FUNCTION("t-I2Lbj8a+0", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetShareDailymotionRefreshToken);
-    LIB_FUNCTION("lrPF-kNBPro", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetSharePlayFlags);
-    LIB_FUNCTION("eC88db1i-f8", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetSharePlayFramerateHost);
-    LIB_FUNCTION("ttiSviAPLXI", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetSharePlayResolutionHost);
-    LIB_FUNCTION("YnXM2saZkl4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetShareStatus);
-    LIB_FUNCTION("wMtSHLNAVj0", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetShareStatus2);
-    LIB_FUNCTION("8no2rlDjl7o", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetSystemLoggerHashedAccountId);
-    LIB_FUNCTION("vW2qWKYmlvw", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetSystemLoggerHashedAccountIdClockType);
-    LIB_FUNCTION("Zr4h+Bbx0do", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetSystemLoggerHashedAccountIdParam);
-    LIB_FUNCTION("cf9BIMy4muY", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetSystemLoggerHashedAccountIdTtl);
-    LIB_FUNCTION("AGDKupLjTZM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetTeamShowAboutTeam);
-    LIB_FUNCTION("EZJecX+WvJc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetThemeBgImageDimmer);
-    LIB_FUNCTION("POVfvCDcVUw", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetThemeBgImageWaveColor);
-    LIB_FUNCTION("qI2HG1pV+OA", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetThemeBgImageZoom);
-    LIB_FUNCTION("x6m8P9DBPSc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetThemeEntitlementId);
-    LIB_FUNCTION("K8Nh6fhmYkc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetThemeHomeShareOwner);
-    LIB_FUNCTION("EgEPXDie5XQ", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetThemeTextShadow);
-    LIB_FUNCTION("WaHZGp0Vn2k", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetThemeWaveColor);
-    LIB_FUNCTION("IxCpDYsiTX0", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetTopMenuLimitItem);
-    LIB_FUNCTION("SykFcJEGvz4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetTopMenuNotificationFlag);
-    LIB_FUNCTION("MG+ObGDYePw", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetTopMenuTutorialFlag);
-    LIB_FUNCTION("oXVAQutr3Ns", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetTraditionalChineseInputType);
-    LIB_FUNCTION("lUoqwTQu4Go", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetUserColor);
-    LIB_FUNCTION("1+nxJ4awLH8", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetUserGroupName);
-    LIB_FUNCTION("ga2z3AAn8XI", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetUserGroupNameList);
-    LIB_FUNCTION("xzdhJrL3Hns", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetUserGroupNum);
-    LIB_FUNCTION("1xxcMiGu2fo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetUserName);
-    LIB_FUNCTION("RJX7T4sjNgI", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetUserStatus);
-    LIB_FUNCTION("O0mtfoE5Cek", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetVibrationEnabled);
-    LIB_FUNCTION("T4L2vVa0zuA", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetVoiceRecognitionLastUsedOsk);
-    LIB_FUNCTION("-jRGLt2Dbe4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetVoiceRecognitionTutorialState);
-    LIB_FUNCTION("ld396XJQPgM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetVolumeForController);
-    LIB_FUNCTION("TEsQ0HWJ8R4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetVolumeForGenericUSB);
-    LIB_FUNCTION("r2QuHIT8u9I", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetVolumeForMorpheusSidetone);
-    LIB_FUNCTION("3UZADLBXpiA", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceGetVolumeForSidetone);
-    LIB_FUNCTION("j3YMu1MVNNo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceInitialize);
-    LIB_FUNCTION("az-0R6eviZ0", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceInitialize2);
-    LIB_FUNCTION("FnWkLNOmJXw", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceIsGuestUser);
-    LIB_FUNCTION("mNnB2PWMSgw", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceIsKratosPrimaryUser);
-    LIB_FUNCTION("pZL154KvMjU", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceIsKratosUser);
-    LIB_FUNCTION("MZxH8029+Wg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceIsLoggedIn);
-    LIB_FUNCTION("hTdcWcUUcrk", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceIsLoggedInWithoutLock);
-    LIB_FUNCTION("-7XgCmEwKrs", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceIsSharePlayClientUser);
-    LIB_FUNCTION("TLrDgrPYTDo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceIsUserStorageAccountBound);
-    LIB_FUNCTION("uvVR70ZxFrQ", "libSceUserService", 1, "libSceUserService", sceUserServiceLogin);
-    LIB_FUNCTION("3T9y5xDcfOk", "libSceUserService", 1, "libSceUserService", sceUserServiceLogout);
-    LIB_FUNCTION("wuI7c7UNk0A", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceRegisterEventCallback);
-    LIB_FUNCTION("SfGVfyEN8iw", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetAccessibilityKeyremapData);
-    LIB_FUNCTION("ZP0ti1CRxNA", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetAccessibilityKeyremapEnable);
-    LIB_FUNCTION("HKu68cVzctg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetAccessibilityZoom);
-    LIB_FUNCTION("vC-uSETCFUY", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetAccountRemarks);
-    LIB_FUNCTION("gBLMGhB6B9E", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetAgeVerified);
-    LIB_FUNCTION("7IiUdURpH0k", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetAppearOfflineSetting);
-    LIB_FUNCTION("b5-tnLcyUQE", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetAppSortOrder);
-    LIB_FUNCTION("u-E+6d9PiP8", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetAutoLoginEnabled);
-    LIB_FUNCTION("feqktbQD1eo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetCreatedVersion);
-    LIB_FUNCTION("m8VtSd5I5og", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetDiscPlayerFlag);
-    LIB_FUNCTION("wV3jlvsT5jA", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetEventCalendarType);
-    LIB_FUNCTION("rez819wV7AU", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetEventFilterTeamEvent);
-    LIB_FUNCTION("uhwssTtt3yo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetEventSortEvent);
-    LIB_FUNCTION("XEgdhGfqRpI", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetEventSortTitle);
-    LIB_FUNCTION("Ty9wanVDC9k", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetEventUiFlag);
-    LIB_FUNCTION("snOzH0NQyO0", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetFaceRecognitionDeleteCount);
-    LIB_FUNCTION("jiMNYgxzT-4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetFaceRecognitionRegisterCount);
-    LIB_FUNCTION("M9noOXMhlGo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetFileBrowserFilter);
-    LIB_FUNCTION("Xy4rq8gpYHU", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetFileBrowserSortContent);
-    LIB_FUNCTION("wN5zRLw4J6A", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetFileBrowserSortTitle);
-    LIB_FUNCTION("hP2q9Eb5hf0", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetFileSelectorFilter);
-    LIB_FUNCTION("Fl52JeSLPyw", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetFileSelectorSortContent);
-    LIB_FUNCTION("Llv693Nx+nU", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetFileSelectorSortTitle);
-    LIB_FUNCTION("MgBIXUkGtpE", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetForegroundUser);
-    LIB_FUNCTION("fK4AIM0knFQ", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetFriendCustomListLastFocus);
-    LIB_FUNCTION("5cK+UC54Oz4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetFriendFlag);
-    LIB_FUNCTION("VEUKQumI5B8", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsAccessTokenNiconicoLive);
-    LIB_FUNCTION("0D2xtHQYxII", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsAccessTokenTwitch);
-    LIB_FUNCTION("vdBd3PMBFp4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsAccessTokenUstream);
-    LIB_FUNCTION("TerdSx+FXrc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsAnonymousUserId);
-    LIB_FUNCTION("UdZhN1nVYfw", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsBcTags);
-    LIB_FUNCTION("hJ5gj+Pv3-M", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsBcTitle);
-    LIB_FUNCTION("OALd6SmF220", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsBroadcastChannel);
-    LIB_FUNCTION("ZopdvNlYFHc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsBroadcastersComment);
-    LIB_FUNCTION("f5DDIXCTxww", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsBroadcastersCommentColor);
-    LIB_FUNCTION("LIBEeNNfeQo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsBroadcastService);
-    LIB_FUNCTION("RdAvEmks-ZE", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsBroadcastUiLayout);
-    LIB_FUNCTION("HYMgE5B62QY", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsCamCrop);
-    LIB_FUNCTION("N-xzO5-livc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsCameraBgFilter);
-    LIB_FUNCTION("GxqMYA60BII", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsCameraBrightness);
-    LIB_FUNCTION("Di05lHWmCLU", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsCameraChromaKeyLevel);
-    LIB_FUNCTION("gGbu3TZiXeU", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsCameraContrast);
-    LIB_FUNCTION("8PXQIdRsZIE", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsCameraDepthLevel);
-    LIB_FUNCTION("56bliV+tc0Y", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsCameraEdgeLevel);
-    LIB_FUNCTION("ghjrbwjC0VE", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsCameraEffect);
-    LIB_FUNCTION("YnBnZpr3UJg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsCameraEliminationLevel);
-    LIB_FUNCTION("wWZzH-BwWuA", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsCameraPosition);
-    LIB_FUNCTION("pnHR-aj9edo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsCameraReflection);
-    LIB_FUNCTION("rriXMS0a7BM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsCameraSize);
-    LIB_FUNCTION("0e0wzFADy0I", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsCameraTransparency);
-    LIB_FUNCTION("wQDizdO49CA", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsCommunityId);
-    LIB_FUNCTION("t1oU0+93b+s", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsFloatingMessage);
-    LIB_FUNCTION("bdJdX2bKo2E", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsHintFlag);
-    LIB_FUNCTION("vRgpAhKJJ+M", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsInitSpectating);
-    LIB_FUNCTION("EjxE+-VvuJ4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsIsCameraHidden);
-    LIB_FUNCTION("HfQTiMSCHJk", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsIsFacebookEnabled);
-    LIB_FUNCTION("63t6w0MgG8I", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsIsMuteEnabled);
-    LIB_FUNCTION("6oZ3DZGzjIE", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsIsRecDisabled);
-    LIB_FUNCTION("AmJ3FJxT7r8", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsIsRecievedMessageHidden);
-    LIB_FUNCTION("lsdxBeRnEes", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsIsTwitterEnabled);
-    LIB_FUNCTION("wgVAwa31l0E", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsLanguageFilter);
-    LIB_FUNCTION("rDkflpHzrRE", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsLfpsSortOrder);
-    LIB_FUNCTION("qT8-eJKe+rI", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsLiveQuality);
-    LIB_FUNCTION("hQ72M-YRb8g", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsLiveQuality2);
-    LIB_FUNCTION("ZWAUCzgSQ2Q", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsLiveQuality3);
-    LIB_FUNCTION("HwFpasG4+kM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsLiveQuality4);
-    LIB_FUNCTION("Ov8hs+c1GNY", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsLiveQuality5);
-    LIB_FUNCTION("fm7XpsO++lk", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsMessageFilterLevel);
-    LIB_FUNCTION("Lge4s3h8BFA", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsTtsFlags);
-    LIB_FUNCTION("NB9-D-o3hN0", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsTtsPitch);
-    LIB_FUNCTION("2EWfAroUQE4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsTtsSpeed);
-    LIB_FUNCTION("QzeIQXyavtU", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetGlsTtsVolume);
-    LIB_FUNCTION("WU5s+cPzO8Y", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetHmuBrightness);
-    LIB_FUNCTION("gQh8NaCbRqo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetHmuZoom);
-    LIB_FUNCTION("7pif5RySi+s", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetHoldAudioOutDevice);
-    LIB_FUNCTION("8TGeI5PAabg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetImeAutoCapitalEnabled);
-    LIB_FUNCTION("3fcBoTACkWY", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetImeInitFlag);
-    LIB_FUNCTION("Ghu0khDguq8", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetImeInputType);
-    LIB_FUNCTION("hjlUn9UCgXg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetImeLastUnit);
-    LIB_FUNCTION("19uCF96mfos", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetImePointerMode);
-    LIB_FUNCTION("NiwMhCbg764", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetImePredictiveTextEnabled);
-    LIB_FUNCTION("AZFXXpZJEPI", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetImeRunCount);
-    LIB_FUNCTION("Izy+4XmTBB8", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetIPDLeft);
-    LIB_FUNCTION("z-lbCrpteB4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetIPDRight);
-    LIB_FUNCTION("7SE4sjhlOCI", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetIsFakePlus);
-    LIB_FUNCTION("nNn8Gnn+E6Y", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetIsQuickSignup);
-    LIB_FUNCTION("AQ680L4Sr74", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetIsRemotePlayAllowed);
-    LIB_FUNCTION("lAR1nkEoMBo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetJapaneseInputType);
-    LIB_FUNCTION("dCdhOJIOtR4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetKeyboardType);
-    LIB_FUNCTION("zs4i9SEHy0g", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetKeyRepeatSpeed);
-    LIB_FUNCTION("FfXgMSmZLfk", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetKeyRepeatStartingTime);
-    LIB_FUNCTION("dlBQfiDOklQ", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetLightBarBaseBrightness);
-    LIB_FUNCTION("Zdd5gybtsi0", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetLoginFlag);
-    LIB_FUNCTION("c9U2pk4Ao9w", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetMicLevel);
-    LIB_FUNCTION("lg2I8bETiZo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetMouseHandType);
-    LIB_FUNCTION("omf6BE2-FPo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetMousePointerSpeed);
-    LIB_FUNCTION("uisYUWMn-+U", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetNotificationBehavior);
-    LIB_FUNCTION("X9Jgur0QtLE", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetNotificationSettings);
-    LIB_FUNCTION("SkE5SnCFjQk", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetNpAccountUpgradeFlag);
-    LIB_FUNCTION("nGacpiUONQ0", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetNpAge);
-    LIB_FUNCTION("om4jx+pJlQo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetNpAuthErrorFlag);
-    LIB_FUNCTION("Z5t2LiajkAQ", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetNpCountryCode);
-    LIB_FUNCTION("cGvpAO63abg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetNpDateOfBirth);
-    LIB_FUNCTION("JifncjTlXV8", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetNpEnv);
-    LIB_FUNCTION("D7lbcn6Uxho", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetNpLanguageCode);
-    LIB_FUNCTION("oHRrt1cfbBI", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetNpLanguageCode2);
-    LIB_FUNCTION("Zgq19lM+u2U", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetNpLoginId);
-    LIB_FUNCTION("8W+8vFlIPuA", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetNpMAccountId);
-    LIB_FUNCTION("0Xsfib8bq3M", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetNpNpId);
-    LIB_FUNCTION("j6FgkXhxp1Y", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetNpOfflineAccountAdult);
-    LIB_FUNCTION("pubVXAG+Juc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetNpOnlineId);
-    LIB_FUNCTION("ng4XlNFMiCo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetNpSubAccount);
-    LIB_FUNCTION("41kc2YhzZoU", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPadSpeakerVolume);
-    LIB_FUNCTION("KJw6rahYNdQ", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetParentalBdAge);
-    LIB_FUNCTION("6jPYBCGQgiQ", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetParentalBrowser);
-    LIB_FUNCTION("UT8+lb5fypc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetParentalDvd);
-    LIB_FUNCTION("NJpUvo+rezg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetParentalDvdRegion);
-    LIB_FUNCTION("gRI+BnPA6UI", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetParentalGame);
-    LIB_FUNCTION("BPFs-TiU+8Q", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetParentalGameAgeLevel);
-    LIB_FUNCTION("mmFgyjXMQBs", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetParentalMorpheus);
-    LIB_FUNCTION("ZsyQjvVFHnk", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPartyMuteList);
-    LIB_FUNCTION("97ZkWubtMk0", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPartyMuteListA);
-    LIB_FUNCTION("IiwhRynrDnQ", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPartySettingFlags);
-    LIB_FUNCTION("7LCq4lSlmw4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPasscode);
-    LIB_FUNCTION("dukLb11bY9c", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcAdditionalTime);
-    LIB_FUNCTION("JK0fCuBEWJM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcFlag);
-    LIB_FUNCTION("RUrfnne6Dds", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcFridayDuration);
-    LIB_FUNCTION("YWmKJ8pWEkw", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcFridayHoursEnd);
-    LIB_FUNCTION("GMLAWOO7I2Y", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcFridayHoursStart);
-    LIB_FUNCTION("94ZcZmcnXK4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcMode);
-    LIB_FUNCTION("SoxZWGb3l0U", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcMondayDuration);
-    LIB_FUNCTION("uBDKFasVr2c", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcMondayHoursEnd);
-    LIB_FUNCTION("7XIlJQQZ2fg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcMondayHoursStart);
-    LIB_FUNCTION("ABoN0o46u8E", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcPlayTime);
-    LIB_FUNCTION("VXdkxm-AaIg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcPlayTimeLastUpdated);
-    LIB_FUNCTION("RTrsbjUnFNo", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcSaturdayDuration);
-    LIB_FUNCTION("8wVUn7AO8mA", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcSaturdayHoursEnd);
-    LIB_FUNCTION("p2NKAA3BS6k", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcSaturdayHoursStart);
-    LIB_FUNCTION("hGnwgvLREHM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcSundayDuration);
-    LIB_FUNCTION("rp4DB+ICfcg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcSundayHoursEnd);
-    LIB_FUNCTION("cTpHiHGMWpk", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcSundayHoursStart);
-    LIB_FUNCTION("R9vnyf-B1pU", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcThursdayDuration);
-    LIB_FUNCTION("W3oNrewI7bc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcThursdayHoursEnd);
-    LIB_FUNCTION("JO5QXiyBcjQ", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcThursdayHoursStart);
-    LIB_FUNCTION("YX-64Vjk5oM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcTuesdayDuration);
-    LIB_FUNCTION("MtE3Me0UJKc", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcTuesdayHoursEnd);
-    LIB_FUNCTION("bLfjqFmN4s4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcTuesdayHoursStart);
-    LIB_FUNCTION("HsjvaxD7veE", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcTzOffset);
-    LIB_FUNCTION("EqfGtRCryNg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcWednesdayDuration);
-    LIB_FUNCTION("uZG5rmROeg4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcWednesdayHoursEnd);
-    LIB_FUNCTION("dDaO7svUM8w", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPbtcWednesdayHoursStart);
-    LIB_FUNCTION("pmW5v9hORos", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPlayTogetherFlags);
-    LIB_FUNCTION("nCfhbtuZbk8", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetPsnPasswordForDebug);
-    LIB_FUNCTION("ksUJCL0Hq20", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetSaveDataAutoUpload);
-    LIB_FUNCTION("pfz4rzKJc6g", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetSaveDataSort);
-    LIB_FUNCTION("zq45SROKj9Q", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetSaveDataTutorialFlag);
-    LIB_FUNCTION("bFzA3t6muvU", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetShareButtonAssign);
-    LIB_FUNCTION("B-WW6mNtp2s", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetShareDailymotionAccessToken);
-    LIB_FUNCTION("OANH5P9lV4I", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetShareDailymotionRefreshToken);
-    LIB_FUNCTION("CMl8mUJvSf8", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetSharePlayFlags);
-    LIB_FUNCTION("rB70KuquYxs", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetSharePlayFramerateHost);
-    LIB_FUNCTION("BhRxR+R0NFA", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetSharePlayResolutionHost);
-    LIB_FUNCTION("EYvRF1VUpUU", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetShareStatus);
-    LIB_FUNCTION("II+V6wXKS-E", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetShareStatus2);
-    LIB_FUNCTION("5jL7UM+AdbQ", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetSystemLoggerHashedAccountId);
-    LIB_FUNCTION("tNZY3tIIo0M", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetSystemLoggerHashedAccountIdClockType);
-    LIB_FUNCTION("U07X36vgbA0", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetSystemLoggerHashedAccountIdParam);
-    LIB_FUNCTION("qSgs-wwrlLU", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetSystemLoggerHashedAccountIdTtl);
-    LIB_FUNCTION("b6+TytWccPE", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetTeamShowAboutTeam);
-    LIB_FUNCTION("JZ5NzN-TGIQ", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetThemeBgImageDimmer);
-    LIB_FUNCTION("N4qrFLcXLpY", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetThemeBgImageWaveColor);
-    LIB_FUNCTION("a41mGTpWvY4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetThemeBgImageZoom);
-    LIB_FUNCTION("ALyjUuyowuI", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetThemeEntitlementId);
-    LIB_FUNCTION("jhy6fa5a4k4", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetThemeHomeShareOwner);
-    LIB_FUNCTION("HkuBuYhYaPg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetThemeTextShadow);
-    LIB_FUNCTION("PKHZK960qZE", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetThemeWaveColor);
-    LIB_FUNCTION("f7VSHQHB6Ys", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetTopMenuLimitItem);
-    LIB_FUNCTION("Tib8zgDd+V0", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetTopMenuNotificationFlag);
-    LIB_FUNCTION("8Q71i3u9lN0", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetTopMenuTutorialFlag);
-    LIB_FUNCTION("ZfUouUx2h8w", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetTraditionalChineseInputType);
-    LIB_FUNCTION("IcM2f5EoRRA", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetUserGroupIndex);
-    LIB_FUNCTION("QfYasZZPvoQ", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetUserGroupName);
-    LIB_FUNCTION("Jqu2XFr5UvA", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetUserName);
-    LIB_FUNCTION("cBgv9pnmunI", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetUserStatus);
-    LIB_FUNCTION("CokWh8qGANk", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetVibrationEnabled);
-    LIB_FUNCTION("z1Uh28yzDzI", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetVoiceRecognitionLastUsedOsk);
-    LIB_FUNCTION("1JNYgwRcANI", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetVoiceRecognitionTutorialState);
-    LIB_FUNCTION("4nEjiZH1LKM", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetVolumeForController);
-    LIB_FUNCTION("bkQ7aNx62Qg", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetVolumeForGenericUSB);
-    LIB_FUNCTION("7EnjUtnAN+o", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetVolumeForMorpheusSidetone);
-    LIB_FUNCTION("WQ-l-i2gJko", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceSetVolumeForSidetone);
-    LIB_FUNCTION("bwFjS+bX9mA", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceTerminate);
-    LIB_FUNCTION("spW--yoLQ9o", "libSceUserService", 1, "libSceUserService",
-                 sceUserServiceUnregisterEventCallback);
-    LIB_FUNCTION("isbcQWjV-qU", "libSceUserService", 1, "libSceUserService", Func_8AC6DC4168D5FEA5);
-    LIB_FUNCTION("pr3J39r9ArQ", "libSceUserService", 1, "libSceUserService", Func_A6BDC9DFDAFD02B4);
-    LIB_FUNCTION("u5SR3+a0lTw", "libSceUserService", 1, "libSceUserService", Func_BB9491DFE6B4953C);
-    LIB_FUNCTION("0rgUYD57RHc", "libSceUserService", 1, "libSceUserService", Func_D2B814603E7B4477);
-    LIB_FUNCTION("wuI7c7UNk0A", "libSceUserServiceForNpToolkit", 1, "libSceUserService",
-                 sceUserServiceRegisterEventCallback);
-    LIB_FUNCTION("spW--yoLQ9o", "libSceUserServiceForNpToolkit", 1, "libSceUserService",
-                 sceUserServiceUnregisterEventCallback);
-    LIB_FUNCTION("5EiQCnL2G1Y", "libSceUserServiceRegisteredUserIdList", 1, "libSceUserService",
-                 sceUserServiceGetRegisteredUserIdList);
+    auto& lib_forshellcore =
+        module.AddLibrary("libSceUserServiceForShellCore", 1, "libSceUserService");
+    lib_forshellcore.Export<&sceUserServiceInitializeForShellCore>("Psl9mfs3duM");
+    lib_forshellcore.Export<&sceUserServiceTerminateForShellCore>("CydP+QtA0KI");
+
+    auto& lib = module.AddLibrary("libSceUserService", 1, "libSceUserService");
+    lib.Export<&sceUserServiceDestroyUser>("GC18r56Bp7Y");
+    lib.Export<&sceUserServiceGetAccessibilityKeyremapData>("g6ojqW3c8Z4");
+    lib.Export<&sceUserServiceGetAccessibilityKeyremapEnable>("xrtki9sUopg");
+    lib.Export<&sceUserServiceGetAccessibilityPressAndHoldDelay>("ZKJtxdgvzwg");
+    lib.Export<&sceUserServiceGetAccessibilityVibration>("qWYHOFwqCxY");
+    lib.Export<&sceUserServiceGetAccessibilityZoom>("1zDEFUmBdoo");
+    lib.Export<&sceUserServiceGetAccessibilityZoomEnabled>("hD-H81EN9Vg");
+    lib.Export<&sceUserServiceGetAccountRemarks>("7zu3F7ykVeo");
+    lib.Export<&sceUserServiceGetAgeVerified>("oJzfZxZchX4");
+    lib.Export<&sceUserServiceGetAppearOfflineSetting>("6r4hDyrRUGg");
+    lib.Export<&sceUserServiceGetAppSortOrder>("PhXZbj4wVhE");
+    lib.Export<&sceUserServiceGetAutoLoginEnabled>("nqDEnj7M0QE");
+    lib.Export<&sceUserServiceGetCreatedVersion>("WGXOvoUwrOs");
+    lib.Export<&sceUserServiceGetCurrentUserGroupIndex>("5G-MA1x5utw");
+    lib.Export<&sceUserServiceGetDefaultNewUserGroupName>("1U5cFdTdso0");
+    lib.Export<&sceUserServiceGetDeletedUserInfo>("NiTGNLkBc-Q");
+    lib.Export<&sceUserServiceGetDiscPlayerFlag>("RdpmnHZ3Q9M");
+    lib.Export<&sceUserServiceGetEvent>("yH17Q6NWtVg");
+    lib.Export<&sceUserServiceGetEventCalendarType>("zs60MvClEkc");
+    lib.Export<&sceUserServiceGetEventFilterTeamEvent>("TwELPoqW8tA");
+    lib.Export<&sceUserServiceGetEventSortEvent>("ygVuZ1Hb-nc");
+    lib.Export<&sceUserServiceGetEventSortTitle>("aaC3005VtY4");
+    lib.Export<&sceUserServiceGetEventUiFlag>("kUaJUV1b+PM");
+    lib.Export<&sceUserServiceGetEventVsh>("3wTtZ3c2+0A");
+    lib.Export<&sceUserServiceGetFaceRecognitionDeleteCount>("uRU0lQe+9xY");
+    lib.Export<&sceUserServiceGetFaceRecognitionRegisterCount>("fbCC0yo2pVQ");
+    lib.Export<&sceUserServiceGetFileBrowserFilter>("k-7kxXGr+r0");
+    lib.Export<&sceUserServiceGetFileBrowserSortContent>("fCBpPJbELDk");
+    lib.Export<&sceUserServiceGetFileBrowserSortTitle>("UYR9fcPXDUE");
+    lib.Export<&sceUserServiceGetFileSelectorFilter>("FsOBy3JfbrM");
+    lib.Export<&sceUserServiceGetFileSelectorSortContent>("IAB7wscPwio");
+    lib.Export<&sceUserServiceGetFileSelectorSortTitle>("6Et3d4p1u8c");
+    lib.Export<&sceUserServiceGetForegroundUser>("eNb53LQJmIM");
+    lib.Export<&sceUserServiceGetFriendCustomListLastFocus>("eMGF77hKF6U");
+    lib.Export<&sceUserServiceGetFriendFlag>("wBGmrRTUC14");
+    lib.Export<&sceUserServiceGetGlsAccessTokenNiconicoLive>("64PEUYPuK98");
+    lib.Export<&sceUserServiceGetGlsAccessTokenTwitch>("8Y+aDvVGLiw");
+    lib.Export<&sceUserServiceGetGlsAccessTokenUstream>("V7ZG7V+dd08");
+    lib.Export<&sceUserServiceGetGlsAnonymousUserId>("QqZ1A3vukFM");
+    lib.Export<&sceUserServiceGetGlsBcTags>("FP4TKrdRXXM");
+    lib.Export<&sceUserServiceGetGlsBcTitle>("yX-TpbFAYxo");
+    lib.Export<&sceUserServiceGetGlsBroadcastChannel>("Mm4+PSflHbM");
+    lib.Export<&sceUserServiceGetGlsBroadcastersComment>("NpEYVDOyjRk");
+    lib.Export<&sceUserServiceGetGlsBroadcastersCommentColor>("WvM21J1SI0U");
+    lib.Export<&sceUserServiceGetGlsBroadcastService>("HxNRiCWfVFw");
+    lib.Export<&sceUserServiceGetGlsBroadcastUiLayout>("6ZQ4kfhM37c");
+    lib.Export<&sceUserServiceGetGlsCamCrop>("YmmFiEoegko");
+    lib.Export<&sceUserServiceGetGlsCameraBgFilter>("Y5U66nk0bUc");
+    lib.Export<&sceUserServiceGetGlsCameraBrightness>("LbQ-jU9jOsk");
+    lib.Export<&sceUserServiceGetGlsCameraChromaKeyLevel>("91kOKRnkrhE");
+    lib.Export<&sceUserServiceGetGlsCameraContrast>("1ppzHkQhiNs");
+    lib.Export<&sceUserServiceGetGlsCameraDepthLevel>("jIe8ZED06XI");
+    lib.Export<&sceUserServiceGetGlsCameraEdgeLevel>("0H51EFxR3mc");
+    lib.Export<&sceUserServiceGetGlsCameraEffect>("rLEw4n5yI40");
+    lib.Export<&sceUserServiceGetGlsCameraEliminationLevel>("+Prbx5iagl0");
+    lib.Export<&sceUserServiceGetGlsCameraPosition>("F0wuEvioQd4");
+    lib.Export<&sceUserServiceGetGlsCameraReflection>("GkcHilidQHk");
+    lib.Export<&sceUserServiceGetGlsCameraSize>("zBLxX8JRMoo");
+    lib.Export<&sceUserServiceGetGlsCameraTransparency>("O1nURsxyYmk");
+    lib.Export<&sceUserServiceGetGlsCommunityId>("4TOEFdmFVcI");
+    lib.Export<&sceUserServiceGetGlsFloatingMessage>("+29DSndZ9Oc");
+    lib.Export<&sceUserServiceGetGlsHintFlag>("ki81gh1yZDM");
+    lib.Export<&sceUserServiceGetGlsInitSpectating>("zR+J2PPJgSU");
+    lib.Export<&sceUserServiceGetGlsIsCameraHidden>("8IqdtMmc5Uc");
+
+    lib.Export<&sceUserServiceGetGlsIsFacebookEnabled>("f5lAVp0sFNo");
+    lib.Export<&sceUserServiceGetGlsIsMuteEnabled>("W3neFYAvZss");
+    lib.Export<&sceUserServiceGetGlsIsRecDisabled>("4IXuUaBxzEg");
+    lib.Export<&sceUserServiceGetGlsIsRecievedMessageHidden>("hyW5w855fk4");
+    lib.Export<&sceUserServiceGetGlsIsTwitterEnabled>("Xp9Px0V0tas");
+    lib.Export<&sceUserServiceGetGlsLanguageFilter>("uMkqgm70thg");
+    lib.Export<&sceUserServiceGetGlsLfpsSortOrder>("LyXzCtzleAQ");
+    lib.Export<&sceUserServiceGetGlsLiveQuality>("CvwCMJtzp1I");
+    lib.Export<&sceUserServiceGetGlsLiveQuality2>("Z+dzNaClq7w");
+    lib.Export<&sceUserServiceGetGlsLiveQuality3>("X5On-7hVCs0");
+    lib.Export<&sceUserServiceGetGlsLiveQuality4>("+qAE4tRMrXk");
+    lib.Export<&sceUserServiceGetGlsLiveQuality5>("4ys00CRU6V8");
+    lib.Export<&sceUserServiceGetGlsMessageFilterLevel>("75cwn1y2ffk");
+    lib.Export<&sceUserServiceGetGlsTtsFlags>("+NVJMeISrM4");
+    lib.Export<&sceUserServiceGetGlsTtsPitch>("eQrBbMmZ1Ss");
+    lib.Export<&sceUserServiceGetGlsTtsSpeed>("BCDA6jn4HVY");
+    lib.Export<&sceUserServiceGetGlsTtsVolume>("SBurFYk7M74");
+    lib.Export<&sceUserServiceGetHmuBrightness>("YVzw4T1fnS4");
+    lib.Export<&sceUserServiceGetHmuZoom>("O8ONJV3b8jg");
+    lib.Export<&sceUserServiceGetHoldAudioOutDevice>("VjLkKY0CQew");
+    lib.Export<&sceUserServiceGetHomeDirectory>("J-KEr4gUEvQ");
+    lib.Export<&sceUserServiceGetImeAutoCapitalEnabled>("yLNm3n7fgpw");
+    lib.Export<&sceUserServiceGetImeInitFlag>("gnViUj0ab8U");
+    lib.Export<&sceUserServiceGetImeInputType>("zru8Zhuy1UY");
+    lib.Export<&sceUserServiceGetImeLastUnit>("2-b8QbU+HNc");
+    lib.Export<&sceUserServiceGetImePointerMode>("NNblpSGxrY8");
+    lib.Export<&sceUserServiceGetImePredictiveTextEnabled>("YUhBM-ASEcA");
+    lib.Export<&sceUserServiceGetImeRunCount>("IWEla-izyTs");
+    lib.Export<&sceUserServiceGetInitialUser>("CdWp0oHWGr0");
+    lib.Export<&sceUserServiceGetIPDLeft>("PQlF4cjUz9U");
+    lib.Export<&sceUserServiceGetIPDRight>("UDx67PTzB20");
+    lib.Export<&sceUserServiceGetIsFakePlus>("IKk3EGj+xRI");
+    lib.Export<&sceUserServiceGetIsQuickSignup>("MzVmbq2IVCo");
+    lib.Export<&sceUserServiceGetIsRemotePlayAllowed>("Lgi5A4fQwHc");
+    lib.Export<&sceUserServiceGetJapaneseInputType>("u-dCVE6fQAU");
+    lib.Export<&sceUserServiceGetKeyboardType>("Ta52bXx5Tek");
+    lib.Export<&sceUserServiceGetKeyRepeatSpeed>("XUT7ad-BUMc");
+    lib.Export<&sceUserServiceGetKeyRepeatStartingTime>("iWpzXixD0UE");
+    lib.Export<&sceUserServiceGetKratosPrimaryUser>("uAPBw-7641s");
+    lib.Export<&sceUserServiceGetLastLoginOrder>("4nUbGGBcGco");
+    lib.Export<&sceUserServiceGetLightBarBaseBrightness>("q+7UTGELzj4");
+    lib.Export<&sceUserServiceGetLoginFlag>("QNk7qD4dlD4");
+    lib.Export<&sceUserServiceGetLoginUserIdList>("fPhymKNvK-A");
+    lib.Export<&sceUserServiceGetMicLevel>("YfDgKz5SolU");
+    lib.Export<&sceUserServiceGetMouseHandType>("sukPd-xBDjM");
+    lib.Export<&sceUserServiceGetMousePointerSpeed>("Y5zgw69ndoE");
+    lib.Export<&sceUserServiceGetNotificationBehavior>("3oqgIFPVkV8");
+    lib.Export<&sceUserServiceGetNotificationSettings>("5iqtUryI-hI");
+    lib.Export<&sceUserServiceGetNpAccountId>("6dfDreosXGY");
+    lib.Export<&sceUserServiceGetNpAccountUpgradeFlag>("Veo1PbQZzG4");
+    lib.Export<&sceUserServiceGetNpAge>("OySMIASmH0Y");
+    lib.Export<&sceUserServiceGetNpAuthErrorFlag>("nlOWAiRyxkA");
+    lib.Export<&sceUserServiceGetNpCountryCode>("8vhI2SwEfes");
+    lib.Export<&sceUserServiceGetNpDateOfBirth>("YyC7QCLoSxY");
+    lib.Export<&sceUserServiceGetNpEnv>("-YcNkLzNGmY");
+    lib.Export<&sceUserServiceGetNpLanguageCode>("J4ten1IOe5w");
+    lib.Export<&sceUserServiceGetNpLanguageCode2>("ruF+U6DexT4");
+    lib.Export<&sceUserServiceGetNpLoginId>("W5RgPUuv35Y");
+    lib.Export<&sceUserServiceGetNpMAccountId>("j-CnRJn3K+Q");
+    lib.Export<&sceUserServiceGetNpNpId>("5Ds-y6A1nAI");
+    lib.Export<&sceUserServiceGetNpOfflineAccountAdult>("auc64RJAcus");
+    lib.Export<&sceUserServiceGetNpOfflineAccountId>("fEy0EW0AR18");
+    lib.Export<&sceUserServiceGetNpOnlineId>("if-BeWwY0aU");
+    lib.Export<&sceUserServiceGetNpSubAccount>("wCGnkXhpRL4");
+
+    lib.Export<&sceUserServiceGetPadSpeakerVolume>("zNvCnHpkPmM");
+    lib.Export<&sceUserServiceGetParentalBdAge>("lXKtAHMrwig");
+    lib.Export<&sceUserServiceGetParentalBrowser>("t04S4aC0LCM");
+    lib.Export<&sceUserServiceGetParentalDvd>("5vtFYXFJ7OU");
+    lib.Export<&sceUserServiceGetParentalDvdRegion>("d9DOmIk9-y4");
+    lib.Export<&sceUserServiceGetParentalGame>("OdiXSuoIK7c");
+    lib.Export<&sceUserServiceGetParentalGameAgeLevel>("oXARzvLAiyc");
+    lib.Export<&sceUserServiceGetParentalMorpheus>("yXvfR+AcgaY");
+    lib.Export<&sceUserServiceGetPartyMuteList>("UeIv6aNXlOw");
+    lib.Export<&sceUserServiceGetPartyMuteListA>("aq1jwlgyOV4");
+    lib.Export<&sceUserServiceGetPartySettingFlags>("yARnQeWzhdM");
+    lib.Export<&sceUserServiceGetPasscode>("X5rJZNDZ2Ss");
+    lib.Export<&sceUserServiceGetPbtcAdditionalTime>("m1h-E6BU6CA");
+    lib.Export<&sceUserServiceGetPbtcFlag>("HsOlaoGngDc");
+    lib.Export<&sceUserServiceGetPbtcFridayDuration>("3DuTkVXaj9Y");
+    lib.Export<&sceUserServiceGetPbtcFridayHoursEnd>("5dM-i0Ox2d8");
+    lib.Export<&sceUserServiceGetPbtcFridayHoursStart>("vcd5Kfs1QeA");
+    lib.Export<&sceUserServiceGetPbtcMode>("Q5Um9Yri-VA");
+    lib.Export<&sceUserServiceGetPbtcMondayDuration>("NnvYm9PFJiw");
+    lib.Export<&sceUserServiceGetPbtcMondayHoursEnd>("42K0F17ml9c");
+    lib.Export<&sceUserServiceGetPbtcMondayHoursStart>("WunW7G5bHYo");
+    lib.Export<&sceUserServiceGetPbtcPlayTime>("JrFGcFUL0lg");
+    lib.Export<&sceUserServiceGetPbtcPlayTimeLastUpdated>("R6ldE-2ON1w");
+    lib.Export<&sceUserServiceGetPbtcSaturdayDuration>("DembpCGx9DU");
+    lib.Export<&sceUserServiceGetPbtcSaturdayHoursEnd>("Cf8NftzheE4");
+    lib.Export<&sceUserServiceGetPbtcSaturdayHoursStart>("+1qj-S-k6m0");
+    lib.Export<&sceUserServiceGetPbtcSundayDuration>("JVMIyR8vDec");
+    lib.Export<&sceUserServiceGetPbtcSundayHoursEnd>("J+bKHRzY4nw");
+    lib.Export<&sceUserServiceGetPbtcSundayHoursStart>("J+cECJ7CBFM");
+    lib.Export<&sceUserServiceGetPbtcThursdayDuration>("z-hJNdfLRN0");
+    lib.Export<&sceUserServiceGetPbtcThursdayHoursEnd>("BkOBCo0sdLM");
+    lib.Export<&sceUserServiceGetPbtcThursdayHoursStart>("T70Qyzo51uw");
+    lib.Export<&sceUserServiceGetPbtcTuesdayDuration>("UPDgXiV1Zp0");
+    lib.Export<&sceUserServiceGetPbtcTuesdayHoursEnd>("Kpds+6CpTus");
+    lib.Export<&sceUserServiceGetPbtcTuesdayHoursStart>("azCh0Ibz8ls");
+    lib.Export<&sceUserServiceGetPbtcTzOffset>("NjEMsEjXlTY");
+    lib.Export<&sceUserServiceGetPbtcWednesdayDuration>("VwF4r--aouQ");
+    lib.Export<&sceUserServiceGetPbtcWednesdayHoursEnd>("nxGZSi5FEwc");
+    lib.Export<&sceUserServiceGetPbtcWednesdayHoursStart>("7Wes8MVwuoM");
+    lib.Export<&sceUserServiceGetPlayTogetherFlags>("yAWUqugjPvE");
+    lib.Export<&sceUserServiceGetPsnPasswordForDebug>("VSQR9qYpaCM");
+    lib.Export<&sceUserServiceGetRegisteredHomeUserIdList>("OVdVBcejvmQ");
+    lib.Export<&sceUserServiceGetRegisteredUserIdList>("5EiQCnL2G1Y");
+    lib.Export<&sceUserServiceGetSaveDataAutoUpload>("UxrSdH6jA3E");
+    lib.Export<&sceUserServiceGetSaveDataSort>("pVsEKLk5bIA");
+    lib.Export<&sceUserServiceGetSaveDataTutorialFlag>("88+nqBN-SQM");
+    lib.Export<&sceUserServiceGetSecureHomeDirectory>("xzQVBcKYoI8");
+    lib.Export<&sceUserServiceGetShareButtonAssign>("zsJcWtE81Rk");
+    lib.Export<&sceUserServiceGetShareDailymotionAccessToken>("NjhK36GfEGQ");
+    lib.Export<&sceUserServiceGetShareDailymotionRefreshToken>("t-I2Lbj8a+0");
+    lib.Export<&sceUserServiceGetSharePlayFlags>("lrPF-kNBPro");
+    lib.Export<&sceUserServiceGetSharePlayFramerateHost>("eC88db1i-f8");
+    lib.Export<&sceUserServiceGetSharePlayResolutionHost>("ttiSviAPLXI");
+    lib.Export<&sceUserServiceGetShareStatus>("YnXM2saZkl4");
+    lib.Export<&sceUserServiceGetShareStatus2>("wMtSHLNAVj0");
+    lib.Export<&sceUserServiceGetSystemLoggerHashedAccountId>("8no2rlDjl7o");
+    lib.Export<&sceUserServiceGetSystemLoggerHashedAccountIdClockType>("vW2qWKYmlvw");
+    lib.Export<&sceUserServiceGetSystemLoggerHashedAccountIdParam>("Zr4h+Bbx0do");
+    lib.Export<&sceUserServiceGetSystemLoggerHashedAccountIdTtl>("cf9BIMy4muY");
+    lib.Export<&sceUserServiceGetTeamShowAboutTeam>("AGDKupLjTZM");
+    lib.Export<&sceUserServiceGetThemeBgImageDimmer>("EZJecX+WvJc");
+    lib.Export<&sceUserServiceGetThemeBgImageWaveColor>("POVfvCDcVUw");
+    lib.Export<&sceUserServiceGetThemeBgImageZoom>("qI2HG1pV+OA");
+    lib.Export<&sceUserServiceGetThemeEntitlementId>("x6m8P9DBPSc");
+
+    lib.Export<&sceUserServiceGetThemeHomeShareOwner>("K8Nh6fhmYkc");
+    lib.Export<&sceUserServiceGetThemeTextShadow>("EgEPXDie5XQ");
+    lib.Export<&sceUserServiceGetThemeWaveColor>("WaHZGp0Vn2k");
+    lib.Export<&sceUserServiceGetTopMenuLimitItem>("IxCpDYsiTX0");
+    lib.Export<&sceUserServiceGetTopMenuNotificationFlag>("SykFcJEGvz4");
+    lib.Export<&sceUserServiceGetTopMenuTutorialFlag>("MG+ObGDYePw");
+    lib.Export<&sceUserServiceGetTraditionalChineseInputType>("oXVAQutr3Ns");
+    lib.Export<&sceUserServiceGetUserColor>("lUoqwTQu4Go");
+    lib.Export<&sceUserServiceGetUserGroupName>("1+nxJ4awLH8");
+    lib.Export<&sceUserServiceGetUserGroupNameList>("ga2z3AAn8XI");
+    lib.Export<&sceUserServiceGetUserGroupNum>("xzdhJrL3Hns");
+    lib.Export<&sceUserServiceGetUserName>("1xxcMiGu2fo");
+    lib.Export<&sceUserServiceGetUserStatus>("RJX7T4sjNgI");
+    lib.Export<&sceUserServiceGetVibrationEnabled>("O0mtfoE5Cek");
+    lib.Export<&sceUserServiceGetVoiceRecognitionLastUsedOsk>("T4L2vVa0zuA");
+    lib.Export<&sceUserServiceGetVoiceRecognitionTutorialState>("-jRGLt2Dbe4");
+    lib.Export<&sceUserServiceGetVolumeForController>("ld396XJQPgM");
+    lib.Export<&sceUserServiceGetVolumeForGenericUSB>("TEsQ0HWJ8R4");
+    lib.Export<&sceUserServiceGetVolumeForMorpheusSidetone>("r2QuHIT8u9I");
+    lib.Export<&sceUserServiceGetVolumeForSidetone>("3UZADLBXpiA");
+    lib.Export<&sceUserServiceInitialize>("j3YMu1MVNNo");
+    lib.Export<&sceUserServiceInitialize2>("az-0R6eviZ0");
+    lib.Export<&sceUserServiceIsGuestUser>("FnWkLNOmJXw");
+    lib.Export<&sceUserServiceIsKratosPrimaryUser>("mNnB2PWMSgw");
+    lib.Export<&sceUserServiceIsKratosUser>("pZL154KvMjU");
+    lib.Export<&sceUserServiceIsLoggedIn>("MZxH8029+Wg");
+    lib.Export<&sceUserServiceIsLoggedInWithoutLock>("hTdcWcUUcrk");
+    lib.Export<&sceUserServiceIsSharePlayClientUser>("-7XgCmEwKrs");
+    lib.Export<&sceUserServiceIsUserStorageAccountBound>("TLrDgrPYTDo");
+    lib.Export<&sceUserServiceLogin>("uvVR70ZxFrQ");
+    lib.Export<&sceUserServiceLogout>("3T9y5xDcfOk");
+    lib.Export<&sceUserServiceRegisterEventCallback>("wuI7c7UNk0A");
+    lib.Export<&sceUserServiceSetAccessibilityKeyremapData>("SfGVfyEN8iw");
+    lib.Export<&sceUserServiceSetAccessibilityKeyremapEnable>("ZP0ti1CRxNA");
+    lib.Export<&sceUserServiceSetAccessibilityZoom>("HKu68cVzctg");
+    lib.Export<&sceUserServiceSetAccountRemarks>("vC-uSETCFUY");
+    lib.Export<&sceUserServiceSetAgeVerified>("gBLMGhB6B9E");
+    lib.Export<&sceUserServiceSetAppearOfflineSetting>("7IiUdURpH0k");
+    lib.Export<&sceUserServiceSetAppSortOrder>("b5-tnLcyUQE");
+    lib.Export<&sceUserServiceSetAutoLoginEnabled>("u-E+6d9PiP8");
+    lib.Export<&sceUserServiceSetCreatedVersion>("feqktbQD1eo");
+    lib.Export<&sceUserServiceSetDiscPlayerFlag>("m8VtSd5I5og");
+    lib.Export<&sceUserServiceSetEventCalendarType>("wV3jlvsT5jA");
+    lib.Export<&sceUserServiceSetEventFilterTeamEvent>("rez819wV7AU");
+    lib.Export<&sceUserServiceSetEventSortEvent>("uhwssTtt3yo");
+    lib.Export<&sceUserServiceSetEventSortTitle>("XEgdhGfqRpI");
+    lib.Export<&sceUserServiceSetEventUiFlag>("Ty9wanVDC9k");
+    lib.Export<&sceUserServiceSetFaceRecognitionDeleteCount>("snOzH0NQyO0");
+    lib.Export<&sceUserServiceSetFaceRecognitionRegisterCount>("jiMNYgxzT-4");
+    lib.Export<&sceUserServiceSetFileBrowserFilter>("M9noOXMhlGo");
+    lib.Export<&sceUserServiceSetFileBrowserSortContent>("Xy4rq8gpYHU");
+    lib.Export<&sceUserServiceSetFileBrowserSortTitle>("wN5zRLw4J6A");
+    lib.Export<&sceUserServiceSetFileSelectorFilter>("hP2q9Eb5hf0");
+    lib.Export<&sceUserServiceSetFileSelectorSortContent>("Fl52JeSLPyw");
+    lib.Export<&sceUserServiceSetFileSelectorSortTitle>("Llv693Nx+nU");
+    lib.Export<&sceUserServiceSetForegroundUser>("MgBIXUkGtpE");
+    lib.Export<&sceUserServiceSetFriendCustomListLastFocus>("fK4AIM0knFQ");
+    lib.Export<&sceUserServiceSetFriendFlag>("5cK+UC54Oz4");
+    lib.Export<&sceUserServiceSetGlsAccessTokenNiconicoLive>("VEUKQumI5B8");
+    lib.Export<&sceUserServiceSetGlsAccessTokenTwitch>("0D2xtHQYxII");
+    lib.Export<&sceUserServiceSetGlsAccessTokenUstream>("vdBd3PMBFp4");
+    lib.Export<&sceUserServiceSetGlsAnonymousUserId>("TerdSx+FXrc");
+    lib.Export<&sceUserServiceSetGlsBcTags>("UdZhN1nVYfw");
+    lib.Export<&sceUserServiceSetGlsBcTitle>("hJ5gj+Pv3-M");
+
+    lib.Export<&sceUserServiceSetGlsBroadcastChannel>("OALd6SmF220");
+    lib.Export<&sceUserServiceSetGlsBroadcastersComment>("ZopdvNlYFHc");
+    lib.Export<&sceUserServiceSetGlsBroadcastersCommentColor>("f5DDIXCTxww");
+    lib.Export<&sceUserServiceSetGlsBroadcastService>("LIBEeNNfeQo");
+    lib.Export<&sceUserServiceSetGlsBroadcastUiLayout>("RdAvEmks-ZE");
+    lib.Export<&sceUserServiceSetGlsCamCrop>("HYMgE5B62QY");
+    lib.Export<&sceUserServiceSetGlsCameraBgFilter>("N-xzO5-livc");
+    lib.Export<&sceUserServiceSetGlsCameraBrightness>("GxqMYA60BII");
+    lib.Export<&sceUserServiceSetGlsCameraChromaKeyLevel>("Di05lHWmCLU");
+    lib.Export<&sceUserServiceSetGlsCameraContrast>("gGbu3TZiXeU");
+    lib.Export<&sceUserServiceSetGlsCameraDepthLevel>("8PXQIdRsZIE");
+    lib.Export<&sceUserServiceSetGlsCameraEdgeLevel>("56bliV+tc0Y");
+    lib.Export<&sceUserServiceSetGlsCameraEffect>("ghjrbwjC0VE");
+    lib.Export<&sceUserServiceSetGlsCameraEliminationLevel>("YnBnZpr3UJg");
+    lib.Export<&sceUserServiceSetGlsCameraPosition>("wWZzH-BwWuA");
+    lib.Export<&sceUserServiceSetGlsCameraReflection>("pnHR-aj9edo");
+    lib.Export<&sceUserServiceSetGlsCameraSize>("rriXMS0a7BM");
+    lib.Export<&sceUserServiceSetGlsCameraTransparency>("0e0wzFADy0I");
+    lib.Export<&sceUserServiceSetGlsCommunityId>("wQDizdO49CA");
+    lib.Export<&sceUserServiceSetGlsFloatingMessage>("t1oU0+93b+s");
+    lib.Export<&sceUserServiceSetGlsHintFlag>("bdJdX2bKo2E");
+    lib.Export<&sceUserServiceSetGlsInitSpectating>("vRgpAhKJJ+M");
+    lib.Export<&sceUserServiceSetGlsIsCameraHidden>("EjxE+-VvuJ4");
+    lib.Export<&sceUserServiceSetGlsIsFacebookEnabled>("HfQTiMSCHJk");
+    lib.Export<&sceUserServiceSetGlsIsMuteEnabled>("63t6w0MgG8I");
+    lib.Export<&sceUserServiceSetGlsIsRecDisabled>("6oZ3DZGzjIE");
+    lib.Export<&sceUserServiceSetGlsIsRecievedMessageHidden>("AmJ3FJxT7r8");
+    lib.Export<&sceUserServiceSetGlsIsTwitterEnabled>("lsdxBeRnEes");
+    lib.Export<&sceUserServiceSetGlsLanguageFilter>("wgVAwa31l0E");
+    lib.Export<&sceUserServiceSetGlsLfpsSortOrder>("rDkflpHzrRE");
+    lib.Export<&sceUserServiceSetGlsLiveQuality>("qT8-eJKe+rI");
+    lib.Export<&sceUserServiceSetGlsLiveQuality2>("hQ72M-YRb8g");
+    lib.Export<&sceUserServiceSetGlsLiveQuality3>("ZWAUCzgSQ2Q");
+    lib.Export<&sceUserServiceSetGlsLiveQuality4>("HwFpasG4+kM");
+    lib.Export<&sceUserServiceSetGlsLiveQuality5>("Ov8hs+c1GNY");
+    lib.Export<&sceUserServiceSetGlsMessageFilterLevel>("fm7XpsO++lk");
+    lib.Export<&sceUserServiceSetGlsTtsFlags>("Lge4s3h8BFA");
+    lib.Export<&sceUserServiceSetGlsTtsPitch>("NB9-D-o3hN0");
+    lib.Export<&sceUserServiceSetGlsTtsSpeed>("2EWfAroUQE4");
+    lib.Export<&sceUserServiceSetGlsTtsVolume>("QzeIQXyavtU");
+    lib.Export<&sceUserServiceSetHmuBrightness>("WU5s+cPzO8Y");
+    lib.Export<&sceUserServiceSetHmuZoom>("gQh8NaCbRqo");
+    lib.Export<&sceUserServiceSetHoldAudioOutDevice>("7pif5RySi+s");
+    lib.Export<&sceUserServiceSetImeAutoCapitalEnabled>("8TGeI5PAabg");
+    lib.Export<&sceUserServiceSetImeInitFlag>("3fcBoTACkWY");
+    lib.Export<&sceUserServiceSetImeInputType>("Ghu0khDguq8");
+    lib.Export<&sceUserServiceSetImeLastUnit>("hjlUn9UCgXg");
+    lib.Export<&sceUserServiceSetImePointerMode>("19uCF96mfos");
+    lib.Export<&sceUserServiceSetImePredictiveTextEnabled>("NiwMhCbg764");
+    lib.Export<&sceUserServiceSetImeRunCount>("AZFXXpZJEPI");
+    lib.Export<&sceUserServiceSetIPDLeft>("Izy+4XmTBB8");
+    lib.Export<&sceUserServiceSetIPDRight>("z-lbCrpteB4");
+    lib.Export<&sceUserServiceSetIsFakePlus>("7SE4sjhlOCI");
+    lib.Export<&sceUserServiceSetIsQuickSignup>("nNn8Gnn+E6Y");
+    lib.Export<&sceUserServiceSetIsRemotePlayAllowed>("AQ680L4Sr74");
+    lib.Export<&sceUserServiceSetJapaneseInputType>("lAR1nkEoMBo");
+    lib.Export<&sceUserServiceSetKeyboardType>("dCdhOJIOtR4");
+    lib.Export<&sceUserServiceSetKeyRepeatSpeed>("zs4i9SEHy0g");
+    lib.Export<&sceUserServiceSetKeyRepeatStartingTime>("FfXgMSmZLfk");
+    lib.Export<&sceUserServiceSetLightBarBaseBrightness>("dlBQfiDOklQ");
+    lib.Export<&sceUserServiceSetLoginFlag>("Zdd5gybtsi0");
+    lib.Export<&sceUserServiceSetMicLevel>("c9U2pk4Ao9w");
+    lib.Export<&sceUserServiceSetMouseHandType>("lg2I8bETiZo");
+    lib.Export<&sceUserServiceSetMousePointerSpeed>("omf6BE2-FPo");
+
+    lib.Export<&sceUserServiceSetNotificationBehavior>("uisYUWMn-+U");
+    lib.Export<&sceUserServiceSetNotificationSettings>("X9Jgur0QtLE");
+    lib.Export<&sceUserServiceSetNpAccountUpgradeFlag>("SkE5SnCFjQk");
+    lib.Export<&sceUserServiceSetNpAge>("nGacpiUONQ0");
+    lib.Export<&sceUserServiceSetNpAuthErrorFlag>("om4jx+pJlQo");
+    lib.Export<&sceUserServiceSetNpCountryCode>("Z5t2LiajkAQ");
+    lib.Export<&sceUserServiceSetNpDateOfBirth>("cGvpAO63abg");
+    lib.Export<&sceUserServiceSetNpEnv>("JifncjTlXV8");
+    lib.Export<&sceUserServiceSetNpLanguageCode>("D7lbcn6Uxho");
+    lib.Export<&sceUserServiceSetNpLanguageCode2>("oHRrt1cfbBI");
+    lib.Export<&sceUserServiceSetNpLoginId>("Zgq19lM+u2U");
+    lib.Export<&sceUserServiceSetNpMAccountId>("8W+8vFlIPuA");
+    lib.Export<&sceUserServiceSetNpNpId>("0Xsfib8bq3M");
+    lib.Export<&sceUserServiceSetNpOfflineAccountAdult>("j6FgkXhxp1Y");
+    lib.Export<&sceUserServiceSetNpOnlineId>("pubVXAG+Juc");
+    lib.Export<&sceUserServiceSetNpSubAccount>("ng4XlNFMiCo");
+    lib.Export<&sceUserServiceSetPadSpeakerVolume>("41kc2YhzZoU");
+    lib.Export<&sceUserServiceSetParentalBdAge>("KJw6rahYNdQ");
+    lib.Export<&sceUserServiceSetParentalBrowser>("6jPYBCGQgiQ");
+    lib.Export<&sceUserServiceSetParentalDvd>("UT8+lb5fypc");
+    lib.Export<&sceUserServiceSetParentalDvdRegion>("NJpUvo+rezg");
+    lib.Export<&sceUserServiceSetParentalGame>("gRI+BnPA6UI");
+    lib.Export<&sceUserServiceSetParentalGameAgeLevel>("BPFs-TiU+8Q");
+    lib.Export<&sceUserServiceSetParentalMorpheus>("mmFgyjXMQBs");
+    lib.Export<&sceUserServiceSetPartyMuteList>("ZsyQjvVFHnk");
+    lib.Export<&sceUserServiceSetPartyMuteListA>("97ZkWubtMk0");
+    lib.Export<&sceUserServiceSetPartySettingFlags>("IiwhRynrDnQ");
+    lib.Export<&sceUserServiceSetPasscode>("7LCq4lSlmw4");
+    lib.Export<&sceUserServiceSetPbtcAdditionalTime>("dukLb11bY9c");
+    lib.Export<&sceUserServiceSetPbtcFlag>("JK0fCuBEWJM");
+    lib.Export<&sceUserServiceSetPbtcFridayDuration>("RUrfnne6Dds");
+    lib.Export<&sceUserServiceSetPbtcFridayHoursEnd>("YWmKJ8pWEkw");
+    lib.Export<&sceUserServiceSetPbtcFridayHoursStart>("GMLAWOO7I2Y");
+    lib.Export<&sceUserServiceSetPbtcMode>("94ZcZmcnXK4");
+    lib.Export<&sceUserServiceSetPbtcMondayDuration>("SoxZWGb3l0U");
+    lib.Export<&sceUserServiceSetPbtcMondayHoursEnd>("uBDKFasVr2c");
+    lib.Export<&sceUserServiceSetPbtcMondayHoursStart>("7XIlJQQZ2fg");
+    lib.Export<&sceUserServiceSetPbtcPlayTime>("ABoN0o46u8E");
+    lib.Export<&sceUserServiceSetPbtcPlayTimeLastUpdated>("VXdkxm-AaIg");
+    lib.Export<&sceUserServiceSetPbtcSaturdayDuration>("RTrsbjUnFNo");
+    lib.Export<&sceUserServiceSetPbtcSaturdayHoursEnd>("8wVUn7AO8mA");
+    lib.Export<&sceUserServiceSetPbtcSaturdayHoursStart>("p2NKAA3BS6k");
+    lib.Export<&sceUserServiceSetPbtcSundayDuration>("hGnwgvLREHM");
+    lib.Export<&sceUserServiceSetPbtcSundayHoursEnd>("rp4DB+ICfcg");
+    lib.Export<&sceUserServiceSetPbtcSundayHoursStart>("cTpHiHGMWpk");
+    lib.Export<&sceUserServiceSetPbtcThursdayDuration>("R9vnyf-B1pU");
+    lib.Export<&sceUserServiceSetPbtcThursdayHoursEnd>("W3oNrewI7bc");
+    lib.Export<&sceUserServiceSetPbtcThursdayHoursStart>("JO5QXiyBcjQ");
+    lib.Export<&sceUserServiceSetPbtcTuesdayDuration>("YX-64Vjk5oM");
+    lib.Export<&sceUserServiceSetPbtcTuesdayHoursEnd>("MtE3Me0UJKc");
+    lib.Export<&sceUserServiceSetPbtcTuesdayHoursStart>("bLfjqFmN4s4");
+    lib.Export<&sceUserServiceSetPbtcTzOffset>("HsjvaxD7veE");
+    lib.Export<&sceUserServiceSetPbtcWednesdayDuration>("EqfGtRCryNg");
+    lib.Export<&sceUserServiceSetPbtcWednesdayHoursEnd>("uZG5rmROeg4");
+    lib.Export<&sceUserServiceSetPbtcWednesdayHoursStart>("dDaO7svUM8w");
+    lib.Export<&sceUserServiceSetPlayTogetherFlags>("pmW5v9hORos");
+    lib.Export<&sceUserServiceSetPsnPasswordForDebug>("nCfhbtuZbk8");
+    lib.Export<&sceUserServiceSetSaveDataAutoUpload>("ksUJCL0Hq20");
+    lib.Export<&sceUserServiceSetSaveDataSort>("pfz4rzKJc6g");
+    lib.Export<&sceUserServiceSetSaveDataTutorialFlag>("zq45SROKj9Q");
+    lib.Export<&sceUserServiceSetShareButtonAssign>("bFzA3t6muvU");
+    lib.Export<&sceUserServiceSetShareDailymotionAccessToken>("B-WW6mNtp2s");
+    lib.Export<&sceUserServiceSetShareDailymotionRefreshToken>("OANH5P9lV4I");
+    lib.Export<&sceUserServiceSetSharePlayFlags>("CMl8mUJvSf8");
+
+    lib.Export<&sceUserServiceSetSharePlayFramerateHost>("rB70KuquYxs");
+    lib.Export<&sceUserServiceSetSharePlayResolutionHost>("BhRxR+R0NFA");
+    lib.Export<&sceUserServiceSetShareStatus>("EYvRF1VUpUU");
+    lib.Export<&sceUserServiceSetShareStatus2>("II+V6wXKS-E");
+    lib.Export<&sceUserServiceSetSystemLoggerHashedAccountId>("5jL7UM+AdbQ");
+    lib.Export<&sceUserServiceSetSystemLoggerHashedAccountIdClockType>("tNZY3tIIo0M");
+    lib.Export<&sceUserServiceSetSystemLoggerHashedAccountIdParam>("U07X36vgbA0");
+    lib.Export<&sceUserServiceSetSystemLoggerHashedAccountIdTtl>("qSgs-wwrlLU");
+    lib.Export<&sceUserServiceSetTeamShowAboutTeam>("b6+TytWccPE");
+    lib.Export<&sceUserServiceSetThemeBgImageDimmer>("JZ5NzN-TGIQ");
+    lib.Export<&sceUserServiceSetThemeBgImageWaveColor>("N4qrFLcXLpY");
+    lib.Export<&sceUserServiceSetThemeBgImageZoom>("a41mGTpWvY4");
+    lib.Export<&sceUserServiceSetThemeEntitlementId>("ALyjUuyowuI");
+    lib.Export<&sceUserServiceSetThemeHomeShareOwner>("jhy6fa5a4k4");
+    lib.Export<&sceUserServiceSetThemeTextShadow>("HkuBuYhYaPg");
+    lib.Export<&sceUserServiceSetThemeWaveColor>("PKHZK960qZE");
+    lib.Export<&sceUserServiceSetTopMenuLimitItem>("f7VSHQHB6Ys");
+    lib.Export<&sceUserServiceSetTopMenuNotificationFlag>("Tib8zgDd+V0");
+    lib.Export<&sceUserServiceSetTopMenuTutorialFlag>("8Q71i3u9lN0");
+    lib.Export<&sceUserServiceSetTraditionalChineseInputType>("ZfUouUx2h8w");
+    lib.Export<&sceUserServiceSetUserGroupIndex>("IcM2f5EoRRA");
+    lib.Export<&sceUserServiceSetUserGroupName>("QfYasZZPvoQ");
+    lib.Export<&sceUserServiceSetUserName>("Jqu2XFr5UvA");
+    lib.Export<&sceUserServiceSetUserStatus>("cBgv9pnmunI");
+    lib.Export<&sceUserServiceSetVibrationEnabled>("CokWh8qGANk");
+    lib.Export<&sceUserServiceSetVoiceRecognitionLastUsedOsk>("z1Uh28yzDzI");
+    lib.Export<&sceUserServiceSetVoiceRecognitionTutorialState>("1JNYgwRcANI");
+    lib.Export<&sceUserServiceSetVolumeForController>("4nEjiZH1LKM");
+    lib.Export<&sceUserServiceSetVolumeForGenericUSB>("bkQ7aNx62Qg");
+    lib.Export<&sceUserServiceSetVolumeForMorpheusSidetone>("7EnjUtnAN+o");
+    lib.Export<&sceUserServiceSetVolumeForSidetone>("WQ-l-i2gJko");
+    lib.Export<&sceUserServiceTerminate>("bwFjS+bX9mA");
+    lib.Export<&sceUserServiceUnregisterEventCallback>("spW--yoLQ9o");
+    lib.Export<&Func_8AC6DC4168D5FEA5>("isbcQWjV-qU");
+    lib.Export<&Func_A6BDC9DFDAFD02B4>("pr3J39r9ArQ");
+    lib.Export<&Func_BB9491DFE6B4953C>("u5SR3+a0lTw");
+    lib.Export<&Func_D2B814603E7B4477>("0rgUYD57RHc");
+
+    auto& lib_fornptoolkit =
+        module.AddLibrary("libSceUserServiceForNpToolkit", 1, "libSceUserService");
+    lib_fornptoolkit.Export<&sceUserServiceRegisterEventCallback>("wuI7c7UNk0A");
+    lib_fornptoolkit.Export<&sceUserServiceUnregisterEventCallback>("spW--yoLQ9o");
+
+    auto& lib_registereduseridlist =
+        module.AddLibrary("libSceUserServiceRegisteredUserIdList", 1, "libSceUserService");
+    lib_registereduseridlist.Export<&sceUserServiceGetRegisteredUserIdList>("5EiQCnL2G1Y");
 };
 
 } // namespace Libraries::UserService

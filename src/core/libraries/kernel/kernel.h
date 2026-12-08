@@ -4,11 +4,11 @@
 #pragma once
 
 #include "common/types.h"
+#include "core/kernel/dynlib.h"
 #include "core/libraries/kernel/orbis_error.h"
-#include "core/linker.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Kernel {
@@ -20,25 +20,7 @@ s32 NativeToPosixErrno(s32 const e);
 s32* PS4_SYSV_ABI __Error();
 const char* PS4_SYSV_ABI sceKernelGetFsSandboxRandomWord();
 
-extern Core::EntryParams entry_params;
-
-template <auto f>
-struct OrbisWrapperImpl;
-
-template <class R, class... Args, PS4_SYSV_ABI R (*f)(Args...)>
-struct OrbisWrapperImpl<f> {
-    static R PS4_SYSV_ABI wrap(Args... args) {
-        u32 ret = f(args...);
-        if (ret != 0) {
-            ret += ORBIS_KERNEL_ERROR_UNKNOWN;
-        }
-        return ret;
-    }
-};
-
-#define ORBIS(func) (Libraries::Kernel::OrbisWrapperImpl<func>::wrap)
-
-#define CURRENT_FIRMWARE_VERSION 0x14020001
+constexpr u32 CURRENT_FIRMWARE_VERSION = 0x14040001;
 
 s32* PS4_SYSV_ABI __Error();
 
@@ -152,7 +134,7 @@ struct OrbisKernelAppInfo {
     OrbisKernelTitleWorkaround title_workaround;
 };
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 
 s32 PS4_SYSV_ABI posix_sysctl(const s32* name, u32 namelen, void* oldp, size_t* oldlenp,
                               const void* newp, size_t newlen);
@@ -281,5 +263,28 @@ constexpr u32 POSIX_SC_CPUSET_SIZE = 122;
 constexpr u32 POSIX_SC_UEXTERR_MAXLEN = 123;
 constexpr u32 POSIX_SC_NSIG = 124;
 constexpr u32 POSIX_SC_PHYS_PAGES = 121;
+
+struct OrbisNotificationRequest {
+    s32 type;
+    s32 req_id;
+    s32 priority;
+    s32 msg_id;
+    s32 target_id;
+    s32 user_id;
+    u64 device_id;
+    s32 app_id;
+    s32 error_num;
+    s32 unk28;
+    u8 use_icon_image_uri;
+    char message[1024];
+    char icon_uri[2048];
+};
+static_assert(sizeof(OrbisNotificationRequest) == 0xc30, "Invalid OrbisNotificationRequest size");
+static_assert(offsetof(OrbisNotificationRequest, device_id) == 0x18);
+static_assert(offsetof(OrbisNotificationRequest, use_icon_image_uri) == 0x2c);
+static_assert(offsetof(OrbisNotificationRequest, icon_uri) == 0x42d);
+
+s32 PS4_SYSV_ABI sceKernelSendNotificationRequest(s32 device, const OrbisNotificationRequest* req,
+                                                  size_t size, s32 blocking);
 
 } // namespace Libraries::Kernel
