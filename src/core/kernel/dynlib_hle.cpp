@@ -20,9 +20,7 @@
 
 namespace Core {
 
-static std::mutex g_shared_hle_import_mutex;
-
-VAddr LookupProcessHleImportOverride(const VAddr* slot) noexcept {
+static VAddr LookupProcessHleImportOverride(const VAddr* slot) noexcept {
     auto* proc = TryCurProc();
     if (!proc) {
         return 0;
@@ -37,10 +35,8 @@ VAddr LookupProcessHleImportOverride(const VAddr* slot) noexcept {
 }
 
 void DynlibsInfo::ClearHleImportOverrides() noexcept {
-    {
-        std::unique_lock lk{hle_override_mutex};
-        hle_import_overrides.clear();
-    }
+    std::unique_lock lk{hle_override_mutex};
+    hle_import_overrides.clear();
     if (has_hle_import_overrides.exchange(false, std::memory_order_acq_rel)) {
         g_active_hle_import_overrides.fetch_sub(1, std::memory_order_relaxed);
     }
@@ -291,8 +287,11 @@ KernelError DynlibsInfo::BindHleImports(const Libraries::HleModuleDefinition* de
     }
     for (const auto& table : definition->imports) {
         if (table.module != definition->name && owner_proc != nullptr &&
-            !FindObjByPath(MakeHleModulePath(table.module))) {
-            if (const auto* dep_def = owner_proc->hle_modules.FindModule(table.module)) {
+            !FindObjByPath(MakeHleModulePath(table.module)) &&
+            !FindObjByPath(std::string{table.module} + ".sprx") &&
+            !FindObjByPath(std::string{table.module} + ".prx")) {
+            if (const auto* dep_def =
+                    Libraries::FindOrRegisterHleModule(owner_proc->hle_modules, table.module)) {
                 LibraryInfo* dep_obj{};
                 if (const auto dep_error = LoadHleModuleLocked(*dep_def, dep_obj, 0);
                     dep_error != KernelError::Ok) {
@@ -310,16 +309,15 @@ KernelError DynlibsInfo::BindHleImports(const Libraries::HleModuleDefinition* de
                 return KernelError::NoEnt;
             }
             if (provider && !provider->is_hle) {
-                {
-                    std::unique_lock lk{hle_override_mutex};
-                    hle_import_overrides[import.target] = resolved_addr;
-                }
+                std::unique_lock lk{hle_override_mutex};
+                hle_import_overrides[import.target] = resolved_addr;
                 if (!has_hle_import_overrides.exchange(true, std::memory_order_acq_rel)) {
-                    g_active_hle_import_overrides.fetch_add(1, std::memory_order_relaxed);
+                    g_lookup_hle_import_override.store(&LookupProcessHleImportOverride,
+                                                       std::memory_order_relaxed);
+                    g_active_hle_import_overrides.fetch_add(1, std::memory_order_release);
                 }
             } else {
-                std::scoped_lock lk{g_shared_hle_import_mutex};
-                *import.target = resolved_addr;
+                std::atomic_ref{*import.target}.store(resolved_addr, std::memory_order_relaxed);
             }
         }
     }

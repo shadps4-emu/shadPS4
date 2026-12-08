@@ -46,6 +46,20 @@ MemoryManager::MemoryManager()
 
 MemoryManager::~MemoryManager() = default;
 
+u64 MemoryManager::GetTotalDirectSize() const {
+    const auto* process = TryCurProc();
+    return process ? process->direct_memory_size.value_or(total_direct_size) : total_direct_size;
+}
+
+VAddr MemoryManager::DefaultMappingBase() {
+    const auto* process = TryCurProc();
+    if (process && process->p_dynlib.is_system_proc && PrimaryProc().p_dynlib.is_system_proc) {
+        // Shell allocations share the host address space with fixed game mappings.
+        return impl.SystemReservedVirtualBase() + PAGE_SIZE;
+    }
+    return DEFAULT_MAPPING_BASE;
+}
+
 void MemoryManager::SetBigAppLimits(u64 size, bool force) {
     if (!force && game_fmem_size == size) {
         return;
@@ -68,8 +82,8 @@ void MemoryManager::GrowBigAppFmem(u64 delta) {
     SetBigAppLimits(next);
 }
 
-KernelError MemoryManager::SetupMemoryRegions(u64 flexible_size, bool use_extended_mem1,
-                                              bool use_extended_mem2) {
+KernelError MemoryManager::SetupMemoryRegions(Proc& process, u64 flexible_size,
+                                              bool use_extended_mem1, bool use_extended_mem2) {
     // Calculate actual direct and flexible memory sizes
     const bool is_neo = ::Libraries::Kernel::sceKernelIsNeoMode();
     auto total_size = is_neo ? ORBIS_KERNEL_TOTAL_MEM_PRO : ORBIS_KERNEL_TOTAL_MEM;
@@ -91,11 +105,18 @@ KernelError MemoryManager::SetupMemoryRegions(u64 flexible_size, bool use_extend
         total_size += extra_fmem * 1_MB;
         flexible_size += extra_fmem * 1_MB;
     }
+    const u64 max_direct_size = total_size - ORBIS_KERNEL_FLEXIBLE_MEMORY_BASE;
     if (!use_extended_mem1 && is_neo) {
         total_size -= 256_MB;
     }
     if (!use_extended_mem2 && !is_neo) {
         total_size -= 128_MB;
+    }
+
+    if (&process != &PrimaryProc()) {
+        const u64 direct_size = total_size > flexible_size ? total_size - flexible_size : 0;
+        process.direct_memory_size = std::min(direct_size, dmem.GetTotalSize());
+        return KernelError::Ok;
     }
 
     if (flexible_size < game_fmem_size) {
@@ -116,8 +137,11 @@ KernelError MemoryManager::SetupMemoryRegions(u64 flexible_size, bool use_extend
         budget.SetMlockLimit(BudgetPtype::System, flex_pool.GetTotalSize());
     }
 
-    // Initialize dmem allocator to match finalized DMEM_LIMIT
-    dmem.Init(total_direct_size, enable_vsh_partition);
+    // Future BigApps can request less flexible memory than the shell.
+    const u64 direct_capacity =
+        enable_vsh_partition ? std::min(max_direct_size, DmemManager::VSH_DMEM_BASE - PAGE_SIZE)
+                             : total_direct_size;
+    dmem.Init(direct_capacity, enable_vsh_partition);
 
     LOG_INFO(Kernel_Vmm, "Configured memory regions: flexible size = {:#x}, direct size = {:#x}",
              total_flexible_size, total_direct_size);
@@ -164,8 +188,16 @@ bool MemoryManager::TryWriteBacking(void* address, const void* data, u64 size) {
 KernelError MemoryManager::MapDirectMemory(VAddr* out_addr, u64 size, DmemMemoryType mtype,
                                            MemoryProt prot, MemoryMapFlags flags, PAddr phys_addr,
                                            u32 alignment_shift) {
-    return dmem.MapDirectMemory(vm_map, out_addr, size, mtype, prot, flags, phys_addr,
-                                alignment_shift);
+    VAddr addr = *out_addr;
+    if (addr == 0 && False(flags & MemoryMapFlags::Fixed)) {
+        addr = DefaultMappingBase();
+    }
+    const auto error =
+        dmem.MapDirectMemory(vm_map, &addr, size, mtype, prot, flags, phys_addr, alignment_shift);
+    if (error == KernelError::Ok) {
+        *out_addr = addr;
+    }
+    return error;
 }
 
 KernelError MemoryManager::PoolMap(VAddr virtual_addr, u64 size, MemoryProt prot, s32 mtype) {
@@ -348,7 +380,7 @@ KernelError MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot,
     } else {
         addr = (addr + PAGE_MASK) & ~PAGE_MASK;
         if (addr == 0) {
-            addr = DEFAULT_MAPPING_BASE;
+            addr = DefaultMappingBase();
         }
     }
 

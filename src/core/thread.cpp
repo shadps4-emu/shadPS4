@@ -105,25 +105,16 @@ int NativeThread::Create(ThreadFunc func, void* arg, const NativeStack* stack) {
 }
 
 void NativeThread::Exit() {
-    if (!native_handle) {
-        return;
-    }
-
-    tid = 0;
-
 #ifdef _WIN64
-    native_handle = nullptr;
     ExitThread(0);
 #else
-    // Disable and free the signal stack.
-    constexpr stack_t sig_stack = {
+    constexpr stack_t disabled_stack = {
         .ss_flags = SS_DISABLE,
     };
-    sigaltstack(&sig_stack, nullptr);
-
-    if (sig_stack_ptr) {
-        free(sig_stack_ptr);
-        sig_stack_ptr = nullptr;
+    stack_t previous_stack{};
+    if (sigaltstack(&disabled_stack, &previous_stack) == 0 &&
+        (previous_stack.ss_flags & SS_DISABLE) == 0) {
+        free(previous_stack.ss_sp);
     }
     pthread_exit(nullptr);
 #endif
@@ -162,6 +153,7 @@ void NativeThread::Initialize() {
     // Set up an alternate signal handler stack to avoid overflowing small thread stacks.
     const size_t page_size = getpagesize();
     const size_t sig_stack_size = Common::AlignUp(std::max<size_t>(64_KB, MINSIGSTKSZ), page_size);
+    void* sig_stack_ptr = nullptr;
     ASSERT_MSG(posix_memalign(&sig_stack_ptr, page_size, sig_stack_size) == 0,
                "Failed to allocate signal stack: {}", errno);
 
