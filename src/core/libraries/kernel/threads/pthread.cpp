@@ -53,6 +53,13 @@ void PS4_SYSV_ABI _sceKernelSetThreadDtors(ThreadDtor dtor) {
     Core::CurProc().thread_dtor = dtor;
 }
 
+#ifndef _WIN32
+namespace {
+int HostPthreadCancelSignal() noexcept;
+void UnblockPthreadCancelSignal();
+} // namespace
+#endif
+
 static void ExitThread() {
     Pthread* curthread = g_curthread;
 
@@ -77,7 +84,14 @@ static void ExitThread() {
     auto host_ctx = curthread->GetHostContextShared();
     thread_state->TryCollect(curthread); /* thread lock released */
 
-    Core::NativeThread native_thr = *host_ctx->native_thr;
+#ifndef _WIN32
+    // A queued cancellation signal can re-enter host TLS while pthread_exit destroys it.
+    sigset_t signal_set{};
+    sigemptyset(&signal_set);
+    sigaddset(&signal_set, HostPthreadCancelSignal());
+    ASSERT_MSG(::pthread_sigmask(SIG_BLOCK, &signal_set, nullptr) == 0,
+               "Failed to block pthread cancellation signal on exit");
+#endif
 
     /*
      * Kernel will do wakeup at the address, so joiner thread
@@ -91,9 +105,7 @@ static void ExitThread() {
     }
     host_ctx.reset();
 
-    native_thr.Exit();
-    UNREACHABLE();
-    /* Never reach! */
+    Core::NativeThread::Exit();
 }
 
 void PS4_SYSV_ABI posix_pthread_exit(void* status) {
@@ -264,13 +276,6 @@ int PS4_SYSV_ABI posix_pthread_detach(PthreadT pthread) {
     thread_state->TryCollect(pthread); /* thread lock released */
     return 0;
 }
-
-#ifndef _WIN32
-namespace {
-int HostPthreadCancelSignal() noexcept;
-void UnblockPthreadCancelSignal();
-} // namespace
-#endif
 
 #ifdef WIN32
 static DWORD RunThread(void* arg) {

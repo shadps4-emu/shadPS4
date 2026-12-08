@@ -24,15 +24,13 @@ namespace Libraries::SysModule {
 
 const LibkernelImports* g_libkernel{};
 
-static std::mutex g_mutex{};
-
 s32 PS4_SYSV_ABI sceSysmoduleGetModuleHandleInternal(OrbisSysModuleInternal id, s32* handle) {
     LOG_INFO(Lib_SysModule, "called");
     if ((id & 0x7fffffff) == 0) {
         return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
 
-    std::scoped_lock lk{g_mutex};
+    std::scoped_lock lk{Core::CurProc().sysmodules_call_mutex};
     return GetModule(id, handle);
 }
 
@@ -52,7 +50,7 @@ s32 PS4_SYSV_ABI sceSysmoduleGetModuleInfoForUnwind(VAddr addr, s32 flags,
 
 s32 PS4_SYSV_ABI sceSysmoduleIsCalledFromSysModule(VAddr addr) {
     LOG_TRACE(Lib_SysModule, "called, addr = {:#x}", addr);
-    std::scoped_lock lk{g_mutex};
+    std::scoped_lock lk{Core::CurProc().sysmodules_call_mutex};
     return IsCalledFromSysModule(addr) ? 1 : 0;
 }
 
@@ -106,7 +104,7 @@ s32 PS4_SYSV_ABI sceSysmoduleIsLoaded(OrbisSysModule id) {
         return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
 
-    std::scoped_lock lk{g_mutex};
+    std::scoped_lock lk{Core::CurProc().sysmodules_call_mutex};
     return GetModule(id, nullptr);
 }
 
@@ -115,7 +113,7 @@ s32 PS4_SYSV_ABI sceSysmoduleIsLoadedInternal(OrbisSysModuleInternal id) {
         return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
 
-    std::scoped_lock lk{g_mutex};
+    std::scoped_lock lk{Core::CurProc().sysmodules_call_mutex};
     return GetModule(id, nullptr);
 }
 
@@ -128,7 +126,7 @@ s32 PS4_SYSV_ABI sceSysmoduleLoadModule(OrbisSysModule id) {
 
     // Only locks for internal loadModule call.
     {
-        std::scoped_lock lk{g_mutex};
+        std::scoped_lock lk{Core::CurProc().sysmodules_call_mutex};
         result = LoadModule(id, 0, nullptr, nullptr);
     }
 
@@ -167,7 +165,7 @@ s32 PS4_SYSV_ABI sceSysmoduleLoadModuleInternal(OrbisSysModuleInternal id) {
     if (id == 0x80000039) {
         return LoadModule(id, 0, nullptr, nullptr);
     }
-    std::scoped_lock lk{g_mutex};
+    std::scoped_lock lk{Core::CurProc().sysmodules_call_mutex};
     return LoadModule(id, 0, nullptr, nullptr);
 }
 
@@ -183,7 +181,7 @@ s32 PS4_SYSV_ABI sceSysmoduleLoadModuleInternalWithArg(OrbisSysModuleInternal id
         return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
 
-    std::scoped_lock lk{g_mutex};
+    std::scoped_lock lk{Core::CurProc().sysmodules_call_mutex};
     return LoadModule(id, argc, argv, res_out);
 }
 
@@ -203,7 +201,7 @@ s32 PS4_SYSV_ABI sceSysmoduleUnloadModule(OrbisSysModule id) {
         return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
 
-    std::scoped_lock lk{g_mutex};
+    std::scoped_lock lk{Core::CurProc().sysmodules_call_mutex};
     return UnloadModule(id, 0, nullptr, nullptr, false);
 }
 
@@ -222,7 +220,7 @@ s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleInternal(OrbisSysModuleInternal id) {
         return UnloadModule(id, 0, nullptr, nullptr, true);
     }
 
-    std::scoped_lock lk{g_mutex};
+    std::scoped_lock lk{Core::CurProc().sysmodules_call_mutex};
     return UnloadModule(id, 0, nullptr, nullptr, true);
 }
 
@@ -234,7 +232,7 @@ s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleInternalWithArg(OrbisSysModuleInternal 
         return ORBIS_SYSMODULE_ERROR_INVALID_VALUE;
     }
 
-    std::scoped_lock lk{g_mutex};
+    std::scoped_lock lk{Core::CurProc().sysmodules_call_mutex};
     return UnloadModule(id, argc, argv, res_out, true);
 }
 

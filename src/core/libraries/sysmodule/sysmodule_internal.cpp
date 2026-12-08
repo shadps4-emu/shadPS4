@@ -436,17 +436,7 @@ s32 PreloadModulesForLibkernel() {
     s32 sdk_ver = 0;
     ASSERT_MSG(g_libkernel->sceKernelGetCompiledSdkVersion(&sdk_ver) == 0,
                "Failed to get compiled SDK version");
-    Kernel::AuthInfoData auth_info{};
-    const bool is_system_process =
-        Kernel::get_authinfo(0, &auth_info) == ORBIS_OK && ((auth_info.caps[0] >> 62) & 1) != 0;
-    constexpr u64 system_preload_skip_mask = 0x7e8ffdfffe0ULL;
     for (u32 module_index : g_preload_list_3) {
-        // libSceSysmodule.sprx (0x2cb0) skips preloading non-core modules gated by
-        // 0x7e8ffdfffe0 for privileged processes (authinfo caps[0] bit 62).
-        if (is_system_process && module_index < 0x2b &&
-            ((system_preload_skip_mask >> module_index) & 1) != 0) {
-            continue;
-        }
         // As per usual, these are arrays of indexes for g_modules_array
         // libSceDbg, libScePerf, libSceMat, and libSceRazorCpu_debug.
         // These are skipped unless this console is a devkit.

@@ -28,7 +28,7 @@ public:
     ~NativeThread();
 
     int Create(ThreadFunc func, void* arg, const NativeStack* stack = nullptr);
-    void Exit();
+    [[noreturn]] static void Exit();
     void Join();
 
     void Initialize();
@@ -46,7 +46,6 @@ private:
     void* native_handle;
 #else
     uintptr_t native_handle;
-    void* sig_stack_ptr = nullptr;
 #endif
     u64 tid;
 };

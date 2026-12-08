@@ -81,16 +81,14 @@ constexpr s32 PosixWnohang = 1;
 std::mutex g_proc_mutex;
 s32 g_next_pid = InitialChildPid;
 std::unordered_map<s32, std::shared_ptr<Proc>> g_procs_by_pid;
-Proc* g_primary_proc_ptr = nullptr;
-thread_local Proc* g_tls_cur_proc = nullptr;
 
 std::shared_ptr<Proc>& PrimaryProcHolder() {
     static std::shared_ptr<Proc> primary = [] {
         auto proc = std::make_shared<Proc>();
         proc->pid = InitialPrimaryPid;
-        g_primary_proc_ptr = proc.get();
         std::scoped_lock lk{g_proc_mutex};
         g_procs_by_pid.emplace(proc->pid, proc);
+        g_primary_proc_ptr.store(proc.get(), std::memory_order_release);
         return proc;
     }();
     return primary;
@@ -109,10 +107,6 @@ Proc& CurProc() {
     return PrimaryProc();
 }
 
-Proc* TryCurProc() {
-    return g_tls_cur_proc != nullptr ? g_tls_cur_proc : g_primary_proc_ptr;
-}
-
 void SetCurProc(Proc* proc) {
     g_tls_cur_proc = proc;
 }
@@ -125,7 +119,8 @@ ScopedCurProc::~ScopedCurProc() {
     g_tls_cur_proc = prev_;
 }
 
-std::shared_ptr<Proc> CreateProc(s32 ppid, s32 app_id, s32 process_type, std::string name) {
+std::shared_ptr<Proc> CreateProc(s32 ppid, s32 app_id, s32 process_type, std::string name,
+                                 bool is_primary_process) {
     PrimaryProcHolder();
     auto proc = std::make_shared<Proc>();
     std::scoped_lock lk{g_proc_mutex};
@@ -139,7 +134,7 @@ std::shared_ptr<Proc> CreateProc(s32 ppid, s32 app_id, s32 process_type, std::st
     proc->ppid = ppid;
     proc->app_id = app_id;
     proc->process_type = process_type;
-    proc->is_primary_process = false;
+    proc->is_primary_process = is_primary_process;
     if (!name.empty()) {
         proc->process_name = std::move(name);
     }
@@ -308,6 +303,16 @@ static std::string_view Basename(std::string_view path) {
         return path.substr(pos + 1);
     }
     return path;
+}
+
+static std::string_view ModuleStem(std::string_view path) {
+    auto name = Basename(path);
+    if (name.ends_with(".sprx")) {
+        name.remove_suffix(5);
+    } else if (name.ends_with(".prx")) {
+        name.remove_suffix(4);
+    }
+    return name;
 }
 
 static std::string_view Dirname(std::string_view path) {
@@ -564,7 +569,7 @@ void DynlibsInfo::AbortExec() {
     host_tls_allocs.clear();
     tls_generation.store(1, std::memory_order_relaxed);
     ClearHleImportOverrides();
-    if (!owner_proc || owner_proc->is_primary_process) {
+    if (!owner_proc || owner_proc == &PrimaryProc()) {
         p_vmspace->SetSdkVersion(0);
     }
 }
@@ -665,7 +670,7 @@ void DynlibsInfo::CopyExecutableSdkVersion() {
                     reinterpret_cast<const void*>(libprogram->proc_param_virtual_addr + sdk_offset),
                     sizeof(sdk_version));
     }
-    if (!owner_proc || owner_proc->is_primary_process) {
+    if (!owner_proc || owner_proc == &PrimaryProc()) {
         libprogram->memory->SetSdkVersion(sdk_version);
     }
 }
@@ -1066,6 +1071,7 @@ KernelError DynlibsInfo::LoadPrx(std::string_view path, LibraryInfo*& obj, u32 f
 
     if (obj->ref_count == 0) {
         SetLoadPrxFlags(*obj, flags);
+        LinkNeededObjectsLocked();
         InitDag(*obj, obj_count);
         RefDag(*obj);
         if (const auto relocate_error = RelocateObject(obj); relocate_error != KernelError::Ok) {
@@ -1271,15 +1277,16 @@ void* DynlibsInfo::Dlsym(s32 handle, std::string_view name, bool encoded) {
     return DoDlsym(*object, name, encoded);
 }
 
-KernelError DynlibsInfo::LoadNeededSharedObjects() {
+void DynlibsInfo::LinkNeededObjectsLocked() {
     auto find_loaded_by_name = [&](std::string_view name) -> LibraryInfo* {
         const auto req_base = Basename(name);
+        const auto req_stem = ModuleStem(name);
         for (auto& obj : objects) {
             if (obj.lib_path == name || Basename(obj.lib_path) == req_base) {
                 return &obj;
             }
             for (const auto& alias : obj.names) {
-                if (alias.name == req_base) {
+                if (alias.name == req_base || alias.name == req_stem) {
                     return &obj;
                 }
             }
@@ -1293,6 +1300,38 @@ KernelError DynlibsInfo::LoadNeededSharedObjects() {
             }
         }
     }
+}
+
+void DynlibsInfo::RefreshNeededAndDag(LibraryInfo& root) {
+    std::scoped_lock lock{sx_bind};
+    LinkNeededObjectsLocked();
+    if (True(root.rtld_flags & RtldFlags::DagInited)) {
+        UnrefDag(root);
+        for (auto& member : root.dagmembers) {
+            RemoveFromObjList(member.obj->dldags, &root);
+        }
+        while (auto* entry = root.dagmembers.unlink_after(nullptr)) {
+            delete entry;
+        }
+        root.rtld_flags &= ~RtldFlags::DagInited;
+    }
+    InitDag(root, obj_count);
+    RefDag(root);
+}
+
+bool DynlibsInfo::HasLoadedModule(std::string_view name) {
+    std::shared_lock lock{sx_bind};
+    if (FindObjByPath(name) != nullptr) {
+        return true;
+    }
+    const auto stem = ModuleStem(name);
+    return FindObjByPath(stem) != nullptr ||
+           FindObjByPath(std::string{stem} + ".sprx") != nullptr ||
+           FindObjByPath(std::string{stem} + ".prx") != nullptr;
+}
+
+KernelError DynlibsInfo::LoadNeededSharedObjects() {
+    LinkNeededObjectsLocked();
     for (auto& obj : objects) {
         InitDag(obj, obj_count);
         RefDag(obj);
@@ -3262,7 +3301,7 @@ KernelError SysGetProcTypeInfo(Proc& process, void* info) {
     ProcTypeInfo result{.size = size, .ptype = -1, .pflags = 0};
     if (process.process_type == Libraries::Kernel::ORBIS_KERNEL_PROCESS_TYPE_SYSTEM) {
         result.ptype = 2;
-    } else if (!process.is_primary_process) {
+    } else if (&process != &PrimaryProc()) {
         result.ptype = process.process_type;
     } else {
         switch (memory.GetVmMap().GetProcessBudget()) {
@@ -3281,7 +3320,7 @@ KernelError SysGetProcTypeInfo(Proc& process, void* info) {
 }
 
 static KernelError DmemProcessRelocated(Proc& process) {
-    if (!process.is_primary_process) {
+    if (&process != &PrimaryProc()) {
         return KernelError::Ok;
     }
     auto& dl = process.p_dynlib;

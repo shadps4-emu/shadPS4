@@ -362,6 +362,8 @@ public:
     KernelError LoadHleModule(const Libraries::HleModuleDefinition& definition,
                               LibraryInfo*& object, u32 flags);
     KernelError BindHleModuleImports(const Libraries::HleModuleDefinition& definition);
+    void RefreshNeededAndDag(LibraryInfo& root);
+    bool HasLoadedModule(std::string_view name);
     KernelError LoadPrx(std::string_view path, LibraryInfo*& obj, u32 flags);
     s32 AllocHandle();
     KernelError UnloadPrx(s32 handle);
@@ -459,6 +461,7 @@ private:
     KernelError UnlinkNonPltRelocEach(LibraryInfo& obj, LibraryInfo& root);
     KernelError UnlinkPltRelocEach(LibraryInfo& obj, LibraryInfo& root);
     void UnlinkImportedSymbols(LibraryInfo& root);
+    void LinkNeededObjectsLocked();
     bool SymLookGlobal(SymLook& req, DoneList& done);
     SymDef SymLookDefault(SymLook& req);
     SymDef FindSymDef(LibraryInfo& obj, u32 symnum, bool in_plt, std::span<SymDef> cache = {});
@@ -504,6 +507,7 @@ struct Proc {
     s32(PS4_SYSV_ABI* thread_atexit_count)(s32) {};
     void(PS4_SYSV_ABI* thread_atexit_report)(s32){};
     s32 neo_mode{-1};
+    std::recursive_mutex sysmodules_call_mutex;
     std::mutex sysmodules_mutex;
     std::unordered_map<u32, SysmoduleState> sysmodules;
     s32 next_sysmodule_stub_handle{100};
@@ -520,7 +524,13 @@ struct Proc {
 
 Proc& PrimaryProc();
 Proc& CurProc();
-Proc* TryCurProc();
+inline std::atomic<Proc*> g_primary_proc_ptr{nullptr};
+inline thread_local Proc* g_tls_cur_proc = nullptr;
+
+inline Proc* TryCurProc() {
+    return g_tls_cur_proc != nullptr ? g_tls_cur_proc
+                                     : g_primary_proc_ptr.load(std::memory_order_acquire);
+}
 void SetCurProc(Proc* proc);
 
 class ScopedCurProc {
@@ -534,7 +544,8 @@ private:
     Proc* prev_;
 };
 
-std::shared_ptr<Proc> CreateProc(s32 ppid, s32 app_id, s32 process_type, std::string name);
+std::shared_ptr<Proc> CreateProc(s32 ppid, s32 app_id, s32 process_type, std::string name,
+                                 bool is_primary_process);
 std::shared_ptr<Proc> FindProc(s32 pid);
 std::shared_ptr<Proc> FindProcByAppId(s32 app_id);
 void EraseProc(s32 pid);
