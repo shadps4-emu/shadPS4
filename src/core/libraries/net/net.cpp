@@ -8,6 +8,7 @@
 #include <cctype>
 #include <chrono>
 #include <climits>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -18,11 +19,13 @@
 #include <source_location>
 #include <span>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 #include <fmt/format.h>
 
 #include "common/logging/log.h"
+#include "core/kernel/dynlib.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/threads.h"
@@ -58,15 +61,17 @@ using Host::Error;
 thread_local s32 g_net_errno = 0;
 
 constexpr s32 FirstPoolId = 3000;
-constexpr size_t MaxPools = 31;
+constexpr size_t MaxPoolsPerProc = 31;
+constexpr size_t MaxTotalPools = 128;
 constexpr s32 MinPoolSize = 4 * 1024;
 struct Pool {
     bool in_use = false;
     s32 size = 0;
     s32 users = 0; // ENOTEMPTY on destroy
+    s32 owner_pid = 0;
 };
 std::mutex g_pools_mutex;
-std::array<Pool, MaxPools> g_pools{};
+std::array<Pool, MaxTotalPools> g_pools{};
 std::unordered_map<OrbisNetId, s32> g_resolver_pools; // resolver id -> memory id
 
 // Caller holds g_pools_mutex.
@@ -1308,13 +1313,60 @@ s32 PS4_SYSV_ABI sceNetEtherStrton(const char* str, OrbisNetEtherAddr* n) {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceNetEventCallbackCreate() {
-    LOG_ERROR(Lib_Net, "(STUBBED) called");
+namespace {
+struct NetEventCallback {
+    std::thread::id owner;
+    s32 id;
+    void* cb;
+    void* arg;
+};
+
+std::mutex g_net_event_cb_mutex;
+std::condition_variable g_net_event_cb_cv;
+std::vector<NetEventCallback> g_net_event_cbs;
+} // namespace
+
+s32 PS4_SYSV_ABI sceNetEventCallbackCreate(s32 id, void* cb, void* arg, u32 flags) {
+    if (cb == nullptr || flags != 0) {
+        return SetErrno(ORBIS_NET_EINVAL);
+    }
+    const auto self = std::this_thread::get_id();
+    std::scoped_lock lock{g_net_event_cb_mutex};
+    s32 same_id_count = 0;
+    for (const auto& e : g_net_event_cbs) {
+        if (e.id != id) {
+            continue;
+        }
+        if (e.owner == self || same_id_count >= 3) {
+            return SetErrno(ORBIS_NET_EEXIST);
+        }
+        ++same_id_count;
+    }
+    g_net_event_cbs.push_back(NetEventCallback{
+        .owner = self,
+        .id = id,
+        .cb = cb,
+        .arg = arg,
+    });
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceNetEventCallbackDestroy() {
-    LOG_ERROR(Lib_Net, "(STUBBED) called");
+s32 PS4_SYSV_ABI sceNetEventCallbackDestroy(s32 id, u32 flags) {
+    if (flags != 0) {
+        return SetErrno(ORBIS_NET_EINVAL);
+    }
+    const auto self = std::this_thread::get_id();
+    {
+        std::scoped_lock lock{g_net_event_cb_mutex};
+        const auto it = std::find_if(
+            g_net_event_cbs.begin(), g_net_event_cbs.end(),
+            [id, self](const NetEventCallback& e) { return e.id == id && e.owner == self; });
+        if (it == g_net_event_cbs.end()) {
+            return SetErrno(ORBIS_NET_EINVAL);
+        }
+        g_net_event_cbs.erase(it);
+    }
+    g_net_event_cb_cv.notify_all();
     return ORBIS_OK;
 }
 
@@ -1323,8 +1375,40 @@ s32 PS4_SYSV_ABI sceNetEventCallbackGetError() {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceNetEventCallbackWaitCB() {
-    LOG_ERROR(Lib_Net, "(STUBBED) called");
+s32 PS4_SYSV_ABI sceNetEventCallbackWaitCB(s32 timeout_us, void* arg, u32 flags) {
+    if (flags != 0 || timeout_us < 0) {
+        return SetErrno(ORBIS_NET_EINVAL);
+    }
+    const auto self = std::this_thread::get_id();
+    const auto has_cb = [self]() {
+        return std::any_of(g_net_event_cbs.begin(), g_net_event_cbs.end(),
+                           [self](const NetEventCallback& e) { return e.owner == self; });
+    };
+
+    std::unique_lock lock{g_net_event_cb_mutex};
+    if (!has_cb()) {
+        return SetErrno(ORBIS_NET_ENOENT);
+    }
+    if (timeout_us == 0) {
+        return ORBIS_OK;
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(timeout_us);
+    constexpr auto kExitPollSlice = std::chrono::milliseconds(50);
+    while (true) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline || !has_cb()) {
+            break;
+        }
+        if (const auto* proc = Core::TryCurProc(); proc && proc->exited) {
+            break;
+        }
+        const auto remaining = deadline - now;
+        const auto slice = remaining < kExitPollSlice
+                               ? remaining
+                               : std::chrono::steady_clock::duration(kExitPollSlice);
+        g_net_event_cb_cv.wait_for(lock, slice, [&]() { return !has_cb(); });
+    }
     return ORBIS_OK;
 }
 
@@ -1931,10 +2015,18 @@ s32 PS4_SYSV_ABI sceNetPoolCreate(const char* name, s32 size, s32 flags) {
     if (flags != 0 || size < MinPoolSize) {
         return ORBIS_NET_ERROR_EINVAL;
     }
+    const auto* cur_proc = Core::TryCurProc();
+    const s32 owner_pid = cur_proc ? cur_proc->pid : 0;
     std::scoped_lock lock{g_pools_mutex};
+    const size_t proc_pools = std::ranges::count_if(g_pools, [owner_pid](const Pool& pool) {
+        return pool.in_use && pool.owner_pid == owner_pid;
+    });
+    if (proc_pools >= MaxPoolsPerProc) {
+        return ORBIS_NET_ERROR_ENFILE;
+    }
     for (size_t i = 0; i < g_pools.size(); ++i) {
         if (!g_pools[i].in_use) {
-            g_pools[i] = {true, size, 0};
+            g_pools[i] = {true, size, 0, owner_pid};
             return FirstPoolId + static_cast<s32>(i);
         }
     }
