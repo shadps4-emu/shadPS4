@@ -259,14 +259,11 @@ const HleModuleDefinition* FindOrRegisterHleModule(HleModuleRegistry& hle_module
     }
     if (const auto* lle_entry = FindAllowedLleModule(module_name);
         lle_entry && lle_entry->callback) {
-        auto name = module_name;
+        auto name = lle_entry->module_name;
         if (name.ends_with(".sprx")) {
             name.remove_suffix(5);
         }
-        HleModuleDefinition definition{.name = name};
-        lle_entry->callback(definition);
-        hle_modules.RegisterModule(std::move(definition));
-        return hle_modules.FindModule(module_name);
+        return &hle_modules.RegisterModule(name, lle_entry->callback);
     }
     return nullptr;
 }
@@ -293,11 +290,7 @@ void InitHLELibs(HleModuleRegistry& hle_modules) {
         if (filename.ends_with(".sprx")) {
             filename.remove_suffix(5);
         }
-        HleModuleDefinition definition{
-            .name = filename,
-        };
-        lib.callback(definition);
-        hle_modules.RegisterModule(std::move(definition));
+        hle_modules.RegisterModule(filename, lib.callback);
     }
 }
 

@@ -126,6 +126,8 @@ struct HleModuleDefinition {
     std::vector<HleImportTable> imports;
     mutable bool imports_bound{};
 
+    explicit HleModuleDefinition(std::string_view name_) : name{name_} {}
+
     template <typename Table>
     Table& AddImports(std::string_view module, std::string_view library, u16 version) {
         auto table = std::make_unique<Table>();
@@ -171,34 +173,26 @@ struct HleSysModule {
 
 class HleModuleRegistry {
 public:
-    void RegisterModule(HleModuleDefinition definition) {
-        std::erase_if(definition.libraries,
-                      [](const auto& library) { return library.exports.empty(); });
+    HleModuleDefinition& RegisterModule(std::string_view name, HleInitDef callback) {
         std::scoped_lock lock{m_mutex};
-        const auto it = std::ranges::find_if(
-            m_modules, [&](const auto& module) { return module->name == definition.name; });
-        if (it != m_modules.end()) {
-            **it = std::move(definition);
-            return;
+        ASSERT(!name.contains("."));
+        if (auto it = std::ranges::find(m_modules, name, &HleModuleDefinition::name);
+            it != m_modules.end()) {
+            return *it;
         }
-        m_modules.push_back(std::make_unique<HleModuleDefinition>(std::move(definition)));
+        auto& module = m_modules.emplace_back(name);
+        callback(module);
+        return module;
     }
 
     const HleModuleDefinition* FindModule(std::string_view name) const {
-        constexpr std::string_view Extension = ".sprx";
-        if (name.ends_with(Extension)) {
-            name.remove_suffix(Extension.size());
+        if (const auto dot = name.rfind('.'); dot != std::string_view::npos) {
+            name.remove_suffix(name.size() - dot);
         }
         std::scoped_lock lock{m_mutex};
         const auto find_exact = [&](std::string_view target) -> const HleModuleDefinition* {
-            const auto it = std::ranges::find_if(m_modules, [&](const auto& module) {
-                auto registered_name = std::string_view{module->name};
-                if (registered_name.ends_with(Extension)) {
-                    registered_name.remove_suffix(Extension.size());
-                }
-                return registered_name == target;
-            });
-            return it == m_modules.end() ? nullptr : it->get();
+            const auto it = std::ranges::find(m_modules, target, &HleModuleDefinition::name);
+            return it == m_modules.end() ? nullptr : &*it;
         };
         if (const auto* exact = find_exact(name)) {
             return exact;
@@ -217,7 +211,7 @@ public:
 
 private:
     mutable std::mutex m_mutex;
-    std::vector<std::unique_ptr<HleModuleDefinition>> m_modules;
+    std::deque<HleModuleDefinition> m_modules;
 };
 
 void InitHLELibs(HleModuleRegistry& hle_modules);
