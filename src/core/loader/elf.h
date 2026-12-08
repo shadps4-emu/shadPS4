@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -506,6 +506,10 @@ public:
         return m_self;
     }
 
+    [[nodiscard]] u64 GetSelfAuthId() const noexcept {
+        return is_self ? m_self_id_header.authid : 0;
+    }
+
     [[nodiscard]] elf_header GetElfHeader() const {
         return m_elf_header;
     }
@@ -529,6 +533,12 @@ public:
     [[nodiscard]] bool IsSharedLib() const {
         return m_elf_header.e_type == ET_SCE_DYNAMIC;
     }
+
+    [[nodiscard]] bool IsExecutable() const {
+        return m_elf_header.e_type == ET_SCE_EXEC || m_elf_header.e_type == ET_SCE_DYNEXEC;
+    }
+
+    [[nodiscard]] bool ValidateProgramHeaders() const;
 
     std::string SElfHeaderStr();
     std::string SELFSegHeader(u16 no);

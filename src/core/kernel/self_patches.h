@@ -18,7 +18,6 @@ namespace Core {
 
 struct LibraryInfo;
 class AddressSpace;
-class VmMap;
 
 namespace SelfPatches {
 
@@ -28,7 +27,6 @@ void SetMainImage(std::string_view name, VAddr image_base, u64 image_size);
 static constexpr u64 TrampolineSize = 8_MB;
 
 bool UseStaticPatching();
-KernelError ReserveTrampoline(VAddr relocbase, u64 mapsize, VmMap& vm_map);
 KernelError RegisterPatchModule(VAddr image_base, u64 mapsize, AddressSpace& address_space);
 void UnregisterPatchModule(VAddr image_base);
 void TrackExecutableSegment(VAddr segment_addr, u64 segment_size,

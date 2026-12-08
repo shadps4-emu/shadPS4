@@ -5,6 +5,7 @@
 #include "common/elf_info.h"
 #include "common/singleton.h"
 #include "core/emulator_settings.h"
+#include "core/kernel/dynlib.h"
 #include "core/libraries/ajm/ajm.h"
 #include "core/libraries/app_content/app_content.h"
 #include "core/libraries/audio/audioin.h"
@@ -16,11 +17,13 @@
 #include "core/libraries/camera/camera.h"
 #include "core/libraries/companion/companion_httpd.h"
 #include "core/libraries/companion/companion_util.h"
+#include "core/libraries/composite/composite.h"
 #include "core/libraries/content_export/content_export.h"
 #include "core/libraries/disc_map/disc_map.h"
 #include "core/libraries/fiber/fiber.h"
 #include "core/libraries/font/font.h"
 #include "core/libraries/font/fontft.h"
+#include "core/libraries/fs_internal_for_vsh/fs_internal_for_vsh.h"
 #include "core/libraries/game_custom_data_dialog/game_custom_data_dialog.h"
 #include "core/libraries/game_live_streaming/gamelivestreaming.h"
 #include "core/libraries/gnmdriver/gnmdriver.h"
@@ -114,11 +117,26 @@ static void RegisterAudio3d(HleModuleDefinition& module) {
     }
 }
 
+static std::filesystem::path GetGameSpecificModulesPath() {
+    const auto* proc = Core::TryCurProc();
+    const std::string_view serial = (proc != nullptr && !proc->cusa_name.empty())
+                                        ? std::string_view{proc->cusa_name}
+                                        : Common::ElfInfo::Instance().GameSerial();
+    const auto& sys_module_path = EmulatorSettings.GetSysModulesDir();
+    return sys_module_path / (serial.empty() ? std::string_view("no_serial") : serial);
+}
+
+bool IsCompositeHleEnabled() {
+    return !std::filesystem::exists(GetGameSpecificModulesPath() / "libSceComposite.sprx");
+}
+
 static constexpr HleSysModule HLE_LIBRARIES[] = {
     {"libkernel.sprx", Libraries::Kernel::RegisterLib},
+    {"libSceDipsw.sprx", Libraries::Kernel::RegisterDipsw},
     {"libSceLibcInternal.sprx", Libraries::LibcInternal::RegisterLib},
     {"libSceGnmDriver.sprx", Libraries::GnmDriver::RegisterLib},
     {"libSceVideoOut.sprx", Libraries::VideoOut::RegisterLib},
+    {"libSceComposite.sprx", Libraries::Composite::RegisterLib},
     {"libSceUserService.sprx", Libraries::UserService::RegisterLib},
     {"libSceSystemService.sprx", Libraries::SystemService::RegisterLib},
     {"libScePad.sprx", Libraries::Pad::RegisterLib},
@@ -182,6 +200,7 @@ static constexpr HleSysModule HLE_LIBRARIES[] = {
     {"libSceHmd.sprx", Libraries::Hmd::RegisterLib},
     {"libSceHmdSetupDialog.sprx", Libraries::HmdSetupDialog::RegisterLib},
     {"libSceDiscMap.sprx", Libraries::DiscMap::RegisterLib},
+    {"libSceFsInternalForVsh.sprx", Libraries::FsInternalForVsh::RegisterLib},
     {"ulobjmgr.sprx", Libraries::Ulobjmgr::RegisterLib},
     {"libSceSigninDialog.sprx", Libraries::SigninDialog::RegisterLib},
     {"libSceCamera.sprx", Libraries::Camera::RegisterLib},
@@ -239,17 +258,75 @@ static constexpr HleSysModule ALLOWED_LLE_MODULES[] = {
     {"libSceMoveTracker.sprx", nullptr},
     {"libSceSystemGesture.sprx", &Libraries::SystemGesture::RegisterLib},
     {"libSceXml.sprx", nullptr},
+    {"libSceIpmi.sprx", nullptr},
+    {"libSceMbus.sprx", nullptr},
+    {"libSceRegMgr.sprx", nullptr},
+    {"libScePsm.sprx", nullptr},
+    {"libSceSysCore.sprx", &Libraries::Kernel::RegisterSysCore},
+    {"libSceGifParser.sprx", nullptr},
+    {"libScePngParser.sprx", nullptr},
+    {"libSceJpegParser.sprx", nullptr},
+    {"libSceGvMp4Parser.sprx", nullptr},
+    {"libSceCdlgUtilServer.sprx", nullptr},
+    {"libSceAbstractStorage.sprx", nullptr},
+    {"libSceAbstractLocal.sprx", nullptr},
+    {"libSceAbstractFacebook.sprx", nullptr},
+    {"libSceAbstractYoutube.sprx", nullptr},
+    {"libSceAbstractTwitter.sprx", nullptr},
+    {"libSceAbstractDailymotion.sprx", nullptr},
+    {"libSceImageUtil.sprx", nullptr},
+    {"libSceVisionManager.sprx", nullptr},
+    {"libSceMetadataReaderWriter.sprx", nullptr},
+    {"libSceAsyncStorageInternal.sprx", nullptr},
+    {"libScePigletv2VSH.sprx", nullptr},
+    {"libSceGLSlimClientVSH.sprx", nullptr},
+    {"libSceAppInstUtil.sprx", nullptr},
+    {"libSceBgft.sprx", nullptr},
+    {"libSceNKWeb.sprx", nullptr},
+    {"libScePsmUtil.sprx", nullptr},
+    {"libmono-btls-shared.sprx", nullptr},
+    {"libmonosgen-2.0.sprx", nullptr},
+    {"libmono-profiler-log.sprx", nullptr},
 };
 
-static const HleSysModule* FindAllowedLleModule(std::string_view module_name) {
-    const auto it = std::ranges::find_if(ALLOWED_LLE_MODULES, [&](const HleSysModule& module) {
-        return module_name == module.module_name;
-    });
-    return it == std::end(ALLOWED_LLE_MODULES) ? nullptr : it;
+template <size_t N>
+static const HleSysModule* FindSysModuleByName(const HleSysModule (&table)[N],
+                                               std::string_view module_name) {
+    auto normalize = [](std::string_view name) -> std::string_view {
+        for (const std::string_view ext : {".sprx", ".prx"}) {
+            if (name.ends_with(ext)) {
+                name.remove_suffix(ext.size());
+                break;
+            }
+        }
+        return name;
+    };
+    const std::string_view req_stem = normalize(module_name);
+    auto match = [&](std::string_view target_stem) -> const HleSysModule* {
+        const auto it = std::ranges::find_if(table, [&](const HleSysModule& module) {
+            return normalize(module.module_name) == target_stem;
+        });
+        return it == std::end(table) ? nullptr : it;
+    };
+    if (const auto* exact = match(req_stem)) {
+        return exact;
+    }
+    for (const std::string_view suffix : {"ForNeoMode", "ForNeo", "_padebug", "_debug"}) {
+        if (req_stem.ends_with(suffix)) {
+            if (const auto* base = match(req_stem.substr(0, req_stem.size() - suffix.size()))) {
+                return base;
+            }
+        }
+    }
+    return nullptr;
+}
+
+bool IsHleLibraryModule(std::string_view module_name) {
+    return FindSysModuleByName(HLE_LIBRARIES, module_name) != nullptr;
 }
 
 bool IsSystemModuleLleAllowed(std::string_view module_name) {
-    return FindAllowedLleModule(module_name) != nullptr;
+    return FindSysModuleByName(ALLOWED_LLE_MODULES, module_name) != nullptr;
 }
 
 const HleModuleDefinition* FindOrRegisterHleModule(HleModuleRegistry& hle_modules,
@@ -257,7 +334,7 @@ const HleModuleDefinition* FindOrRegisterHleModule(HleModuleRegistry& hle_module
     if (const auto* definition = hle_modules.FindModule(module_name)) {
         return definition;
     }
-    if (const auto* lle_entry = FindAllowedLleModule(module_name);
+    if (const auto* lle_entry = FindSysModuleByName(ALLOWED_LLE_MODULES, module_name);
         lle_entry && lle_entry->callback) {
         auto name = lle_entry->module_name;
         if (name.ends_with(".sprx")) {
@@ -272,11 +349,20 @@ void InitHLELibs(HleModuleRegistry& hle_modules) {
     Core::InitializeGuestClock();
     LOG_INFO(Lib_Kernel, "Initializing HLE libraries");
 
-    auto* game_info = Common::Singleton<Common::ElfInfo>::Instance();
-    const auto& sys_module_path = EmulatorSettings.GetSysModulesDir();
-    const auto& game_specific_modules_path =
-        sys_module_path /
-        (game_info->GameSerial().empty() ? std::string_view("no_serial") : game_info->GameSerial());
+    const auto game_specific_modules_path = GetGameSpecificModulesPath();
+    auto& primary_hle = Core::PrimaryProc().hle_modules;
+    if (&hle_modules != &primary_hle && !primary_hle.IsEmpty()) {
+        hle_modules.CopyFrom(primary_hle, [&](std::string_view module_name) {
+            std::string filename{module_name};
+            filename += ".sprx";
+            if (std::filesystem::exists(game_specific_modules_path / filename)) {
+                LOG_WARNING(Loader, "{} LLEd", filename);
+                return false;
+            }
+            return true;
+        });
+        return;
+    }
 
     for (const auto& lib : HLE_LIBRARIES) {
         auto filename = lib.module_name;
