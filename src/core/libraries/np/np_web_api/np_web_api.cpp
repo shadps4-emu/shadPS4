@@ -10,6 +10,8 @@
 #include "core/libraries/np/np_web_api/np_web_api.h"
 #include "core/libraries/np/np_web_api/np_web_api_internal.h"
 
+#include <array>
+#include <mutex>
 #include <fmt/format.h>
 #include <magic_enum/magic_enum.hpp>
 
@@ -652,8 +654,43 @@ s32 PS4_SYSV_ABI Func_064C4ED1EDBEB9E8() {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_0783955D4E9563DA() {
-    LOG_ERROR(Lib_NpWebApi, "(STUBBED) called");
+struct WebApiCppUserCtx {
+    const void* const* vtable;
+    s32 lib_ctx_id;
+    s32 user_ctx_id;
+};
+
+struct WebApiCppFeedClient {
+    const void* const* vtable;
+    void* allocator;
+    void* user_ctx;
+};
+
+static void PS4_SYSV_ABI WebApiCppUserCtxDtor(WebApiCppUserCtx* self) {
+    if (self != nullptr && self->user_ctx_id != -1) {
+        sceNpWebApiDeleteContext(self->user_ctx_id);
+        self->user_ctx_id = -1;
+    }
+}
+
+static void PS4_SYSV_ABI WebApiCppNoopDtor(void*) {}
+
+static const std::array<const void*, 2> g_webapi_user_ctx_vtable = {
+    reinterpret_cast<const void*>(&WebApiCppUserCtxDtor),
+    reinterpret_cast<const void*>(&WebApiCppUserCtxDtor),
+};
+
+static const std::array<const void*, 2> g_webapi_feed_client_vtable = {
+    reinterpret_cast<const void*>(&WebApiCppNoopDtor),
+    reinterpret_cast<const void*>(&WebApiCppNoopDtor),
+};
+
+s32 PS4_SYSV_ABI Func_0783955D4E9563DA(WebApiCppFeedClient* self, void* allocator, void* user_ctx) {
+    if (self != nullptr) {
+        self->vtable = g_webapi_feed_client_vtable.data();
+        self->allocator = allocator;
+        self->user_ctx = user_ctx;
+    }
     return ORBIS_OK;
 }
 
@@ -668,8 +705,8 @@ s32 PS4_SYSV_ABI Func_1E0693A26FE0F954() {
 }
 
 s32 PS4_SYSV_ABI Func_24A9B5F1D77000CF() {
-    LOG_ERROR(Lib_NpWebApi, "(STUBBED) called");
-    return ORBIS_OK;
+    LOG_DEBUG(Lib_NpWebApi, "called (offline)");
+    return ORBIS_NP_WEBAPI_ERROR_NOT_SIGNED_IN;
 }
 
 s32 PS4_SYSV_ABI Func_24AAA6F50E4C2361() {
@@ -697,8 +734,12 @@ s32 PS4_SYSV_ABI Func_3C29624704FAB9E0() {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_3F027804ED2EC11E() {
-    LOG_ERROR(Lib_NpWebApi, "(STUBBED) called");
+s32 PS4_SYSV_ABI Func_3F027804ED2EC11E(WebApiCppUserCtx* self) {
+    if (self != nullptr) {
+        self->vtable = g_webapi_user_ctx_vtable.data();
+        self->lib_ctx_id = -1;
+        self->user_ctx_id = -1;
+    }
     return ORBIS_OK;
 }
 
@@ -837,9 +878,15 @@ s32 PS4_SYSV_ABI Func_C0D490EB481EA4D0() {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_C175D392CA6D084A() {
-    LOG_ERROR(Lib_NpWebApi, "(STUBBED) called");
-    return ORBIS_OK;
+s32 PS4_SYSV_ABI Func_C175D392CA6D084A(WebApiCppUserCtx* self, s32 lib_ctx_id,
+                                       const void* np_user) {
+    if (self == nullptr || lib_ctx_id == -1 || np_user == nullptr) {
+        return static_cast<s32>(0x80559e11);
+    }
+    if (self->user_ctx_id != -1) {
+        return static_cast<s32>(0x80559e03);
+    }
+    return ORBIS_NP_WEBAPI_ERROR_NOT_SIGNED_IN;
 }
 
 s32 PS4_SYSV_ABI Func_CD0136AF165D2F2F() {
@@ -873,9 +920,12 @@ void RegisterLib(HleModuleDefinition& module) {
     RegisterNpWebApiInternalImports(module);
     module.AddLibrary("libSceNpWebApiCompat", 1, "libSceNpWebApi");
     module.AddLibrary("libSceNpWebApi", 1, "libSceNpWebApi");
-    // Drain queued push events on the game's thread during sceNpCheckCallback, so
-    // registered push-event callbacks fire on a guest thread (see DrainPushEvents).
-    Libraries::Np::NpManager::RegisterNpCallback("npwebapi_push", DrainPushEvents);
+    static std::once_flag cb_once;
+    std::call_once(cb_once, [] {
+        // Drain queued push events on the game's thread during sceNpCheckCallback, so
+        // registered push-event callbacks fire on a guest thread (see DrainPushEvents).
+        Libraries::Np::NpManager::RegisterNpCallback("npwebapi_push", DrainPushEvents);
+    });
 
     auto& lib_compat = module.AddLibrary("libSceNpWebApiCompat", 1, "libSceNpWebApi");
     lib_compat.Export<&sceNpWebApiCreateContext>("x1Y7yiYSk7c");
