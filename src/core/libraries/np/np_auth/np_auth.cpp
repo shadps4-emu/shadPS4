@@ -382,26 +382,27 @@ s32 PS4_SYSV_ABI sceNpAuthGetIdTokenV3(s32 req_id, const OrbisNpAuthGetIdTokenPa
     return GetIdToken(req_id, param, 1, token);
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
+void RegisterLib(HleModuleDefinition& module) {
     g_shadnet_enabled = EmulatorSettings.IsShadNetEnabled();
 
-    LIB_FUNCTION("6bwFkosYRQg", "libSceNpAuth", 1, "libSceNpAuth", sceNpAuthCreateRequest);
-    LIB_FUNCTION("N+mr7GjTvr8", "libSceNpAuth", 1, "libSceNpAuth", sceNpAuthCreateAsyncRequest);
-    LIB_FUNCTION("KxGkOrQJTqY", "libSceNpAuth", 1, "libSceNpAuth", sceNpAuthGetAuthorizationCode);
-    LIB_FUNCTION("qAUXQ9GdWp8", "libSceNpAuth", 1, "libSceNpAuth", sceNpAuthGetAuthorizationCodeA);
-    LIB_FUNCTION("KI4dHLlTNl0", "libSceNpAuth", 1, "libSceNpAuth", sceNpAuthGetAuthorizationCodeV3);
-    LIB_FUNCTION("uaB-LoJqHis", "libSceNpAuth", 1, "libSceNpAuth", sceNpAuthGetIdToken);
-    LIB_FUNCTION("CocbHVIKPE8", "libSceNpAuth", 1, "libSceNpAuth", sceNpAuthGetIdTokenA);
-    LIB_FUNCTION("RdsFVsgSpZY", "libSceNpAuth", 1, "libSceNpAuth", sceNpAuthGetIdTokenV3);
-    LIB_FUNCTION("PM3IZCw-7m0", "libSceNpAuth", 1, "libSceNpAuth", sceNpAuthSetTimeout);
-    LIB_FUNCTION("cE7wIsqXdZ8", "libSceNpAuth", 1, "libSceNpAuth", sceNpAuthAbortRequest);
-    LIB_FUNCTION("SK-S7daqJSE", "libSceNpAuth", 1, "libSceNpAuth", sceNpAuthWaitAsync);
-    LIB_FUNCTION("gjSyfzSsDcE", "libSceNpAuth", 1, "libSceNpAuth", sceNpAuthPollAsync);
-    LIB_FUNCTION("H8wG9Bk-nPc", "libSceNpAuth", 1, "libSceNpAuth", sceNpAuthDeleteRequest);
+    auto& lib = module.AddLibrary("libSceNpAuth", 1, "libSceNpAuth");
+    lib.Export<&sceNpAuthCreateRequest>("6bwFkosYRQg");
+    lib.Export<&sceNpAuthCreateAsyncRequest>("N+mr7GjTvr8");
+    lib.Export<&sceNpAuthGetAuthorizationCode>("KxGkOrQJTqY");
+    lib.Export<&sceNpAuthGetAuthorizationCodeA>("qAUXQ9GdWp8");
+    lib.Export<&sceNpAuthGetAuthorizationCodeV3>("KI4dHLlTNl0");
+    lib.Export<&sceNpAuthGetIdToken>("uaB-LoJqHis");
+    lib.Export<&sceNpAuthGetIdTokenA>("CocbHVIKPE8");
+    lib.Export<&sceNpAuthGetIdTokenV3>("RdsFVsgSpZY");
+    lib.Export<&sceNpAuthSetTimeout>("PM3IZCw-7m0");
+    lib.Export<&sceNpAuthAbortRequest>("cE7wIsqXdZ8");
+    lib.Export<&sceNpAuthWaitAsync>("SK-S7daqJSE");
+    lib.Export<&sceNpAuthPollAsync>("gjSyfzSsDcE");
+    lib.Export<&sceNpAuthDeleteRequest>("H8wG9Bk-nPc");
 
-    LIB_FUNCTION("KxGkOrQJTqY", "libSceNpAuthCompat", 1, "libSceNpAuth",
-                 sceNpAuthGetAuthorizationCode);
-    LIB_FUNCTION("uaB-LoJqHis", "libSceNpAuthCompat", 1, "libSceNpAuth", sceNpAuthGetIdToken);
+    auto& lib_compat = module.AddLibrary("libSceNpAuthCompat", 1, "libSceNpAuth");
+    lib_compat.Export<&sceNpAuthGetAuthorizationCode>("KxGkOrQJTqY");
+    lib_compat.Export<&sceNpAuthGetIdToken>("uaB-LoJqHis");
 };
 
 } // namespace Libraries::Np::NpAuth

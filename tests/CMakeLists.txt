@@ -49,6 +49,8 @@ set(SETTINGS_TEST_SOURCES
 set(NGS2_TEST_SOURCES
     # Under test
     ${CMAKE_SOURCE_DIR}/src/core/libraries/ngs2/ngs2_impl.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/libraries/ngs2/ngs2_mastering.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/libraries/ngs2/ngs2_sampler.cpp
 
     # Minimal common and kernel support
     ${CMAKE_SOURCE_DIR}/src/core/emulator_settings.cpp
@@ -88,6 +90,7 @@ set(GCN_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/src/shader_recompiler/backend/spirv/emit_spirv_image.cpp
     ${CMAKE_SOURCE_DIR}/src/shader_recompiler/backend/spirv/emit_spirv_integer.cpp
     ${CMAKE_SOURCE_DIR}/src/shader_recompiler/backend/spirv/emit_spirv_logical.cpp
+    ${CMAKE_SOURCE_DIR}/src/shader_recompiler/backend/spirv/emit_spirv_ordered_count.cpp
     ${CMAKE_SOURCE_DIR}/src/shader_recompiler/backend/spirv/emit_spirv_select.cpp
     ${CMAKE_SOURCE_DIR}/src/shader_recompiler/backend/spirv/emit_spirv_shared_memory.cpp
     ${CMAKE_SOURCE_DIR}/src/shader_recompiler/backend/spirv/emit_spirv_special.cpp
@@ -204,6 +207,7 @@ target_link_libraries(shadps4_gcn_test PRIVATE
     nlohmann_json::nlohmann_json
     magic_enum::magic_enum
     toml11::toml11
+    tsl::robin_map
     Boost::headers
     Vulkan::Headers
     sirit
@@ -280,7 +284,6 @@ set(HTTP_TEST_SOURCES
     stubs/common_stub.cpp
     stubs/scm_rev_stub.cpp
     stubs/sdl_stub.cpp
-    stubs/loader_stub.cpp
     stubs/core_stub.cpp
     stubs/signals_stub.cpp
     stubs/file_sys_stub.cpp
@@ -469,7 +472,6 @@ set(NET_LIB_TEST_SOURCES
     stubs/common_stub.cpp
     stubs/scm_rev_stub.cpp
     stubs/sdl_stub.cpp
-    stubs/loader_stub.cpp
     stubs/core_stub.cpp
     stubs/signals_stub.cpp
     stubs/file_sys_stub.cpp

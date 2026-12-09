@@ -7,8 +7,8 @@
 #include "common/types.h"
 #include "core/libraries/system/userservice.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Move {
@@ -57,5 +57,5 @@ struct OrbisMoveData {
     float temperature;
 };
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Move

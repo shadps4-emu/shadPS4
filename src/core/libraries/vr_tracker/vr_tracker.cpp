@@ -2,15 +2,22 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/logging/log.h"
+#include "core/kernel/kernel.h"
 #include "core/libraries/error_codes.h"
+#include "core/libraries/kernel/memory.h"
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/vr_tracker/vr_tracker.h"
 #include "core/libraries/vr_tracker/vr_tracker_error.h"
-#include "core/memory.h"
 #include "video_core/amdgpu/liverpool.h"
 
 namespace Libraries::VrTracker {
+
+struct LibkernelImports {
+    Symbol<&Kernel::sceKernelGetProcessTime, "4J2sUJmuHZQ"> sceKernelGetProcessTime;
+};
+
+static const LibkernelImports* g_libkernel{};
 
 static bool g_library_initialized = false;
 
@@ -111,8 +118,9 @@ s32 PS4_SYSV_ABI sceVrTrackerInit(const OrbisVrTrackerInitParam* param) {
     // The memory type for the whole range should be the same here,
     // so the memory should be contained in one VMA.
     VAddr addr_to_check = std::bit_cast<VAddr>(param->direct_memory_garlic);
-    s32 result = memory->VirtualQuery(addr_to_check, 0, &info);
-    ASSERT_MSG(result == 0 && info.end - addr_to_check >= param->direct_memory_garlic_size,
+    Core::KernelError result = memory->VirtualQuery(addr_to_check, 0, &info);
+    ASSERT_MSG(result == Core::KernelError::Ok &&
+                   info.end - addr_to_check >= param->direct_memory_garlic_size,
                "Insufficient garlic memory provided");
 
     g_garlic_memory_pointer = param->direct_memory_garlic;
@@ -120,7 +128,8 @@ s32 PS4_SYSV_ABI sceVrTrackerInit(const OrbisVrTrackerInitParam* param) {
 
     addr_to_check = std::bit_cast<VAddr>(param->direct_memory_onion);
     result = memory->VirtualQuery(addr_to_check, 0, &info);
-    ASSERT_MSG(result == 0 && info.end - addr_to_check >= param->direct_memory_onion_size,
+    ASSERT_MSG(result == Core::KernelError::Ok &&
+                   info.end - addr_to_check >= param->direct_memory_onion_size,
                "Insufficient onion memory provided");
 
     g_onion_memory_pointer = param->direct_memory_onion;
@@ -128,7 +137,8 @@ s32 PS4_SYSV_ABI sceVrTrackerInit(const OrbisVrTrackerInitParam* param) {
 
     addr_to_check = std::bit_cast<VAddr>(param->work_memory);
     result = memory->VirtualQuery(addr_to_check, 0, &info);
-    ASSERT_MSG(result == 0 && info.end - addr_to_check >= param->work_memory_size,
+    ASSERT_MSG(result == Core::KernelError::Ok &&
+                   info.end - addr_to_check >= param->work_memory_size,
                "Insufficient work memory provided");
 
     g_work_memory_pointer = param->work_memory;
@@ -227,7 +237,7 @@ s32 PS4_SYSV_ABI sceVrTrackerGetTime(u64* time) {
     if (time == nullptr) {
         return ORBIS_VR_TRACKER_ERROR_ARGUMENT_INVALID;
     }
-    *time = Libraries::Kernel::sceKernelGetProcessTime();
+    *time = g_libkernel->sceKernelGetProcessTime();
     return ORBIS_OK;
 }
 
@@ -381,7 +391,7 @@ s32 PS4_SYSV_ABI Func_9A6CDB2103664F8A() {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI Func_B4D26B7D8B18DF06() {
+s32 PS4_SYSV_ABI sceVrTrackerRegisterDeviceFor4thDS4() {
     LOG_ERROR(Lib_VrTracker, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -475,71 +485,59 @@ s32 PS4_SYSV_ABI sceVrTrackerTerm() {
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("24kDA+A0Ox0", "libSceVrTrackerFourDeviceAllowed", 1, "libSceVrTracker",
-                 sceVrTrackerRegisterDevice2);
-    LIB_FUNCTION("5IFOAYv-62g", "libSceVrTracker", 1, "libSceVrTracker", sceVrTrackerCpuProcess);
-    LIB_FUNCTION("zvyKP0Z3UvU", "libSceVrTracker", 1, "libSceVrTracker",
-                 sceVrTrackerGetPlayAreaWarningInfo);
-    LIB_FUNCTION("76OBvrrQXUc", "libSceVrTracker", 1, "libSceVrTracker", sceVrTrackerGetResult);
-    LIB_FUNCTION("XoeWzXlrnMw", "libSceVrTracker", 1, "libSceVrTracker", sceVrTrackerGetTime);
-    LIB_FUNCTION("TVegDMLaBB8", "libSceVrTracker", 1, "libSceVrTracker", sceVrTrackerGpuSubmit);
-    LIB_FUNCTION("gkGuO9dd57M", "libSceVrTracker", 1, "libSceVrTracker", sceVrTrackerGpuWait);
-    LIB_FUNCTION("ARhgpXvwoR0", "libSceVrTracker", 1, "libSceVrTracker",
-                 sceVrTrackerGpuWaitAndCpuProcess);
-    LIB_FUNCTION("QkRl7pART9M", "libSceVrTracker", 1, "libSceVrTracker", sceVrTrackerInit);
-    LIB_FUNCTION("VItTwN8DmS8", "libSceVrTracker", 1, "libSceVrTracker",
-                 sceVrTrackerNotifyEndOfCpuProcess);
-    LIB_FUNCTION("K7yhYrsIBPc", "libSceVrTracker", 1, "libSceVrTracker", sceVrTrackerQueryMemory);
-    LIB_FUNCTION("EUCaQtXXYNI", "libSceVrTracker", 1, "libSceVrTracker", sceVrTrackerRecalibrate);
-    LIB_FUNCTION("sIh8GwcevaQ", "libSceVrTracker", 1, "libSceVrTracker",
-                 sceVrTrackerRegisterDevice);
-    LIB_FUNCTION("ufexf4aNiwg", "libSceVrTracker", 1, "libSceVrTracker",
-                 sceVrTrackerRegisterDeviceInternal);
-    LIB_FUNCTION("CtWUbFgmq+I", "libSceVrTracker", 1, "libSceVrTracker", sceVrTrackerResetAll);
-    LIB_FUNCTION("E0P0sN-wy+4", "libSceVrTracker", 1, "libSceVrTracker",
-                 sceVrTrackerResetOrientationRelative);
-    LIB_FUNCTION("bDGZVTwwZ1A", "libSceVrTracker", 1, "libSceVrTracker",
-                 sceVrTrackerSaveInternalBuffers);
-    LIB_FUNCTION("qBjnR0HtMYI", "libSceVrTracker", 1, "libSceVrTracker",
-                 sceVrTrackerSetDurationUntilStatusNotTracking);
-    LIB_FUNCTION("NhPkY3V8E+8", "libSceVrTracker", 1, "libSceVrTracker",
-                 sceVrTrackerSetExtendedMode);
-    LIB_FUNCTION("vpsLLotiSUg", "libSceVrTracker", 1, "libSceVrTracker",
-                 sceVrTrackerSetLEDBrightness);
-    LIB_FUNCTION("lgWSHQ8p4i4", "libSceVrTracker", 1, "libSceVrTracker",
-                 sceVrTrackerSetRestingMode);
-    LIB_FUNCTION("IBv4P3q1pQ0", "libSceVrTracker", 1, "libSceVrTracker", sceVrTrackerTerm);
-    LIB_FUNCTION("Q8skQqEwn5c", "libSceVrTracker", 1, "libSceVrTracker",
-                 sceVrTrackerUnregisterDevice);
-    LIB_FUNCTION("9fvHMUbsom4", "libSceVrTracker", 1, "libSceVrTracker",
-                 sceVrTrackerUpdateMotionSensorData);
-    LIB_FUNCTION("D6TJSfjTAk4", "libSceVrTracker", 1, "libSceVrTracker", Func_0FA4C949F8D3024E);
-    LIB_FUNCTION("KFxq-AnEL34", "libSceVrTracker", 1, "libSceVrTracker", Func_285C6AFC09C42F7E);
-    LIB_FUNCTION("mmzbIQNmT4o", "libSceVrTracker", 1, "libSceVrTracker", Func_9A6CDB2103664F8A);
-    LIB_FUNCTION("tNJrfYsY3wY", "libSceVrTracker", 1, "libSceVrTracker", Func_B4D26B7D8B18DF06);
-    LIB_FUNCTION("jGqEkPy0iLU", "libSceVrTrackerDeviceRejection", 1, "libSceVrTracker",
-                 sceVrTrackerSetDeviceRejection);
-    LIB_FUNCTION("ERmwvjmfN+c", "libSceVrTrackerGpuTest", 1, "libSceVrTracker",
-                 Func_1119B0BE399F37E7);
-    LIB_FUNCTION("SSi0OBa8RA0", "libSceVrTrackerGpuTest", 1, "libSceVrTracker",
-                 Func_4928B43816BC440D);
-    LIB_FUNCTION("hj7zLvyw+pw", "libSceVrTrackerGpuTest", 1, "libSceVrTracker",
-                 Func_863EF32EFCB0FA9C);
-    LIB_FUNCTION("5ucmy8hcSPk", "libSceVrTrackerGpuTest", 1, "libSceVrTracker",
-                 Func_E6E726CBC85C48F9);
-    LIB_FUNCTION("9kB+RsZt84M", "libSceVrTrackerGpuTest", 1, "libSceVrTracker",
-                 Func_F6407E46C66DF383);
-    LIB_FUNCTION("sBkAqyF5Gns", "libSceVrTrackerLiveCapture", 1, "libSceVrTracker",
-                 sceVrTrackerCpuPopMarker);
-    LIB_FUNCTION("rvCywCbc7Pk", "libSceVrTrackerLiveCapture", 1, "libSceVrTracker",
-                 sceVrTrackerCpuPushMarker);
-    LIB_FUNCTION("lm6T1Ur6JRk", "libSceVrTrackerLiveCapture", 1, "libSceVrTracker",
-                 sceVrTrackerGetLiveCaptureId);
-    LIB_FUNCTION("qa1+CeXKDPc", "libSceVrTrackerLiveCapture", 1, "libSceVrTracker",
-                 sceVrTrackerStartLiveCapture);
-    LIB_FUNCTION("3YCwwpHkHIg", "libSceVrTrackerLiveCapture", 1, "libSceVrTracker",
-                 sceVrTrackerStopLiveCapture);
+void RegisterLib(HleModuleDefinition& module) {
+    g_libkernel = &module.AddImports<LibkernelImports>("libkernel", "libkernel", 1);
+
+    auto& lib_fourdeviceallowed =
+        module.AddLibrary("libSceVrTrackerFourDeviceAllowed", 1, "libSceVrTracker");
+    lib_fourdeviceallowed.Export<&sceVrTrackerRegisterDevice2>("24kDA+A0Ox0");
+
+    auto& lib = module.AddLibrary("libSceVrTracker", 1, "libSceVrTracker");
+    lib.Export<&sceVrTrackerCpuProcess>("5IFOAYv-62g");
+    lib.Export<&sceVrTrackerGetPlayAreaWarningInfo>("zvyKP0Z3UvU");
+    lib.Export<&sceVrTrackerGetResult>("76OBvrrQXUc");
+    lib.Export<&sceVrTrackerGetTime>("XoeWzXlrnMw");
+    lib.Export<&sceVrTrackerGpuSubmit>("TVegDMLaBB8");
+    lib.Export<&sceVrTrackerGpuWait>("gkGuO9dd57M");
+    lib.Export<&sceVrTrackerGpuWaitAndCpuProcess>("ARhgpXvwoR0");
+    lib.Export<&sceVrTrackerInit>("QkRl7pART9M");
+    lib.Export<&sceVrTrackerNotifyEndOfCpuProcess>("VItTwN8DmS8");
+    lib.Export<&sceVrTrackerQueryMemory>("K7yhYrsIBPc");
+    lib.Export<&sceVrTrackerRecalibrate>("EUCaQtXXYNI");
+    lib.Export<&sceVrTrackerRegisterDevice>("sIh8GwcevaQ");
+    lib.Export<&sceVrTrackerRegisterDeviceInternal>("ufexf4aNiwg");
+    lib.Export<&sceVrTrackerResetAll>("CtWUbFgmq+I");
+    lib.Export<&sceVrTrackerResetOrientationRelative>("E0P0sN-wy+4");
+    lib.Export<&sceVrTrackerSaveInternalBuffers>("bDGZVTwwZ1A");
+    lib.Export<&sceVrTrackerSetDurationUntilStatusNotTracking>("qBjnR0HtMYI");
+    lib.Export<&sceVrTrackerSetExtendedMode>("NhPkY3V8E+8");
+    lib.Export<&sceVrTrackerSetLEDBrightness>("vpsLLotiSUg");
+    lib.Export<&sceVrTrackerSetRestingMode>("lgWSHQ8p4i4");
+    lib.Export<&sceVrTrackerTerm>("IBv4P3q1pQ0");
+    lib.Export<&sceVrTrackerUnregisterDevice>("Q8skQqEwn5c");
+    lib.Export<&sceVrTrackerUpdateMotionSensorData>("9fvHMUbsom4");
+    lib.Export<&Func_0FA4C949F8D3024E>("D6TJSfjTAk4");
+    lib.Export<&Func_285C6AFC09C42F7E>("KFxq-AnEL34");
+    lib.Export<&Func_9A6CDB2103664F8A>("mmzbIQNmT4o");
+    lib.Export<&sceVrTrackerRegisterDeviceFor4thDS4>("tNJrfYsY3wY");
+
+    auto& lib_devicerejection =
+        module.AddLibrary("libSceVrTrackerDeviceRejection", 1, "libSceVrTracker");
+    lib_devicerejection.Export<&sceVrTrackerSetDeviceRejection>("jGqEkPy0iLU");
+
+    auto& lib_gputest = module.AddLibrary("libSceVrTrackerGpuTest", 1, "libSceVrTracker");
+    lib_gputest.Export<&Func_1119B0BE399F37E7>("ERmwvjmfN+c");
+    lib_gputest.Export<&Func_4928B43816BC440D>("SSi0OBa8RA0");
+    lib_gputest.Export<&Func_863EF32EFCB0FA9C>("hj7zLvyw+pw");
+    lib_gputest.Export<&Func_E6E726CBC85C48F9>("5ucmy8hcSPk");
+    lib_gputest.Export<&Func_F6407E46C66DF383>("9kB+RsZt84M");
+
+    auto& lib_livecapture = module.AddLibrary("libSceVrTrackerLiveCapture", 1, "libSceVrTracker");
+    lib_livecapture.Export<&sceVrTrackerCpuPopMarker>("sBkAqyF5Gns");
+    lib_livecapture.Export<&sceVrTrackerCpuPushMarker>("rvCywCbc7Pk");
+    lib_livecapture.Export<&sceVrTrackerGetLiveCaptureId>("lm6T1Ur6JRk");
+    lib_livecapture.Export<&sceVrTrackerStartLiveCapture>("qa1+CeXKDPc");
+    lib_livecapture.Export<&sceVrTrackerStopLiveCapture>("3YCwwpHkHIg");
 };
 
 } // namespace Libraries::VrTracker

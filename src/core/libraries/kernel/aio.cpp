@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <thread>
 
 #include "aio.h"
@@ -91,69 +92,65 @@ s32 PS4_SYSV_ABI sceKernelAioCancelRequests(OrbisKernelAioSubmitId id[], s32 num
     return 0;
 }
 
-s32 PS4_SYSV_ABI sceKernelAioWaitRequest(OrbisKernelAioSubmitId id, s32* state, u32* usec) {
+static s32 WaitAioRequestsImpl(const OrbisKernelAioSubmitId* id, s32 num, s32* state, u32 mode,
+                               const u32* usec) {
     if (state == nullptr) {
         return ORBIS_KERNEL_ERROR_EFAULT;
     }
-    u32 timer = 0;
-
-    s32 timeout = 0;
-
-    while (id_state[id] == ORBIS_KERNEL_AIO_STATE_PROCESSING) {
-        sceKernelUsleep(10);
-
-        timer += 10;
-        if (*usec) {
-            if (timer > *usec) {
-                timeout = 1;
-                break;
-            }
+    if (id_state == nullptr) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+    for (s32 i = 0; i < num; i++) {
+        if (id[i] < 0 || id[i] >= ORBIS_KERNEL_AIO_MAX_QUEUES) {
+            return ORBIS_KERNEL_ERROR_EINVAL;
         }
     }
 
-    *state = id_state[id];
+    const auto is_done = [mode](OrbisKernelAioSubmitId req_id) {
+        const s32 st = id_state[req_id];
+        if (mode == 2) {
+            return st == ORBIS_KERNEL_AIO_STATE_COMPLETED || st == ORBIS_KERNEL_AIO_STATE_ABORTED;
+        }
+        return st != ORBIS_KERNEL_AIO_STATE_PROCESSING;
+    };
 
-    if (timeout)
-        return ORBIS_KERNEL_ERROR_ETIMEDOUT;
-    return 0;
+    u64 timer = 0;
+    bool timed_out = false;
+    while (true) {
+        const bool done =
+            (mode == 2) ? std::any_of(id, id + num, is_done) : std::all_of(id, id + num, is_done);
+        if (done) {
+            break;
+        }
+        if (usec != nullptr && timer >= *usec) {
+            timed_out = true;
+            break;
+        }
+        sceKernelUsleep(10);
+        timer += 10;
+    }
+
+    for (s32 i = 0; i < num; i++) {
+        state[i] = id_state[id[i]];
+    }
+
+    return timed_out ? ORBIS_KERNEL_ERROR_ETIMEDOUT : 0;
+}
+
+s32 PS4_SYSV_ABI sceKernelAioWaitRequest(OrbisKernelAioSubmitId id, s32* state, u32* usec) {
+    return WaitAioRequestsImpl(&id, 1, state, 1, usec);
 }
 
 s32 PS4_SYSV_ABI sceKernelAioWaitRequests(OrbisKernelAioSubmitId id[], s32 num, s32 state[],
                                           u32 mode, u32* usec) {
-    if (state == nullptr) {
+    if (num < 1 || num > 128 || (mode != 1 && mode != 2)) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+    if (id == nullptr) {
         return ORBIS_KERNEL_ERROR_EFAULT;
     }
-    u32 timer = 0;
-    s32 timeout = 0;
-    s32 completion = 0;
 
-    for (s32 i = 0; i < num; i++) {
-        if (!completion && !timeout) {
-            while (id_state[id[i]] == ORBIS_KERNEL_AIO_STATE_PROCESSING) {
-                sceKernelUsleep(10);
-                timer += 10;
-
-                if (*usec) {
-                    if (timer > *usec) {
-                        timeout = 1;
-                        break;
-                    }
-                }
-            }
-        }
-
-        if (mode == 0x02) {
-            if (id_state[id[i]] == ORBIS_KERNEL_AIO_STATE_COMPLETED)
-                completion = 1;
-        }
-
-        state[i] = id_state[id[i]];
-    }
-
-    if (timeout)
-        return ORBIS_KERNEL_ERROR_ETIMEDOUT;
-
-    return 0;
+    return WaitAioRequestsImpl(id, num, state, mode, usec);
 }
 
 s32 PS4_SYSV_ABI sceKernelAioSubmitReadCommands(OrbisKernelAioRWRequest req[], s32 size, s32 prio,
@@ -311,28 +308,28 @@ s32 PS4_SYSV_ABI sceKernelAioInitializeParam() {
     return ORBIS_OK;
 }
 
-void RegisterAio(Core::Loader::SymbolsResolver* sym) {
+void RegisterAio(HleModuleDefinition& module) {
+    module.AddLibrary("libkernel", 1, "libkernel");
     id_index = 1;
     id_state = reinterpret_cast<s32*>(malloc(sizeof(s32) * ORBIS_KERNEL_AIO_MAX_QUEUES));
     memset(id_state, 0, sizeof(s32) * ORBIS_KERNEL_AIO_MAX_QUEUES);
 
-    LIB_FUNCTION("fR521KIGgb8", "libkernel", 1, "libkernel", sceKernelAioCancelRequest);
-    LIB_FUNCTION("3Lca1XBrQdY", "libkernel", 1, "libkernel", sceKernelAioCancelRequests);
-    LIB_FUNCTION("5TgME6AYty4", "libkernel", 1, "libkernel", sceKernelAioDeleteRequest);
-    LIB_FUNCTION("Ft3EtsZzAoY", "libkernel", 1, "libkernel", sceKernelAioDeleteRequests);
-    LIB_FUNCTION("vYU8P9Td2Zo", "libkernel", 1, "libkernel", sceKernelAioInitializeImpl);
-    LIB_FUNCTION("nu4a0-arQis", "libkernel", 1, "libkernel", sceKernelAioInitializeParam);
-    LIB_FUNCTION("2pOuoWoCxdk", "libkernel", 1, "libkernel", sceKernelAioPollRequest);
-    LIB_FUNCTION("o7O4z3jwKzo", "libkernel", 1, "libkernel", sceKernelAioPollRequests);
-    LIB_FUNCTION("9WK-vhNXimw", "libkernel", 1, "libkernel", sceKernelAioSetParam);
-    LIB_FUNCTION("HgX7+AORI58", "libkernel", 1, "libkernel", sceKernelAioSubmitReadCommands);
-    LIB_FUNCTION("lXT0m3P-vs4", "libkernel", 1, "libkernel",
-                 sceKernelAioSubmitReadCommandsMultiple);
-    LIB_FUNCTION("XQ8C8y+de+E", "libkernel", 1, "libkernel", sceKernelAioSubmitWriteCommands);
-    LIB_FUNCTION("xT3Cpz0yh6Y", "libkernel", 1, "libkernel",
-                 sceKernelAioSubmitWriteCommandsMultiple);
-    LIB_FUNCTION("KOF-oJbQVvc", "libkernel", 1, "libkernel", sceKernelAioWaitRequest);
-    LIB_FUNCTION("lgK+oIWkJyA", "libkernel", 1, "libkernel", sceKernelAioWaitRequests);
+    auto& lib = module.AddLibrary("libkernel", 1, "libkernel");
+    lib.Export<&sceKernelAioCancelRequest>("fR521KIGgb8");
+    lib.Export<&sceKernelAioCancelRequests>("3Lca1XBrQdY");
+    lib.Export<&sceKernelAioDeleteRequest>("5TgME6AYty4");
+    lib.Export<&sceKernelAioDeleteRequests>("Ft3EtsZzAoY");
+    lib.Export<&sceKernelAioInitializeImpl>("vYU8P9Td2Zo");
+    lib.Export<&sceKernelAioInitializeParam>("nu4a0-arQis");
+    lib.Export<&sceKernelAioPollRequest>("2pOuoWoCxdk");
+    lib.Export<&sceKernelAioPollRequests>("o7O4z3jwKzo");
+    lib.Export<&sceKernelAioSetParam>("9WK-vhNXimw");
+    lib.Export<&sceKernelAioSubmitReadCommands>("HgX7+AORI58");
+    lib.Export<&sceKernelAioSubmitReadCommandsMultiple>("lXT0m3P-vs4");
+    lib.Export<&sceKernelAioSubmitWriteCommands>("XQ8C8y+de+E");
+    lib.Export<&sceKernelAioSubmitWriteCommandsMultiple>("xT3Cpz0yh6Y");
+    lib.Export<&sceKernelAioWaitRequest>("KOF-oJbQVvc");
+    lib.Export<&sceKernelAioWaitRequests>("lgK+oIWkJyA");
 }
 
 } // namespace Libraries::Kernel

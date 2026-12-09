@@ -25,8 +25,10 @@
 #include "common/logging/log.h"
 #include "common/scope_exit.h"
 #include "common/singleton.h"
+#include "common/string_util.h"
 #include "core/file_sys/devices/console_device.h"
 #include "core/file_sys/devices/deci_tty_device.h"
+#include "core/file_sys/devices/dmem_device.h"
 #include "core/file_sys/devices/logger.h"
 #include "core/file_sys/devices/nop_device.h"
 #include "core/file_sys/devices/random_device.h"
@@ -37,12 +39,13 @@
 #include "core/file_sys/directories/normal_directory.h"
 #include "core/file_sys/directories/pfs_directory.h"
 #include "core/file_sys/fs.h"
+#include "core/kernel/kernel.h"
+#include "core/libraries/kernel/equeue.h"
 #include "core/libraries/kernel/file_system.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/posix_error.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/net/net_kernel.h"
-#include "core/memory.h"
 #include "kernel.h"
 
 #ifdef _WIN32
@@ -87,6 +90,7 @@ static std::map<std::string, FactoryDevice> available_device = {
     {"/dev/deci_tty7",&D::DeciTtyDevice::Create },
     {"/dev/rng",      &D::RngDevice::Create },
     {"/dev/zero",  &D::ZeroDevice::Create },
+    {"/dev/dmem1", &D::DmemDevice::Create },
     // clang-format on
 };
 
@@ -474,6 +478,8 @@ s32 PS4_SYSV_ABI close(s32 fd) {
         ReleaseFlockState(to_delete);
         if (to_delete->type == Core::FileSys::FileType::Regular) {
             to_delete->handle.reset();
+        } else if (to_delete->type == Core::FileSys::FileType::Equeue) {
+            CloseEqueue(fd);
         }
         to_delete->is_opened = false;
         delete to_delete;
@@ -899,7 +905,7 @@ s64 PS4_SYSV_ABI posix_lseek(s32 fd, s64 offset, s32 whence) {
         origin = Common::FS::SeekOrigin::End;
     } else if (whence == 3 || whence == 4) {
         // SEEK_DATA / SEEK_HOLE not supported by the backend
-        *__Error() = POSIX_EINVAL;
+        *__Error() = POSIX_ENOTTY;
         return -1;
     } else {
         // whence parameter is invalid
@@ -1160,8 +1166,13 @@ s32 PS4_SYSV_ABI posix_access(const char* path, s32 mode) {
 }
 
 s32 PS4_SYSV_ABI posix_chdir(const char* path) {
-    LOG_ERROR(Kernel_Fs, "(STUBBED) path = {}", path ? path : "null");
-    return 0;
+    if (path == nullptr) {
+        *__Error() = POSIX_EFAULT;
+        return -1;
+    }
+    LOG_DEBUG(Kernel_Fs, "path = {} denied in sandbox", path);
+    *__Error() = POSIX_EPERM;
+    return -1;
 }
 
 s32 PS4_SYSV_ABI posix_stat(const char* path, OrbisKernelStat* sb) {
@@ -1179,7 +1190,8 @@ s32 PS4_SYSV_ABI posix_stat(const char* path, OrbisKernelStat* sb) {
         return -1;
     }
     auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
-    const auto path_name = mnt->GetHostPath(path);
+    bool is_read_only = false;
+    const auto path_name = mnt->GetHostPath(path, &is_read_only);
     std::memset(sb, 0, sizeof(OrbisKernelStat));
 
     const bool is_dir = mnt->IsDirectory(path);
@@ -1236,7 +1248,7 @@ s32 PS4_SYSV_ABI posix_stat(const char* path, OrbisKernelStat* sb) {
         sb->st_blksize = 65536;
         sb->st_blocks = 128;
     } else {
-        sb->st_mode = 0000777u | 0100000u;
+        sb->st_mode = (is_read_only ? 0000555u : 0000666u) | 0100000u;
         sb->st_nlink = 1;
         Core::FileSys::FileStat fst{};
         if (!mnt->Stat(path, fst)) {
@@ -1248,7 +1260,7 @@ s32 PS4_SYSV_ABI posix_stat(const char* path, OrbisKernelStat* sb) {
             *__Error() = POSIX_EIO;
             return -1;
         }
-        sb->st_blksize = 512;
+        sb->st_blksize = is_read_only ? 65536 : 32768;
         sb->st_blocks = (sb->st_size + 511) / 512;
         // TODO incomplete
     }
@@ -1274,24 +1286,101 @@ s32 PS4_SYSV_ABI sceKernelStat(const char* path, OrbisKernelStat* sb) {
 }
 
 s32 PS4_SYSV_ABI sceKernelCheckReachability(const char* path) {
-    if (strlen(path) >= ORBIS_MAX_PATH) {
-        return ORBIS_KERNEL_ERROR_ENAMETOOLONG;
-    }
-
-    auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
-    std::string_view guest_path{path};
-    if (guest_path == "/") {
-        return ORBIS_OK;
-    }
-    for (const auto& prefix : available_device | std::views::keys) {
-        if (guest_path.starts_with(prefix)) {
-            return ORBIS_OK;
-        }
-    }
-    const auto path_name = mnt->GetHostPath(guest_path);
-    if (!mnt->Exists(guest_path)) {
+    if (path == nullptr || path[0] != '/') {
         return ORBIS_KERNEL_ERROR_ENOENT;
     }
+
+    const std::string_view view{path};
+    auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+    auto is_virtual_device_dir = [](const std::string& dir) {
+        for (const auto& prefix : available_device | std::views::keys) {
+            if (prefix.size() > dir.size() && prefix.starts_with(dir) &&
+                prefix[dir.size()] == '/') {
+                return true;
+            }
+        }
+        return false;
+    };
+    auto resolve_component = [mnt](const std::string& parent_dir, std::string_view comp,
+                                   bool require_dir, std::string& out_name) -> bool {
+        auto dir = mnt->OpenDir(parent_dir.empty() ? "/" : parent_dir);
+        if (!dir) {
+            return false;
+        }
+        const std::string lower_comp = Common::ToLower(comp);
+        u32 ci_count = 0;
+        Core::FileSys::DirEntry ci_entry{};
+        Core::FileSys::DirEntry entry{};
+        while (dir->Next(entry)) {
+            if (entry.name == comp) {
+                if (require_dir && !entry.is_directory) {
+                    return false;
+                }
+                out_name = entry.name;
+                return true;
+            }
+            if (Common::ToLower(entry.name) == lower_comp) {
+                ++ci_count;
+                if (ci_count == 1) {
+                    ci_entry = entry;
+                }
+            }
+        }
+        if (ci_count == 1 && (!require_dir || ci_entry.is_directory)) {
+            out_name = ci_entry.name;
+            return true;
+        }
+        return false;
+    };
+
+    std::string cur;
+    cur.reserve(ORBIS_MAX_PATH);
+    size_t pos = 0;
+
+    while (pos < view.size()) {
+        while (pos < view.size() && view[pos] == '/') {
+            ++pos;
+        }
+        if (pos >= view.size()) {
+            break;
+        }
+        const size_t end = view.find('/', pos);
+        const bool has_slash = (end != std::string_view::npos);
+        const std::string_view comp = view.substr(pos, has_slash ? end - pos : view.size() - pos);
+        pos = has_slash ? end + 1 : view.size();
+
+        if (comp == ".") {
+            continue;
+        }
+        if (comp == "..") {
+            const size_t slash = cur.rfind('/');
+            cur.resize(slash == std::string::npos ? 0 : slash);
+            continue;
+        }
+        if (comp.size() > 255 || cur.size() + 1 + comp.size() >= ORBIS_MAX_PATH) {
+            return ORBIS_KERNEL_ERROR_ENOENT;
+        }
+
+        std::string resolved;
+        const std::string candidate = cur + "/" + std::string(comp);
+        if (has_slash) {
+            if (is_virtual_device_dir(candidate)) {
+                cur = candidate;
+            } else if (resolve_component(cur, comp, true, resolved)) {
+                cur.push_back('/');
+                cur.append(resolved);
+            } else {
+                return ORBIS_KERNEL_ERROR_ENOENT;
+            }
+        } else {
+            if (available_device.contains(candidate) || is_virtual_device_dir(candidate) ||
+                resolve_component(cur, comp, false, resolved)) {
+                return ORBIS_OK;
+            }
+            return ORBIS_KERNEL_ERROR_ENOENT;
+        }
+    }
+
     return ORBIS_OK;
 }
 
@@ -1310,6 +1399,7 @@ s32 PS4_SYSV_ABI fstat(s32 fd, OrbisKernelStat* sb) {
     std::memset(sb, 0, sizeof(OrbisKernelStat));
 
     switch (file->type) {
+    case Core::FileSys::FileType::Blockpool:
     case Core::FileSys::FileType::Device: {
         s32 result = file->device->fstat(sb);
         if (result < 0) {
@@ -1319,9 +1409,10 @@ s32 PS4_SYSV_ABI fstat(s32 fd, OrbisKernelStat* sb) {
         return result;
     }
     case Core::FileSys::FileType::Regular: {
-        sb->st_mode = 0000777u | 0100000u;
+        const bool is_read_only = file->handle ? file->handle->IsReadOnly() : file->IsReadOnly();
+        sb->st_mode = (is_read_only ? 0000555u : 0000666u) | 0100000u;
         sb->st_nlink = 1;
-        sb->st_blksize = 512;
+        sb->st_blksize = is_read_only ? 65536 : 32768;
         Core::FileSys::FileStat fst{};
         if (file->handle) {
             file->handle->Stat(fst);
@@ -1355,8 +1446,12 @@ s32 PS4_SYSV_ABI fstat(s32 fd, OrbisKernelStat* sb) {
         return Libraries::Net::KernelFstat(fd, sb);
     }
     case Core::FileSys::FileType::Equeue: {
-        LOG_ERROR(Kernel_Fs, "(STUBBED) file type {}", magic_enum::enum_name(file->type.load()));
-        break;
+        const s32 result = FstatEqueue(fd, sb);
+        if (result < 0) {
+            ErrSceToPosix(result);
+            return -1;
+        }
+        return result;
     }
     default:
         UNREACHABLE_MSG("{}", u32(file->type.load()));
@@ -2659,141 +2754,142 @@ s32 PS4_SYSV_ABI posix_select(s32 nfds, GuestFdSet* readfds, GuestFdSet* writefd
     return ready;
 }
 
-void RegisterFileSystem(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("6c3rCVE-fTU", "libkernel", 1, "libkernel", open);
-    LIB_FUNCTION("wuCroIGjt2g", "libScePosix", 1, "libkernel", posix_open);
-    LIB_FUNCTION("wuCroIGjt2g", "libkernel", 1, "libkernel", posix_open);
-    LIB_FUNCTION("1G3lF1Gg1k8", "libkernel", 1, "libkernel", sceKernelOpen);
-    LIB_FUNCTION("NNtFaKJbPt0", "libkernel", 1, "libkernel", close);
-    LIB_FUNCTION("bY-PO6JhzhQ", "libScePosix", 1, "libkernel", posix_close);
-    LIB_FUNCTION("bY-PO6JhzhQ", "libkernel", 1, "libkernel", posix_close);
-    LIB_FUNCTION("UK2Tl2DWUns", "libkernel", 1, "libkernel", sceKernelClose);
-    LIB_FUNCTION("FxVZqBAA7ks", "libkernel", 1, "libkernel", write);
-    LIB_FUNCTION("FN4gaPmuFV8", "libScePosix", 1, "libkernel", posix_write);
-    LIB_FUNCTION("FN4gaPmuFV8", "libkernel", 1, "libkernel", posix_write);
-    LIB_FUNCTION("4wSze92BhLI", "libkernel", 1, "libkernel", sceKernelWrite);
-    LIB_FUNCTION("+WRlkKjZvag", "libkernel", 1, "libkernel", readv);
-    LIB_FUNCTION("I7ImcLds-uU", "libkernel", 1, "libkernel", readv);
-    LIB_FUNCTION("QqxBetgJH+g", "libkernel", 1, "libkernel", sceKernelReadv);
-    LIB_FUNCTION("YSHRBRLn2pI", "libkernel", 1, "libkernel", writev);
-    LIB_FUNCTION("Z2aKdxzS4KE", "libkernel", 1, "libkernel", writev);
-    LIB_FUNCTION("kAt6VDbHmro", "libkernel", 1, "libkernel", sceKernelWritev);
-    LIB_FUNCTION("Oy6IpwgtYOk", "libScePosix", 1, "libkernel", posix_lseek);
-    LIB_FUNCTION("Oy6IpwgtYOk", "libkernel", 1, "libkernel", posix_lseek);
-    LIB_FUNCTION("oib76F-12fk", "libkernel", 1, "libkernel", sceKernelLseek);
-    LIB_FUNCTION("DRuBt2pvICk", "libkernel", 1, "libkernel", read);
-    LIB_FUNCTION("AqBioC2vF3I", "libScePosix", 1, "libkernel", posix_read);
-    LIB_FUNCTION("AqBioC2vF3I", "libkernel", 1, "libkernel", posix_read);
-    LIB_FUNCTION("Cg4srZ6TKbU", "libkernel", 1, "libkernel", sceKernelRead);
-    LIB_FUNCTION("JGMio+21L4c", "libScePosix", 1, "libkernel", posix_mkdir);
-    LIB_FUNCTION("JGMio+21L4c", "libkernel", 1, "libkernel", posix_mkdir);
-    LIB_FUNCTION("1-LFLmRFxxM", "libkernel", 1, "libkernel", sceKernelMkdir);
-    LIB_FUNCTION("c7ZnT7V1B98", "libScePosix", 1, "libkernel", posix_rmdir);
-    LIB_FUNCTION("c7ZnT7V1B98", "libkernel", 1, "libkernel", posix_rmdir);
-    LIB_FUNCTION("naInUjYt3so", "libkernel", 1, "libkernel", sceKernelRmdir);
-    LIB_FUNCTION("8vE6Z6VEYyk", "libkernel_psmkit", 1, "libkernel", posix_access);
-    LIB_FUNCTION("6mMQ1MSPW-Q", "libkernel", 1, "libkernel", posix_chdir);
-    LIB_FUNCTION("6mMQ1MSPW-Q", "libkernel_psmkit", 1, "libkernel", posix_chdir);
-    LIB_FUNCTION("DRGXpDDh8Ng", "libkernel", 1, "libkernel", posix_lstat);
-    LIB_FUNCTION("DRGXpDDh8Ng", "libkernel_psmkit", 1, "libkernel", posix_lstat);
-    LIB_FUNCTION("E6ao34wPw+U", "libScePosix", 1, "libkernel", posix_stat);
-    LIB_FUNCTION("E6ao34wPw+U", "libkernel", 1, "libkernel", posix_stat);
-    LIB_FUNCTION("eV9wAD2riIA", "libkernel", 1, "libkernel", sceKernelStat);
-    LIB_FUNCTION("uWyW3v98sU4", "libkernel", 1, "libkernel", sceKernelCheckReachability);
-    LIB_FUNCTION("mqQMh1zPPT8", "libScePosix", 1, "libkernel", posix_fstat);
-    LIB_FUNCTION("mqQMh1zPPT8", "libkernel", 1, "libkernel", posix_fstat);
-    LIB_FUNCTION("A0O5kF5x4LQ", "libkernel", 1, "libkernel", posix_fstat);
-    LIB_FUNCTION("kBwCPsYX-m4", "libkernel", 1, "libkernel", sceKernelFstat);
-    LIB_FUNCTION("ih4CD9-gghM", "libkernel", 1, "libkernel", posix_ftruncate);
-    LIB_FUNCTION("ih4CD9-gghM", "libScePosix", 1, "libkernel", posix_ftruncate);
-    LIB_FUNCTION("VW3TVZiM4-E", "libkernel", 1, "libkernel", sceKernelFtruncate);
-    LIB_FUNCTION("ayrtszI7GBg", "libkernel", 1, "libkernel", posix_truncate);
-    LIB_FUNCTION("ayrtszI7GBg", "libScePosix", 1, "libkernel", posix_truncate);
-    LIB_FUNCTION("WlyEA-sLDf0", "libkernel", 1, "libkernel", sceKernelTruncate);
-    LIB_FUNCTION("z0dtnPxYgtg", "libkernel", 1, "libkernel", posix_chmod);
-    LIB_FUNCTION("z0dtnPxYgtg", "libScePosix", 1, "libkernel", posix_chmod);
-    LIB_FUNCTION("fgIsQ10xYVA", "libkernel", 1, "libkernel", sceKernelChmod);
-    LIB_FUNCTION("n01yNbQO5W4", "libkernel", 1, "libkernel", posix_fchmod);
-    LIB_FUNCTION("n01yNbQO5W4", "libScePosix", 1, "libkernel", posix_fchmod);
-    LIB_FUNCTION("UtszJWHrDcA", "libkernel", 1, "libkernel", sceKernelFchmod);
-    LIB_FUNCTION("GDuV00CHrUg", "libkernel", 1, "libkernel", posix_utimes);
-    LIB_FUNCTION("GDuV00CHrUg", "libScePosix", 1, "libkernel", posix_utimes);
-    LIB_FUNCTION("0Cq8ipKr9n0", "libkernel", 1, "libkernel", sceKernelUtimes);
-    LIB_FUNCTION("+0EDo7YzcoU", "libkernel", 1, "libkernel", posix_futimes);
-    LIB_FUNCTION("+0EDo7YzcoU", "libScePosix", 1, "libkernel", posix_futimes);
-    LIB_FUNCTION("NLq2b1jOaN0", "libkernel", 1, "libkernel", sceKernelFutimes);
-    LIB_FUNCTION("NN01qLRhiqU", "libScePosix", 1, "libkernel", posix_rename);
-    LIB_FUNCTION("NN01qLRhiqU", "libkernel", 1, "libkernel", posix_rename);
-    LIB_FUNCTION("52NcYU9+lEo", "libkernel", 1, "libkernel", sceKernelRename);
-    LIB_FUNCTION("ZaRzaapAZwM", "libkernel", 1, "libkernel", posix_preadv);
-    LIB_FUNCTION("yTj62I7kw4s", "libkernel", 1, "libkernel", sceKernelPreadv);
-    LIB_FUNCTION("ezv-RSBNKqI", "libScePosix", 1, "libkernel", posix_pread);
-    LIB_FUNCTION("ezv-RSBNKqI", "libkernel", 1, "libkernel", posix_pread);
-    LIB_FUNCTION("+r3rMFwItV4", "libkernel", 1, "libkernel", sceKernelPread);
-    LIB_FUNCTION("juWbTNM+8hw", "libScePosix", 1, "libkernel", posix_fsync);
-    LIB_FUNCTION("juWbTNM+8hw", "libkernel", 1, "libkernel", posix_fsync);
-    LIB_FUNCTION("fTx66l5iWIA", "libkernel", 1, "libkernel", sceKernelFsync);
-    LIB_FUNCTION("KIbJFQ0I1Cg", "libkernel", 1, "libkernel", posix_fdatasync);
-    LIB_FUNCTION("KIbJFQ0I1Cg", "libScePosix", 1, "libkernel", posix_fdatasync);
-    LIB_FUNCTION("30Rh4ixbKy4", "libkernel", 1, "libkernel", sceKernelFdatasync);
-    LIB_FUNCTION("Y2OqwJQ3lr8", "libkernel", 1, "libkernel", posix_sync);
-    LIB_FUNCTION("Y2OqwJQ3lr8", "libScePosix", 1, "libkernel", posix_sync);
-    LIB_FUNCTION("uvT2iYBBnkY", "libkernel", 1, "libkernel", sceKernelSync);
-    LIB_FUNCTION("j2AIqSqJP0w", "libkernel", 1, "libkernel", sceKernelGetdents);
-    LIB_FUNCTION("sfKygSjIbI8", "libkernel", 1, "libkernel", getdirentries);
-    LIB_FUNCTION("f09KvIPy-QY", "libkernel", 1, "libkernel", getdirentries);
-    LIB_FUNCTION("2G6i6hMIUUY", "libkernel", 1, "libkernel", posix_getdents);
-    LIB_FUNCTION("taRWhTJFTgE", "libkernel", 1, "libkernel", sceKernelGetdirentries);
-    LIB_FUNCTION("C2kJ-byS5rM", "libkernel", 1, "libkernel", posix_pwrite);
-    LIB_FUNCTION("C2kJ-byS5rM", "libScePosix", 1, "libkernel", posix_pwrite);
-    LIB_FUNCTION("FCcmRZhWtOk", "libScePosix", 1, "libkernel", posix_pwritev);
-    LIB_FUNCTION("FCcmRZhWtOk", "libkernel", 1, "libkernel", posix_pwritev);
-    LIB_FUNCTION("nKWi-N2HBV4", "libkernel", 1, "libkernel", sceKernelPwrite);
-    LIB_FUNCTION("mBd4AfLP+u8", "libkernel", 1, "libkernel", sceKernelPwritev);
-    LIB_FUNCTION("VAzswvTOCzI", "libkernel", 1, "libkernel", posix_unlink);
-    LIB_FUNCTION("VAzswvTOCzI", "libScePosix", 1, "libkernel", posix_unlink);
-    LIB_FUNCTION("9eMlfusH4sU", "libkernel", 1, "libkernel", posix_flock);
-    LIB_FUNCTION("9eMlfusH4sU", "libScePosix", 1, "libkernel", posix_flock);
-    LIB_FUNCTION("YDg-SQj66AQ", "libkernel", 1, "libkernel", sceKernelFlock);
-    LIB_FUNCTION("AUXVxWeJU-A", "libkernel", 1, "libkernel", sceKernelUnlink);
-    LIB_FUNCTION("T8fER+tIGgk", "libScePosix", 1, "libkernel", posix_select);
-    LIB_FUNCTION("T8fER+tIGgk", "libkernel", 1, "libkernel", posix_select);
-    LIB_FUNCTION("8nY19bKoiZk", "libkernel", 1, "libkernel", posix_fcntl);
-    LIB_FUNCTION("8nY19bKoiZk", "libScePosix", 1, "libkernel", posix_fcntl);
-    LIB_FUNCTION("t0fXUzq61Z4", "libkernel", 1, "libkernel", posix_fcntl);
-    LIB_FUNCTION("t0fXUzq61Z4", "libScePosix", 1, "libkernel", posix_fcntl);
-    LIB_FUNCTION("SoZkxZkCHaw", "libkernel", 1, "libkernel", sceKernelFcntl);
-    LIB_FUNCTION("iiQjzvfWDq0", "libkernel", 1, "libkernel", posix_dup);
-    LIB_FUNCTION("iiQjzvfWDq0", "libScePosix", 1, "libkernel", posix_dup);
-    LIB_FUNCTION("wdUufa9g-D8", "libkernel", 1, "libkernel", posix_dup2);
-    LIB_FUNCTION("wdUufa9g-D8", "libScePosix", 1, "libkernel", posix_dup2);
-    LIB_FUNCTION("W8f1adVl+48", "libkernel", 1, "libkernel", posix_dup2);
+void RegisterFileSystem(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libkernel", 1, "libkernel");
+    lib.Export<&open>("6c3rCVE-fTU");
+    lib.Export<&posix_open>("wuCroIGjt2g");
+    lib.Export<&sceKernelOpen>("1G3lF1Gg1k8");
+    lib.Export<&close>("NNtFaKJbPt0");
+    lib.Export<&posix_close>("bY-PO6JhzhQ");
+    lib.Export<&sceKernelClose>("UK2Tl2DWUns");
+    lib.Export<&write>("FxVZqBAA7ks");
+    lib.Export<&posix_write>("FN4gaPmuFV8");
+    lib.Export<&sceKernelWrite>("4wSze92BhLI");
+    lib.Export<&readv>("+WRlkKjZvag");
+    lib.Export<&readv>("I7ImcLds-uU");
+    lib.Export<&sceKernelReadv>("QqxBetgJH+g");
+    lib.Export<&writev>("YSHRBRLn2pI");
+    lib.Export<&writev>("Z2aKdxzS4KE");
+    lib.Export<&sceKernelWritev>("kAt6VDbHmro");
+    lib.Export<&posix_lseek>("Oy6IpwgtYOk");
+    lib.Export<&sceKernelLseek>("oib76F-12fk");
+    lib.Export<&read>("DRuBt2pvICk");
+    lib.Export<&posix_read>("AqBioC2vF3I");
+    lib.Export<&sceKernelRead>("Cg4srZ6TKbU");
+    lib.Export<&posix_mkdir>("JGMio+21L4c");
+    lib.Export<&sceKernelMkdir>("1-LFLmRFxxM");
+    lib.Export<&posix_rmdir>("c7ZnT7V1B98");
+    lib.Export<&sceKernelRmdir>("naInUjYt3so");
+    lib.Export<&posix_chdir>("6mMQ1MSPW-Q");
+    lib.Export<&posix_lstat>("DRGXpDDh8Ng");
+    lib.Export<&posix_stat>("E6ao34wPw+U");
+    lib.Export<&sceKernelStat>("eV9wAD2riIA");
+    lib.Export<&sceKernelCheckReachability>("uWyW3v98sU4");
+    lib.Export<&posix_fstat>("mqQMh1zPPT8");
+    lib.Export<&posix_fstat>("A0O5kF5x4LQ");
+    lib.Export<&sceKernelFstat>("kBwCPsYX-m4");
+    lib.Export<&posix_ftruncate>("ih4CD9-gghM");
+    lib.Export<&sceKernelFtruncate>("VW3TVZiM4-E");
+    lib.Export<&posix_truncate>("ayrtszI7GBg");
+    lib.Export<&sceKernelTruncate>("WlyEA-sLDf0");
+    lib.Export<&posix_chmod>("z0dtnPxYgtg");
+    lib.Export<&sceKernelChmod>("fgIsQ10xYVA");
+    lib.Export<&posix_fchmod>("n01yNbQO5W4");
+    lib.Export<&sceKernelFchmod>("UtszJWHrDcA");
+    lib.Export<&posix_utimes>("GDuV00CHrUg");
+    lib.Export<&sceKernelUtimes>("0Cq8ipKr9n0");
+    lib.Export<&posix_futimes>("+0EDo7YzcoU");
+    lib.Export<&sceKernelFutimes>("NLq2b1jOaN0");
+    lib.Export<&posix_rename>("NN01qLRhiqU");
+    lib.Export<&sceKernelRename>("52NcYU9+lEo");
+    lib.Export<&posix_preadv>("ZaRzaapAZwM");
+    lib.Export<&sceKernelPreadv>("yTj62I7kw4s");
+    lib.Export<&posix_pread>("ezv-RSBNKqI");
+    lib.Export<&sceKernelPread>("+r3rMFwItV4");
+    lib.Export<&posix_fsync>("juWbTNM+8hw");
+    lib.Export<&sceKernelFsync>("fTx66l5iWIA");
+    lib.Export<&posix_fdatasync>("KIbJFQ0I1Cg");
+    lib.Export<&sceKernelFdatasync>("30Rh4ixbKy4");
+    lib.Export<&posix_sync>("Y2OqwJQ3lr8");
+    lib.Export<&sceKernelSync>("uvT2iYBBnkY");
+    lib.Export<&sceKernelGetdents>("j2AIqSqJP0w");
+    lib.Export<&getdirentries>("sfKygSjIbI8");
+    lib.Export<&getdirentries>("f09KvIPy-QY");
+    lib.Export<&posix_getdents>("2G6i6hMIUUY");
+    lib.Export<&sceKernelGetdirentries>("taRWhTJFTgE");
+    lib.Export<&posix_pwrite>("C2kJ-byS5rM");
+    lib.Export<&posix_pwritev>("FCcmRZhWtOk");
+    lib.Export<&sceKernelPwrite>("nKWi-N2HBV4");
 
-    LIB_FUNCTION("bGVEgWXy6dg", "libkernel", 1, "libkernel", posix_openat);
-    LIB_FUNCTION("bGVEgWXy6dg", "libScePosix", 1, "libkernel", posix_openat);
-    LIB_FUNCTION("A8Yk5AhNDck", "libkernel", 1, "libkernel", posix_openat);
-    LIB_FUNCTION("A8Yk5AhNDck", "libScePosix", 1, "libkernel", posix_openat);
+    lib.Export<&sceKernelPwritev>("mBd4AfLP+u8");
+    lib.Export<&posix_unlink>("VAzswvTOCzI");
+    lib.Export<&posix_flock>("9eMlfusH4sU");
+    lib.Export<&sceKernelFlock>("YDg-SQj66AQ");
+    lib.Export<&sceKernelUnlink>("AUXVxWeJU-A");
+    lib.Export<&posix_select>("T8fER+tIGgk");
+    lib.Export<&posix_fcntl>("8nY19bKoiZk");
+    lib.Export<&posix_fcntl>("t0fXUzq61Z4");
+    lib.Export<&sceKernelFcntl>("SoZkxZkCHaw");
+    lib.Export<&posix_dup>("iiQjzvfWDq0");
+    lib.Export<&posix_dup2>("wdUufa9g-D8");
+    lib.Export<&posix_dup2>("W8f1adVl+48");
+    lib.Export<&posix_openat>("bGVEgWXy6dg");
+    lib.Export<&posix_openat>("A8Yk5AhNDck");
+    lib.Export<&posix_creat>("5AMS0IntU8I");
+    lib.Export<&posix_pipe>("-Jp7F+pXxNg");
+    lib.Export<&posix_fpathconf>("cZq1zIzFN7s");
+    lib.Export<&posix_fpathconf>("FKPT9p58MAQ");
+    lib.Export<&posix_pathconf>("oc98+zOImus");
+    lib.Export<&posix_fstatfs>("17Mfe1B3X6U");
+    lib.Export<&posix_fstatfs>("+rWFNYiNaEM");
+    lib.Export<&posix_statfs>("ngZnQWyUvGI");
 
-    LIB_FUNCTION("5AMS0IntU8I", "libkernel", 1, "libkernel", posix_creat);
-    LIB_FUNCTION("5AMS0IntU8I", "libScePosix", 1, "libkernel", posix_creat);
+    auto& lib_posix = module.AddLibrary("libScePosix", 1, "libkernel");
+    lib_posix.Export<&posix_open>("wuCroIGjt2g");
+    lib_posix.Export<&posix_close>("bY-PO6JhzhQ");
+    lib_posix.Export<&posix_write>("FN4gaPmuFV8");
+    lib_posix.Export<&posix_lseek>("Oy6IpwgtYOk");
+    lib_posix.Export<&posix_read>("AqBioC2vF3I");
+    lib_posix.Export<&posix_mkdir>("JGMio+21L4c");
+    lib_posix.Export<&posix_rmdir>("c7ZnT7V1B98");
+    lib_posix.Export<&posix_stat>("E6ao34wPw+U");
+    lib_posix.Export<&posix_fstat>("mqQMh1zPPT8");
+    lib_posix.Export<&posix_ftruncate>("ih4CD9-gghM");
+    lib_posix.Export<&posix_truncate>("ayrtszI7GBg");
+    lib_posix.Export<&posix_chmod>("z0dtnPxYgtg");
+    lib_posix.Export<&posix_fchmod>("n01yNbQO5W4");
+    lib_posix.Export<&posix_utimes>("GDuV00CHrUg");
+    lib_posix.Export<&posix_futimes>("+0EDo7YzcoU");
+    lib_posix.Export<&posix_rename>("NN01qLRhiqU");
+    lib_posix.Export<&posix_pread>("ezv-RSBNKqI");
+    lib_posix.Export<&posix_fsync>("juWbTNM+8hw");
+    lib_posix.Export<&posix_fdatasync>("KIbJFQ0I1Cg");
+    lib_posix.Export<&posix_sync>("Y2OqwJQ3lr8");
+    lib_posix.Export<&posix_pwrite>("C2kJ-byS5rM");
+    lib_posix.Export<&posix_pwritev>("FCcmRZhWtOk");
+    lib_posix.Export<&posix_unlink>("VAzswvTOCzI");
+    lib_posix.Export<&posix_flock>("9eMlfusH4sU");
+    lib_posix.Export<&posix_select>("T8fER+tIGgk");
+    lib_posix.Export<&posix_fcntl>("8nY19bKoiZk");
+    lib_posix.Export<&posix_fcntl>("t0fXUzq61Z4");
+    lib_posix.Export<&posix_dup>("iiQjzvfWDq0");
+    lib_posix.Export<&posix_dup2>("wdUufa9g-D8");
+    lib_posix.Export<&posix_openat>("bGVEgWXy6dg");
+    lib_posix.Export<&posix_openat>("A8Yk5AhNDck");
+    lib_posix.Export<&posix_creat>("5AMS0IntU8I");
+    lib_posix.Export<&posix_pipe>("-Jp7F+pXxNg");
+    lib_posix.Export<&posix_fpathconf>("cZq1zIzFN7s");
+    lib_posix.Export<&posix_fpathconf>("FKPT9p58MAQ");
+    lib_posix.Export<&posix_pathconf>("oc98+zOImus");
+    lib_posix.Export<&posix_fstatfs>("17Mfe1B3X6U");
+    lib_posix.Export<&posix_fstatfs>("+rWFNYiNaEM");
+    lib_posix.Export<&posix_statfs>("ngZnQWyUvGI");
 
-    LIB_FUNCTION("-Jp7F+pXxNg", "libkernel", 1, "libkernel", posix_pipe);
-    LIB_FUNCTION("-Jp7F+pXxNg", "libkernel_psmkit", 1, "libkernel", posix_pipe);
-    LIB_FUNCTION("-Jp7F+pXxNg", "libScePosix", 1, "libkernel", posix_pipe);
-
-    LIB_FUNCTION("cZq1zIzFN7s", "libkernel", 1, "libkernel", posix_fpathconf);
-    LIB_FUNCTION("cZq1zIzFN7s", "libScePosix", 1, "libkernel", posix_fpathconf);
-    LIB_FUNCTION("FKPT9p58MAQ", "libkernel", 1, "libkernel", posix_fpathconf);
-    LIB_FUNCTION("FKPT9p58MAQ", "libScePosix", 1, "libkernel", posix_fpathconf);
-    LIB_FUNCTION("oc98+zOImus", "libkernel", 1, "libkernel", posix_pathconf);
-    LIB_FUNCTION("oc98+zOImus", "libScePosix", 1, "libkernel", posix_pathconf);
-
-    LIB_FUNCTION("17Mfe1B3X6U", "libkernel", 1, "libkernel", posix_fstatfs);
-    LIB_FUNCTION("17Mfe1B3X6U", "libScePosix", 1, "libkernel", posix_fstatfs);
-    LIB_FUNCTION("+rWFNYiNaEM", "libkernel", 1, "libkernel", posix_fstatfs);
-    LIB_FUNCTION("+rWFNYiNaEM", "libScePosix", 1, "libkernel", posix_fstatfs);
-    LIB_FUNCTION("ngZnQWyUvGI", "libkernel", 1, "libkernel", posix_statfs);
-    LIB_FUNCTION("ngZnQWyUvGI", "libScePosix", 1, "libkernel", posix_statfs);
+    auto& lib_psmkit = module.AddLibrary("libkernel_psmkit", 1, "libkernel");
+    lib_psmkit.Export<&posix_access>("8vE6Z6VEYyk");
+    lib_psmkit.Export<&posix_chdir>("6mMQ1MSPW-Q");
+    lib_psmkit.Export<&posix_lstat>("DRGXpDDh8Ng");
+    lib_psmkit.Export<&posix_pipe>("-Jp7F+pXxNg");
 }
 
 } // namespace Libraries::Kernel
