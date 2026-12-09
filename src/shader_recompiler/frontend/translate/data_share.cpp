@@ -233,9 +233,14 @@ void Translator::DS_WRITE(int bit_size, bool is_signed, bool is_pair, bool strid
     const IR::VectorReg data1{inst.src[2].code};
     const u32 offset = (inst.control.ds.offset1 << 8u) + inst.control.ds.offset0;
     if (info.hw_stage == HwStage::Fragment) {
-        ASSERT_MSG(!is_pair && bit_size == 32 && offset % 256 == 0,
-                   "Unexpected shared memory offset alignment: {}", offset);
-        ir.SetVectorReg(GetScratchVgpr(offset), ir.GetVectorReg(data0));
+        ASSERT_MSG(bit_size == 32, "Unexpected shared memory bit size: {}", bit_size);
+        if (is_pair) {
+            const u32 adj = stride64 ? 256 : 4;
+            WriteQuadShared(inst.control.ds.offset0 * adj, addr, ir.GetVectorReg(data0));
+            WriteQuadShared(inst.control.ds.offset1 * adj, addr, ir.GetVectorReg(data1));
+        } else {
+            WriteQuadShared(offset, addr, ir.GetVectorReg(data0));
+        }
         return;
     }
     if (is_pair) {
@@ -283,9 +288,14 @@ void Translator::DS_READ(int bit_size, bool is_signed, bool is_pair, bool stride
     IR::VectorReg dst_reg{inst.dst[0].code};
     const u32 offset = (inst.control.ds.offset1 << 8u) + inst.control.ds.offset0;
     if (info.hw_stage == HwStage::Fragment) {
-        ASSERT_MSG(!is_pair && bit_size == 32 && offset % 256 == 0,
-                   "Unexpected shared memory offset alignment: {}", offset);
-        ir.SetVectorReg(dst_reg, ir.GetVectorReg(GetScratchVgpr(offset)));
+        ASSERT_MSG(bit_size == 32, "Unexpected shared memory bit size: {}", bit_size);
+        if (is_pair) {
+            const u32 adj = stride64 ? 256 : 4;
+            ir.SetVectorReg(dst_reg, ReadQuadShared(inst.control.ds.offset0 * adj, addr));
+            ir.SetVectorReg(dst_reg + 1, ReadQuadShared(inst.control.ds.offset1 * adj, addr));
+        } else {
+            ir.SetVectorReg(dst_reg, ReadQuadShared(offset, addr));
+        }
         return;
     }
     if (is_pair) {
@@ -326,6 +336,29 @@ void Translator::DS_READ(int bit_size, bool is_signed, bool is_pair, bool stride
             ir.SetVectorReg(dst_reg++, IR::U32{ir.UConvert(32, IR::U16{data})});
         }
     }
+}
+
+void Translator::WriteQuadShared(u32 offset, const IR::U32& addr, const IR::U32& data) {
+    const IR::VectorReg slot = GetScratchVgpr(offset);
+    ir.SetVectorReg(slot, data);
+    ir.SetVectorReg(slot + 1, addr);
+    ir.SetVectorReg(slot + 2, ir.Imm32(++num_quad_stores));
+}
+
+IR::U32 Translator::ReadQuadShared(u32 offset, const IR::U32& addr) {
+    const IR::VectorReg slot = GetScratchVgpr(offset);
+    IR::U32 data{ir.Imm32(0)};
+    IR::U32 last{ir.Imm32(1)};
+    for (u32 i = 0; i < 4; ++i) {
+        const IR::U32 lane{ir.Imm32(i)};
+        const IR::U32 store{ir.QuadBroadcast(ir.GetVectorReg(slot + 2), lane)};
+        const IR::U1 hit{
+            ir.LogicalAnd(ir.IEqual(ir.QuadBroadcast(ir.GetVectorReg(slot + 1), lane), addr),
+                          ir.IGreaterThanEqual(store, last, false))};
+        data = IR::U32{ir.Select(hit, ir.QuadBroadcast(ir.GetVectorReg(slot), lane), data)};
+        last = IR::U32{ir.Select(hit, store, last)};
+    }
+    return data;
 }
 
 void Translator::DS_SWIZZLE_B32(const GcnInst& inst) {
