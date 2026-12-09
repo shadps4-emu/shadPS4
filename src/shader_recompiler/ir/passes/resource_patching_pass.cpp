@@ -913,7 +913,8 @@ void PatchImageArgs(IR::Inst& inst, Info& info) {
     const auto ms = has_ms ? IR::U32{arg} : IR::U32{};
 
     const auto is_storage = image_res.is_written;
-    const bool is_integer = AmdGpu::IsInteger(image.GetNumberFmt());
+    const bool is_integer = AmdGpu::IsInteger(image.GetNumberFmt()) &&
+                            image.GetNumberConversion() == AmdGpu::NumberConversion::None;
     if (inst.GetOpcode() == IR::Opcode::ImageRead) {
         const auto texel = ir.ImageRead(image_handle, coords, lod, ms, inst_info);
         auto converted = ApplyReadNumberConversionVec4(ir, texel, image.GetNumberConversion());
