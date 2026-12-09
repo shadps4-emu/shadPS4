@@ -16,6 +16,7 @@
 #include "common/lru_cache.h"
 #include "common/multi_level_page_table.h"
 #include "common/slot_vector.h"
+#include "core/emulator_settings.h"
 #include "shader_recompiler/resource.h"
 #include "video_core/texture_cache/blit_helper.h"
 #include "video_core/texture_cache/image.h"
@@ -135,6 +136,10 @@ public:
 
     /// Schedules a copy of pending images for download back to CPU memory.
     void ProcessDownloadImages();
+
+    /// Schedules a copy of pending images that overlap the provided range back to CPU memory.
+    /// Returns true if any downloads were scheduled.
+    bool ProcessDownloadImages(VAddr addr, size_t size);
 
     /// Retrieves the image handle of the image with the provided attributes.
     [[nodiscard]] ImageId FindImage(ImageDesc& desc, bool exact_fmt = false);
@@ -360,6 +365,12 @@ private:
     void DownloadImageMemory(ImageId image_id,
                              DownloadMemoryFlags flags = DownloadMemoryFlags::None);
 
+    /// Checks if an image should be downloaded
+    bool ShouldDownloadImage(const Image& image);
+
+    /// Queues a GPU modified image to be downloaded back to CPU memory.
+    void QueueImageDownload(ImageId image_id, const Image& image);
+
     /// Register image in the page table
     void RegisterImage(ImageId image);
 
@@ -427,7 +438,8 @@ private:
     u64 gc_tick = 0;
     Common::LRUCache<Image> image_lru_cache;
     Common::LRUCache<Sampler> sampler_lru_cache;
-    const bool readback_linear_images;
+    const bool image_readbacks;
+    const bool lazy_image_readbacks;
     std::mutex download_images_mutex;
     absl::flat_hash_map<VAddr, MetaDataInfo> surface_metas;
 };
