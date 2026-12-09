@@ -359,7 +359,7 @@ KernelError VmMap::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryP
             const bool read_only_file =
                 object->type == VmObjectType::Vnode && prot == MemoryProt::CpuRead;
             if (rasterizer && object->type != VmObjectType::Blockpool && !read_only_file) {
-                rasterizer->RegisterMemory(addr, size);
+                rasterizer->RegisterMemory(addr, size, True(prot & MemoryProt::CpuExec));
             }
 
             if (object->IsDmem()) {
@@ -655,6 +655,10 @@ KernelError VmMap::Protect(DmemManager& dmem, VAddr start, VAddr end, MemoryProt
 
             if (auto prot = entry->protection; prot != old) {
                 impl.Protect(entry->start, entry->Size(), ToHostPerm(prot));
+                if (rasterizer) {
+                    rasterizer->ProtectMemory(entry->start, entry->Size(),
+                                              True(prot & MemoryProt::CpuExec));
+                }
             }
             if (rasterizer && !had_gpu && entry->IsGpuMapping()) {
                 rasterizer->MapMemory(entry->start, entry->Size());
@@ -757,6 +761,10 @@ KernelError VmMap::ProtectType(DmemManager& dmem, VAddr start, VAddr end, DmemMe
 
             if (old_prot != new_prot) {
                 impl.Protect(cur->start, cur->Size(), ToHostPerm(new_prot));
+                if (rasterizer) {
+                    rasterizer->ProtectMemory(cur->start, cur->Size(),
+                                              True(new_prot & MemoryProt::CpuExec));
+                }
             }
             if (rasterizer && !had_gpu && cur->IsGpuMapping()) {
                 rasterizer->MapMemory(cur->start, cur->Size());
