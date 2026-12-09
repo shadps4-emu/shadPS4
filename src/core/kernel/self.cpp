@@ -690,7 +690,7 @@ s32 ExecSelfImgact(Proc& process, const std::filesystem::path& path, ExecveImage
 
     const auto elf_header = image_params.elf.GetElfHeader();
     constexpr u64 DefaultDataLimit = 0x800000000;
-    constexpr u32 OrbisOsRelDate = 0xdbbcc;
+    constexpr u32 OrbisOsRelDate = 900000;
     image.entry_addr = image_params.relocbase + elf_header.e_entry;
     image.auxargs = {
         .phdr = 0,
