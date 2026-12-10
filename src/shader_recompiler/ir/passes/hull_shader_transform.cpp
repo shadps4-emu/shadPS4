@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <optional>
 #include <unordered_map>
+#include <vector>
 #include "common/assert.h"
 #include "shader_recompiler/info.h"
 #include "shader_recompiler/ir/attribute.h"
@@ -299,76 +302,212 @@ static AttributeRegion GetAttributeRegionKind(IR::Inst* ring_access, const Shade
     }
 }
 
-static bool IsDivisibleByStride(IR::Value term, u32 stride) {
-    IR::Value a, b;
-    if (MatchU32(stride).Match(term)) {
-        return true;
-    } else if (M_BITFIELDUEXTRACT(MatchValue(a), MatchU32(0), MatchU32(24)).Match(term) ||
-               M_BITFIELDSEXTRACT(MatchValue(a), MatchU32(0), MatchU32(24)).Match(term)) {
-        return IsDivisibleByStride(a, stride);
-    } else if (M_IMUL32(MatchValue(a), MatchValue(b)).Match(term)) {
-        return IsDivisibleByStride(a, stride) || IsDivisibleByStride(b, stride);
-    }
-    return false;
-}
-
-// Return true if we can eliminate any addends
-static bool TryOptimizeAddendInModulo(IR::Value addend, u32 stride, std::vector<IR::U32>& addends) {
-    IR::Value a, b;
-    if (M_IADD32(MatchValue(a), MatchValue(b)).Match(addend)) {
-        bool ret = false;
-        ret = TryOptimizeAddendInModulo(a, stride, addends);
-        ret |= TryOptimizeAddendInModulo(b, stride, addends);
-        return ret;
-    } else if (!IsDivisibleByStride(addend, stride)) {
-        addends.push_back(IR::U32{addend});
+static bool IsTessConstant(const IR::Value& value, const Shader::Info& info,
+                           TessConstantAttribute attr) {
+    IR::Inst* const inst = value.TryInst();
+    if (!inst || inst->GetOpcode() != IR::Opcode::ReadConstBuffer) {
         return false;
-    } else {
-        return true;
     }
+    const auto location = FindTessConstantSharp(inst);
+    const IR::Value index = inst->Arg(1);
+    return location && location->ptr_base == info.tess_consts_ptr_base &&
+           static_cast<s32>(location->dword_off) == info.tess_consts_dword_offset &&
+           index.IsImmediate() && index.U32() == static_cast<u32>(attr);
 }
 
-// In calculation (a + b + ...) % stride
-// Use this fact
-// (a + b) mod N = (a mod N + b mod N) mod N
-// If any addend is divisible by stride, then we can replace it with 0 in the attribute
-// or component index calculation
-static IR::U32 TryOptimizeAddressModulo(IR::U32 addr, u32 stride, IR::IREmitter& ir) {
-    std::vector<IR::U32> addends;
-    if (TryOptimizeAddendInModulo(addr, stride, addends)) {
-        addr = ir.Imm32(0);
-        for (auto& addend : addends) {
-            addr = ir.IAdd(addr, addend);
+static std::optional<IR::U32> FindTessConstant(IR::Value addr, const Shader::Info& info,
+                                               TessConstantAttribute attr) {
+    const auto read = IR::BreadthFirstSearch(addr, [&](IR::Inst* inst) -> std::optional<IR::Inst*> {
+        if (IsTessConstant(IR::Value{inst}, info, attr)) {
+            return inst;
+        }
+        return std::nullopt;
+    });
+    if (!read) {
+        return std::nullopt;
+    }
+    return IR::U32{IR::Value{*read}};
+}
+
+// The stride of a control point region as the shader has it: a member of the tess constants V#
+// it reads, or a literal in its code
+struct ControlPointStride {
+    const Shader::Info& info;
+    TessConstantAttribute constant;
+    u32 literal{};
+
+    bool operator()(const IR::Value& value) const {
+        return IsTessConstant(value, info, constant) ||
+               (literal != 0 && MatchU32(literal).Match(value));
+    }
+};
+
+static bool IsInvocationId(const IR::Value& value) {
+    return M_GETATTRIBUTEU32(MatchAttribute(IR::Attribute::InvocationId), MatchIgnore())
+        .Match(value);
+}
+
+static IR::U32 Multiply(const IR::U32& a, const IR::U32& b, IR::IREmitter& ir) {
+    if (a.IsImmediate() && b.IsImmediate()) {
+        return ir.Imm32(a.U32() * b.U32());
+    }
+    if (a.IsImmediate() && a.U32() == 1) {
+        return b;
+    }
+    if (b.IsImmediate() && b.U32() == 1) {
+        return a;
+    }
+    return IR::U32{ir.IMul(a, b)};
+}
+
+// Sum of address terms with the immediates folded
+struct AddressSum {
+    u32 imm{};
+    std::optional<IR::U32> var;
+
+    void Add(const IR::U32& term, IR::IREmitter& ir) {
+        if (term.IsImmediate()) {
+            imm += term.U32();
+        } else {
+            var = var ? IR::U32{ir.IAdd(*var, term)} : term;
         }
     }
-    return addr;
+
+    IR::U32 Emit(IR::IREmitter& ir) const {
+        if (!var) {
+            return ir.Imm32(imm);
+        }
+        return imm != 0 ? IR::U32{ir.IAdd(*var, ir.Imm32(imm))} : *var;
+    }
+};
+
+// Divides an address term by the control point stride, if it is a multiple of it
+template <typename Pred>
+static std::optional<IR::U32> DivideByStride(const IR::Value& term, const Pred& is_stride,
+                                             IR::IREmitter& ir) {
+    IR::Value a, b;
+    if (is_stride(term)) {
+        return ir.Imm32(1u);
+    }
+    if (M_BITFIELDUEXTRACT(MatchValue(a), MatchU32(0), MatchU32(24)).Match(term) ||
+        M_BITFIELDSEXTRACT(MatchValue(a), MatchU32(0), MatchU32(24)).Match(term)) {
+        return DivideByStride(a, is_stride, ir);
+    }
+    if (M_SHIFTLEFTLOGICAL32(MatchValue(a), MatchImm(b)).Match(term)) {
+        if (const auto quotient = DivideByStride(a, is_stride, ir)) {
+            return Multiply(*quotient, ir.Imm32(1u << (b.U32() & 31u)), ir);
+        }
+        return std::nullopt;
+    }
+    if (M_IMUL32(MatchValue(a), MatchValue(b)).Match(term)) {
+        if (const auto quotient = DivideByStride(a, is_stride, ir)) {
+            return Multiply(*quotient, IR::U32{b}, ir);
+        }
+        if (const auto quotient = DivideByStride(b, is_stride, ir)) {
+            return Multiply(IR::U32{a}, *quotient, ir);
+        }
+    }
+    return std::nullopt;
 }
 
-// TODO: can optimize div in control point index similarly to mod
+// addr = index * stride + offset
+template <typename Pred>
+static void SplitAddress(const IR::Value& addr, const Pred& is_stride, IR::IREmitter& ir,
+                         AddressSum& index, AddressSum& offset) {
+    IR::Value a, b;
+    if (M_IADD32(MatchValue(a), MatchValue(b)).Match(addr)) {
+        SplitAddress(a, is_stride, ir, index, offset);
+        SplitAddress(b, is_stride, ir, index, offset);
+    } else if (const auto quotient = DivideByStride(addr, is_stride, ir)) {
+        index.Add(*quotient, ir);
+    } else {
+        offset.Add(IR::U32{addr}, ir);
+    }
+}
+
+struct ControlPointAddress {
+    IR::U32 index;
+    IR::U32 attr_index;
+    IR::U32 comp_index;
+};
+
+// Resolves an LDS address in a control point region. The offset in the control point is what is
+// left of the address without its multiples of the stride. When that is not an immediate it may
+// hold more of them: stride, if the shader has it as a value, takes them out at run time, as the
+// hardware would.
+// num_attrs is raised to cover the attribute, or to every attribute when it is not known here.
+template <typename Pred>
+static ControlPointAddress ResolveControlPointAddress(const IR::U32& addr, u32 off_dw,
+                                                      const Pred& is_stride,
+                                                      const std::optional<IR::U32>& stride,
+                                                      IR::IREmitter& ir, u32& num_attrs) {
+    AddressSum index, offset;
+    SplitAddress(addr, is_stride, ir, index, offset);
+    offset.imm += off_dw;
+    if (!offset.var) {
+        if (stride && stride->IsImmediate()) {
+            index.imm += offset.imm / stride->U32();
+            offset.imm %= stride->U32();
+        }
+        num_attrs = std::max(num_attrs, (offset.imm >> 4) + 1);
+        return {index.Emit(ir), ir.Imm32(offset.imm >> 4), ir.Imm32((offset.imm & 0xFU) >> 2)};
+    }
+    IR::U32 rest = offset.Emit(ir);
+    if (stride) {
+        index.Add(ir.IDiv(rest, *stride), ir);
+        rest = ir.IMod(rest, *stride);
+    }
+    num_attrs = static_cast<u32>(IR::NumParams);
+    return {index.Emit(ir), IR::U32{ir.ShiftRightLogical(rest, ir.Imm32(4u))},
+            IR::U32{ir.ShiftRightLogical(ir.BitwiseAnd(rest, ir.Imm32(0xFU)), ir.Imm32(2u))}};
+}
 
 // Read a TCS input (InputCP region) or TES input (OutputCP region)
-static IR::F32 ReadTessControlPointAttribute(IR::U32 addr, const u32 stride, IR::IREmitter& ir,
-                                             u32 off_dw, bool is_output_read_in_tcs) {
-    if (off_dw > 0) {
-        addr = ir.IAdd(addr, ir.Imm32(off_dw));
-    }
-    const IR::U32 control_point_index = ir.IDiv(addr, ir.Imm32(stride));
-    const IR::U32 opt_addr = TryOptimizeAddressModulo(addr, stride, ir);
-    const IR::U32 offset = ir.IMod(opt_addr, ir.Imm32(stride));
-    const IR::U32 attr_index = ir.ShiftRightLogical(offset, ir.Imm32(4u));
-    const IR::U32 comp_index =
-        ir.ShiftRightLogical(ir.BitwiseAnd(offset, ir.Imm32(0xFU)), ir.Imm32(2u));
+static IR::F32 ReadTessControlPointAttribute(const IR::U32& addr, const ControlPointStride& stride,
+                                             IR::IREmitter& ir, u32 off_dw,
+                                             bool is_output_read_in_tcs, u32& num_attrs) {
+    const auto stride_value = stride.literal != 0
+                                  ? std::optional<IR::U32>{ir.Imm32(stride.literal)}
+                                  : FindTessConstant(addr, stride.info, stride.constant);
+    const auto cp = ResolveControlPointAddress(addr, off_dw, stride, stride_value, ir, num_attrs);
     if (is_output_read_in_tcs) {
-        return ir.ReadTcsGenericOuputAttribute(control_point_index, attr_index, comp_index);
+        return ir.ReadTcsGenericOuputAttribute(cp.index, cp.attr_index, cp.comp_index);
     } else {
-        return ir.GetTessGenericAttribute(control_point_index, attr_index, comp_index);
+        return ir.GetTessGenericAttribute(cp.index, cp.attr_index, cp.comp_index);
     }
 }
 
 } // namespace
 
 void HullShaderTransform(IR::Program& program, const RuntimeInfo& runtime_info) {
-    const Info& info = program.info;
+    Info& info = program.info;
+
+    const auto lower_load = [&](IR::Block* block, IR::Inst& inst, bool is_tcs_output_read) {
+        IR::IREmitter ir{*block, IR::Block::InstructionList::s_iterator_to(inst)};
+        const IR::U32 addr{inst.Arg(0)};
+        const u32 num_dwords = inst.GetOpcode() == IR::Opcode::LoadSharedU32 ? 1 : 2;
+        const ControlPointStride stride =
+            is_tcs_output_read ? ControlPointStride{info, TessConstantAttribute::HsCpStride,
+                                                    info.hs_output_cp_stride}
+                               : ControlPointStride{info, TessConstantAttribute::LsStride};
+        u32& num_attrs = is_tcs_output_read ? info.hs_num_output_attrs : info.hs_num_input_attrs;
+        IR::Value attr_read;
+        if (num_dwords == 1) {
+            attr_read = ir.BitCast<IR::U32>(
+                ReadTessControlPointAttribute(addr, stride, ir, 0, is_tcs_output_read, num_attrs));
+        } else {
+            boost::container::static_vector<IR::Value, 4> read_components;
+            for (auto i = 0; i < num_dwords; i++) {
+                const IR::F32 component = ReadTessControlPointAttribute(
+                    addr, stride, ir, i, is_tcs_output_read, num_attrs);
+                read_components.push_back(ir.BitCast<IR::U32>(component));
+            }
+            attr_read = ir.PackUint2x32(ir.CompositeConstruct(read_components));
+        }
+        inst.ReplaceUsesWithAndRemove(attr_read);
+    };
+    // Reads of output control points wait for the writes, which may hold their stride
+    std::vector<std::pair<IR::Block*, IR::Inst*>> output_reads;
 
     for (IR::Block* block : program.blocks) {
         for (IR::Inst& inst : block->Instructions()) {
@@ -462,17 +601,15 @@ void HullShaderTransform(IR::Program& program, const RuntimeInfo& runtime_info) 
                     const IR::F32 data_component = ir.BitCast<IR::F32, IR::U32>(value);
 
                     if (output_kind == AttributeRegion::OutputCP) {
-                        if (off_dw > 0) {
-                            addr = ir.IAdd(addr, ir.Imm32(off_dw));
+                        // Invocation ID array index is implicit, handled by SPIRV backend.
+                        // What multiplies it is the stride
+                        const auto cp =
+                            ResolveControlPointAddress(addr, off_dw, IsInvocationId, std::nullopt,
+                                                       ir, info.hs_num_output_attrs);
+                        if (cp.index.IsImmediate() && cp.index.U32() != 0) {
+                            info.hs_output_cp_stride = cp.index.U32();
                         }
-                        const u32 stride = runtime_info.sw.tcs.hs_output_cp_stride;
-                        // Invocation ID array index is implicit, handled by SPIRV backend
-                        const IR::U32 opt_addr = TryOptimizeAddressModulo(addr, stride, ir);
-                        const IR::U32 offset = ir.IMod(opt_addr, ir.Imm32(stride));
-                        const IR::U32 attr_index = ir.ShiftRightLogical(offset, ir.Imm32(4u));
-                        const IR::U32 comp_index = ir.ShiftRightLogical(
-                            ir.BitwiseAnd(offset, ir.Imm32(0xFU)), ir.Imm32(2u));
-                        ir.SetTcsGenericAttribute(data_component, attr_index, comp_index);
+                        ir.SetTcsGenericAttribute(data_component, cp.attr_index, cp.comp_index);
                     } else {
                         ASSERT(output_kind == AttributeRegion::PatchConst);
                         ASSERT_MSG(addr.IsImmediate(), "patch addr non imm, inst {}",
@@ -495,30 +632,15 @@ void HullShaderTransform(IR::Program& program, const RuntimeInfo& runtime_info) 
 
             case IR::Opcode::LoadSharedU32:
             case IR::Opcode::LoadSharedU64: {
-                IR::IREmitter ir{*block, IR::Block::InstructionList::s_iterator_to(inst)};
-                const IR::U32 addr{inst.Arg(0)};
                 const AttributeRegion region = GetAttributeRegionKind(&inst, info, runtime_info);
-                const u32 num_dwords = opcode == IR::Opcode::LoadSharedU32 ? 1 : 2;
                 ASSERT_MSG(region == AttributeRegion::InputCP ||
                                region == AttributeRegion::OutputCP,
                            "Unhandled read of patchconst attribute in hull shader");
-                const bool is_tcs_output_read = region == AttributeRegion::OutputCP;
-                const u32 stride = is_tcs_output_read ? runtime_info.sw.tcs.hs_output_cp_stride
-                                                      : runtime_info.sw.tcs.ls_stride;
-                IR::Value attr_read;
-                if (num_dwords == 1) {
-                    attr_read = ir.BitCast<IR::U32>(
-                        ReadTessControlPointAttribute(addr, stride, ir, 0, is_tcs_output_read));
+                if (region == AttributeRegion::OutputCP) {
+                    output_reads.emplace_back(block, &inst);
                 } else {
-                    boost::container::static_vector<IR::Value, 4> read_components;
-                    for (auto i = 0; i < num_dwords; i++) {
-                        const IR::F32 component =
-                            ReadTessControlPointAttribute(addr, stride, ir, i, is_tcs_output_read);
-                        read_components.push_back(ir.BitCast<IR::U32>(component));
-                    }
-                    attr_read = ir.PackUint2x32(ir.CompositeConstruct(read_components));
+                    lower_load(block, inst, false);
                 }
-                inst.ReplaceUsesWithAndRemove(attr_read);
                 break;
             }
 
@@ -526,6 +648,10 @@ void HullShaderTransform(IR::Program& program, const RuntimeInfo& runtime_info) 
                 break;
             }
         }
+    }
+
+    for (const auto& [block, inst] : output_reads) {
+        lower_load(block, *inst, true);
     }
 
     if (runtime_info.sw.tcs.IsPassthrough()) {
@@ -546,6 +672,7 @@ void HullShaderTransform(IR::Program& program, const RuntimeInfo& runtime_info) 
         IR::IREmitter ir{*entry_block, it};
 
         u32 num_attributes = Common::AlignUp(runtime_info.sw.tcs.ls_stride, 16) >> 4;
+        info.hs_num_output_attrs = num_attributes;
         const auto invocation_id = ir.GetAttributeU32(IR::Attribute::InvocationId);
         for (u32 attr_no = 0; attr_no < num_attributes; attr_no++) {
             for (u32 comp = 0; comp < 4; comp++) {
@@ -579,8 +706,11 @@ void DomainShaderTransform(const IR::Program& program, const RuntimeInfo& runtim
                 const u32 num_dwords = opcode == IR::Opcode::LoadSharedU32 ? 1 : 2;
                 const auto GetInput = [&](IR::U32 addr, u32 off_dw) -> IR::F32 {
                     if (region == AttributeRegion::OutputCP) {
-                        return ReadTessControlPointAttribute(
-                            addr, runtime_info.sw.tcs.hs_output_cp_stride, ir, off_dw, false);
+                        const ControlPointStride stride{info, TessConstantAttribute::HsCpStride,
+                                                        runtime_info.sw.tes.hs_output_cp_stride};
+                        u32 num_attrs{};
+                        return ReadTessControlPointAttribute(addr, stride, ir, off_dw, false,
+                                                             num_attrs);
                     } else {
                         ASSERT(region == AttributeRegion::PatchConst);
                         return ir.GetPatch(IR::PatchGeneric((addr.U32() >> 2) + off_dw));
@@ -683,12 +813,8 @@ void TessellationPreprocess(IR::Program& program, RuntimeInfo& runtime_info) {
                     auto tess_const_attr = static_cast<TessConstantAttribute>(off_dw);
                     switch (tess_const_attr) {
                     case TessConstantAttribute::LsStride:
-                        // If not, we may need to make this runtime state for TES
-                        ASSERT(info.sw_stage == SwStage::TessellationControl);
-                        inst.ReplaceUsesWithAndRemove(IR::Value(tess_constants.ls_stride));
-                        break;
                     case TessConstantAttribute::HsCpStride:
-                        inst.ReplaceUsesWithAndRemove(IR::Value(tess_constants.hs_cp_stride));
+                        // Kept as values: the transforms split the control point addresses by them
                         break;
                     case TessConstantAttribute::HsNumPatch:
                     case TessConstantAttribute::HsOutputBase:

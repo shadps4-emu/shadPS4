@@ -189,9 +189,12 @@ IR::Program TranslateProgram(const std::span<const u32>& code, Pools& pools, Inf
     if (info.sw_stage == SwStage::TessellationControl) {
         Shader::Optimization::TessellationPreprocess(program, runtime_info);
         Shader::Optimization::HullShaderTransform(program, runtime_info);
+        // The LDS address computations are dead and still hold reads of the tess constants
+        Shader::Optimization::DeadCodeEliminationPass(program);
     } else if (info.sw_stage == SwStage::TessellationEval) {
         Shader::Optimization::TessellationPreprocess(program, runtime_info);
         Shader::Optimization::DomainShaderTransform(program, runtime_info);
+        Shader::Optimization::DeadCodeEliminationPass(program);
     }
     Shader::Optimization::RingAccessElimination(program, runtime_info);
     Shader::IR::DumpProgram(program, info, "pre-res-discover.");
