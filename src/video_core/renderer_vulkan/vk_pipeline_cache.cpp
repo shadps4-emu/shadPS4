@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <ranges>
 
+#include "common/alignment.h"
 #include "common/hash.h"
 #include "common/io_file.h"
 #include "common/path_util.h"
@@ -88,6 +89,20 @@ static u32 MapOutputs(std::span<Shader::OutputMap, 3> outputs, const AmdGpu::VsO
     }
 
     return num_outputs;
+}
+
+// Attributes per input and per output control point of the hull shader of the draw
+static std::pair<u32, u32> HullAttributeCounts(const Shader::Info& hull_info,
+                                               Shader::RuntimeInfo hull_runtime_info) {
+    Shader::TessellationDataConstantBuffer tess_constants{};
+    hull_info.ReadTessConstantBuffer(tess_constants);
+    hull_runtime_info.InitFromTessConstants(tess_constants);
+    if (hull_runtime_info.sw.tcs.IsPassthrough()) {
+        // The attributes of the local shader pass through
+        const u32 num_attrs = Common::AlignUp(tess_constants.ls_stride, 16) >> 4;
+        return {num_attrs, num_attrs};
+    }
+    return {hull_info.hs_num_input_attrs, hull_info.hs_num_output_attrs};
 }
 
 const Shader::RuntimeInfo& PipelineCache::BuildRuntimeInfo(HwStage stage, SwStage l_stage) {
@@ -318,6 +333,11 @@ const Shader::RuntimeInfo& PipelineCache::BuildRuntimeInfo(HwStage stage, SwStag
         break;
     }
     case SwStage::TessellationEval: {
+        const auto* hull_info = infos[u32(SwStage::TessellationControl)];
+        info.sw.tes.hs_output_cp_stride = hull_info->hs_output_cp_stride;
+        info.sw.tes.num_input_attrs =
+            HullAttributeCounts(*hull_info, runtime_infos[u32(SwStage::TessellationControl)])
+                .second;
         info.sw.tes.tess_type = regs.tess_config.type;
         info.sw.tes.tess_topology = regs.tess_config.topology;
         info.sw.tes.tess_partitioning = regs.tess_config.partitioning;

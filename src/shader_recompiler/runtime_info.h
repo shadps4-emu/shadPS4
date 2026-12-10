@@ -129,7 +129,8 @@ struct SwTessControlRuntimeInfo {
 };
 
 struct SwTessEvalRuntimeInfo {
-    u32 hs_output_cp_stride;
+    u32 hs_output_cp_stride; ///< When the hull shader has it as a literal, otherwise 0
+    u32 num_input_attrs;
     AmdGpu::TessellationType tess_type;
     AmdGpu::TessellationTopology tess_topology;
     AmdGpu::TessellationPartitioning tess_partitioning;
@@ -343,8 +344,6 @@ struct RuntimeInfo {
             sw.tcs.hs_output_cp_stride = tess_constants.hs_cp_stride;
             sw.tcs.ls_stride = tess_constants.ls_stride;
             sw.tcs.hs_output_base = tess_constants.hs_output_base;
-        } else if (sw_stage == SwStage::TessellationEval) {
-            sw.tes.hs_output_cp_stride = tess_constants.hs_cp_stride;
         }
     }
 };
