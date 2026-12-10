@@ -52,6 +52,9 @@ struct InfoPersistent {
 
     s32 tess_consts_dword_offset = -1;
     IR::ScalarReg tess_consts_ptr_base = IR::ScalarReg::Max;
+    u32 hs_num_input_attrs{};  ///< Attributes the hull shader reads per input control point
+    u32 hs_num_output_attrs{}; ///< Attributes it writes or reads per output control point
+    u32 hs_output_cp_stride{}; ///< Its output control point stride, when a literal in its code
     HwStage hw_stage;
     SwStage sw_stage;
 
