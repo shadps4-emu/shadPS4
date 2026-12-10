@@ -339,12 +339,15 @@ struct RuntimeInfo {
         }
     }
 
+    // Only a hull shader run with one thread can be passthrough, which the tess constants tell
+    bool NeedsTessConstants() const {
+        return sw_stage == SwStage::TessellationControl && sw.tcs.num_threads == 1;
+    }
+
     void InitFromTessConstants(Shader::TessellationDataConstantBuffer& tess_constants) {
-        if (sw_stage == SwStage::TessellationControl) {
-            sw.tcs.hs_output_cp_stride = tess_constants.hs_cp_stride;
-            sw.tcs.ls_stride = tess_constants.ls_stride;
-            sw.tcs.hs_output_base = tess_constants.hs_output_base;
-        }
+        sw.tcs.hs_output_cp_stride = tess_constants.hs_cp_stride;
+        sw.tcs.ls_stride = tess_constants.ls_stride;
+        sw.tcs.hs_output_base = tess_constants.hs_output_base;
     }
 };
 

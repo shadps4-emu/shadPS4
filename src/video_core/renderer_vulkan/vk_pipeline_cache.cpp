@@ -94,13 +94,15 @@ static u32 MapOutputs(std::span<Shader::OutputMap, 3> outputs, const AmdGpu::VsO
 // Attributes per input and per output control point of the hull shader of the draw
 static std::pair<u32, u32> HullAttributeCounts(const Shader::Info& hull_info,
                                                Shader::RuntimeInfo hull_runtime_info) {
-    Shader::TessellationDataConstantBuffer tess_constants{};
-    hull_info.ReadTessConstantBuffer(tess_constants);
-    hull_runtime_info.InitFromTessConstants(tess_constants);
-    if (hull_runtime_info.sw.tcs.IsPassthrough()) {
-        // The attributes of the local shader pass through
-        const u32 num_attrs = Common::AlignUp(tess_constants.ls_stride, 16) >> 4;
-        return {num_attrs, num_attrs};
+    if (hull_runtime_info.NeedsTessConstants()) {
+        Shader::TessellationDataConstantBuffer tess_constants{};
+        hull_info.ReadTessConstantBuffer(tess_constants);
+        hull_runtime_info.InitFromTessConstants(tess_constants);
+        if (hull_runtime_info.sw.tcs.IsPassthrough()) {
+            // The attributes of the local shader pass through
+            const u32 num_attrs = Common::AlignUp(tess_constants.ls_stride, 16) >> 4;
+            return {num_attrs, num_attrs};
+        }
     }
     return {hull_info.hs_num_input_attrs, hull_info.hs_num_output_attrs};
 }
