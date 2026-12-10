@@ -122,10 +122,9 @@ const Shader::RuntimeInfo& PipelineCache::BuildRuntimeInfo(HwStage stage, SwStag
     switch (stage) {
     case HwStage::Local: {
         BuildCommon(regs.ls_program);
-        Shader::TessellationDataConstantBuffer tess_constants{};
         const auto* hull_info = infos[u32(SwStage::TessellationControl)];
-        hull_info->ReadTessConstantBuffer(tess_constants);
-        info.hw.ls.ls_stride = tess_constants.ls_stride;
+        info.hw.ls.num_attrs =
+            HullAttributeCounts(*hull_info, runtime_infos[u32(SwStage::TessellationControl)]).first;
         break;
     }
     case HwStage::Hull:

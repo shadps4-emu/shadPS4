@@ -266,6 +266,10 @@ void EmitSetAttribute(EmitContext& ctx, IR::Attribute attr, Id value, u32 elemen
     if (IR::IsParam(attr)) {
         const u32 attr_index{u32(attr) - u32(IR::Attribute::Param0)};
         if (ctx.hw_stage == HwStage::Local) {
+            if (attr_index >= ctx.runtime_info.hw.ls.num_attrs) {
+                // The hull shader does not read it
+                return;
+            }
             const auto component_ptr = ctx.TypePointer(spv::StorageClass::Output, ctx.F32[1]);
             return op_store(ctx.OpAccessChain(component_ptr, ctx.output_attr_array,
                                               ctx.ConstU32(attr_index), ctx.ConstU32(element)));
