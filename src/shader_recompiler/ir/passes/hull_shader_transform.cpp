@@ -672,6 +672,7 @@ void HullShaderTransform(IR::Program& program, const RuntimeInfo& runtime_info) 
         IR::IREmitter ir{*entry_block, it};
 
         u32 num_attributes = Common::AlignUp(runtime_info.sw.tcs.ls_stride, 16) >> 4;
+        info.hs_num_input_attrs = num_attributes;
         info.hs_num_output_attrs = num_attributes;
         const auto invocation_id = ir.GetAttributeU32(IR::Attribute::InvocationId);
         for (u32 attr_no = 0; attr_no < num_attributes; attr_no++) {

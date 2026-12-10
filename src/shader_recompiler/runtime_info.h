@@ -80,7 +80,7 @@ struct SwVertexRuntimeInfo {
 };
 
 struct HwLocalRuntimeInfo {
-    u32 ls_stride;
+    u32 num_attrs; ///< Attributes the hull shader reads per input control point
 
     bool operator==(const HwLocalRuntimeInfo& other) const noexcept = default;
 };
