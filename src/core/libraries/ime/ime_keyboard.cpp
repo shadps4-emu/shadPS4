@@ -755,9 +755,14 @@ bool ProcessImeKeyboardEvent(SDL_Event& event) {
         ime_active && (True(ime_extended.option & OrbisImeExtOption::INIT_EXT_KEYBOARD_MODE) ||
                        ime_extended.ext_keyboard_filter ||
                        True(ime_extended.disable_device & OrbisImeDisableDevice::EXT_KEYBOARD));
-    if (keyboard_client || route) {
+    const bool is_key_event = event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP;
+    const bool client_receives = keyboard_client && (!is_key_event || ime_active ||
+                                                     EmulatorSettings.IsKeyboardUsedAsKeyboard());
+    if (client_receives || route) {
         KeyboardInput input{event, {}, ime_generation};
-        input.client = keyboard_client;
+        if (client_receives) {
+            input.client = keyboard_client;
+        }
         if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) {
             input.character = SDL_GetKeyFromScancode(event.key.scancode, event.key.mod, false);
         }
