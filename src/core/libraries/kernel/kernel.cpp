@@ -3849,8 +3849,10 @@ void RegisterLib(HleModuleDefinition& module) {
     lib.Export<&Libraries::Net::sys_htons>("jogUIsOV3-U");
     lib.Export<&Libraries::Net::sys_send>("fZOeZIOEmLw");
     lib.Export<&Libraries::Net::sys_sendto>("oBr313PppNE");
+    lib.Export<&Libraries::Net::sys_sendmsg>("aNeavPDNKzA");
     lib.Export<&Libraries::Net::sys_recv>("Ez8xjo9UF4E");
     lib.Export<&Libraries::Net::sys_recvfrom>("lUk6wrGXyMw");
+    lib.Export<&Libraries::Net::sys_recvmsg>("hI7oVeOluPM");
     lib.Export<&sceKernelGetGPI>("4oXYe9Xmk0Q");
     lib.Export<&sceKernelSetGPO>("ca7v6Cxulzs");
     lib.Export<&sceKernelGetOpenPsId>("DLORcroUqbc");
