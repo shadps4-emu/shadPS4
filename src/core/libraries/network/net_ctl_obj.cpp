@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <vector>
 #include "common/logging/log.h"
+#include "common/singleton.h"
 #include "core/emulator_settings.h"
 #include "core/libraries/error_codes.h"
+#include "core/libraries/net/net_util.h"
 #include "core/libraries/network/net_ctl_codes.h"
 #include "core/libraries/network/net_ctl_obj.h"
 #include "core/tls.h"
@@ -114,15 +116,21 @@ void NetCtlInternal::ClearIpcEvent(int event_type) {
 
 void NetCtlInternal::Connect() {
     std::scoped_lock lock{m_mutex};
-    if (EmulatorSettings.IsConnectedToNetwork()) {
+    const bool enabled = EmulatorSettings.IsConnectedToNetwork();
+    const bool has_address =
+        enabled && Common::Singleton<NetUtil::NetUtilInternal>::Instance()->RetrieveIp();
+    pending_ipc_events |= (1U << ORBIS_NET_CTL_EVENT_TYPE_IPC_INT_CONNECT_REQ_FINISHED);
+    if (has_address) {
         state_override = ORBIS_NET_CTL_STATE_IPOBTAINED;
         last_error = ORBIS_OK;
         pending_ipc_events |= (1U << ORBIS_NET_CTL_EVENT_TYPE_IPC_INT_IPOBTAINED);
     } else {
         state_override = ORBIS_NET_CTL_STATE_DISCONNECTED;
-        last_error = ORBIS_NET_CTL_ERROR_NETWORK_DISABLED;
+        last_error =
+            enabled ? ORBIS_NET_CTL_ERROR_NOT_CONNECTED : ORBIS_NET_CTL_ERROR_NETWORK_DISABLED;
         pending_ipc_events |= (1U << ORBIS_NET_CTL_EVENT_TYPE_IPC_INT_DISCONNECTED);
     }
+    last_connect_error = last_error;
 }
 
 void NetCtlInternal::Disconnect() {
@@ -147,6 +155,9 @@ int NetCtlInternal::GetState() {
 
 int NetCtlInternal::GetResult(int event_type) {
     std::scoped_lock lock{m_mutex};
+    if (event_type == ORBIS_NET_CTL_EVENT_TYPE_IPC_INT_CONNECT_REQ_FINISHED) {
+        return last_connect_error;
+    }
     if (event_type == ORBIS_NET_CTL_EVENT_TYPE_IPC_INT_DISCONNECTED) {
         return last_error;
     }
@@ -165,7 +176,8 @@ void NetCtlInternal::CheckCallback() {
         const u32 ipc_events = pending_ipc_events;
         pending_ipc_events = 0;
         if (ipc_events != 0) {
-            constexpr std::array<int, 5> kEventOrder = {
+            constexpr std::array<int, 6> kEventOrder = {
+                ORBIS_NET_CTL_EVENT_TYPE_IPC_INT_CONNECT_REQ_FINISHED,
                 ORBIS_NET_CTL_EVENT_TYPE_IPC_INT_DISCONNECT_REQ_FINISHED,
                 ORBIS_NET_CTL_EVENT_TYPE_IPC_INT_CONNECTING,
                 ORBIS_NET_CTL_EVENT_TYPE_IPC_INT_DISCONNECTED,

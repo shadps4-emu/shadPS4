@@ -50,6 +50,7 @@ public:
     std::array<NetCtlCallback, 8> ipc_callbacks{};
     std::optional<int> state_override;
     u32 pending_ipc_events{0};
+    int last_connect_error{0};
     int last_error{0};
     std::mutex m_mutex;
 };

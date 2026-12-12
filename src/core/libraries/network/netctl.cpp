@@ -18,6 +18,7 @@
 #include "core/emulator_settings.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/libs.h"
+#include "core/libraries/net/net.h"
 #include "core/libraries/net/net_util.h"
 #include "core/libraries/network/net_ctl_codes.h"
 #include "core/libraries/network/netctl.h"
@@ -183,7 +184,8 @@ int PS4_SYSV_ABI sceNetCtlGetInfo(int code, OrbisNetCtlInfo* info) {
     if (!info) {
         return ORBIS_NET_CTL_ERROR_INVALID_ADDR;
     }
-    if (!EmulatorSettings.IsConnectedToNetwork()) {
+    if (!EmulatorSettings.IsConnectedToNetwork() ||
+        netctl.GetState() != ORBIS_NET_CTL_STATE_IPOBTAINED) {
         return ORBIS_NET_CTL_ERROR_NOT_CONNECTED;
     }
 
@@ -205,14 +207,10 @@ int PS4_SYSV_ABI sceNetCtlGetInfo(int code, OrbisNetCtlInfo* info) {
                                                              : ORBIS_NET_CTL_LINK_DISCONNECTED;
         break;
     case ORBIS_NET_CTL_INFO_IP_ADDRESS: {
-        strcpy(info->ip_address,
-               "127.0.0.1"); // placeholder in case ip retrieval failed
-        auto success = netinfo->RetrieveIp();
-        if (success) {
-            strncpy(info->ip_address, netinfo->GetIp().data(), sizeof(info->ip_address));
-        } else {
-            LOG_WARNING(Lib_NetCtl, "local ip: failed to retrieve");
+        if (!netinfo->RetrieveIp()) {
+            return ORBIS_NET_CTL_ERROR_NOT_CONNECTED;
         }
+        strncpy(info->ip_address, netinfo->GetIp().c_str(), sizeof(info->ip_address));
         break;
     }
     case ORBIS_NET_CTL_INFO_NETMASK: {
@@ -241,13 +239,19 @@ int PS4_SYSV_ABI sceNetCtlGetInfo(int code, OrbisNetCtlInfo* info) {
         LOG_DEBUG(Lib_NetCtl, "http proxy config: {}", info->http_proxy_config);
         break;
     case ORBIS_NET_CTL_INFO_PRIMARY_DNS:
-        strcpy(info->primary_dns, "1.1.1.1");
-        LOG_DEBUG(Lib_NetCtl, "http primary dns: {}", info->primary_dns);
+    case ORBIS_NET_CTL_INFO_SECONDARY_DNS: {
+        const bool primary = code == ORBIS_NET_CTL_INFO_PRIMARY_DNS;
+        auto& address = primary ? info->primary_dns : info->secondary_dns;
+        std::array<u32, 2> servers{};
+        Net::sceNetGetDnsInfo(servers.data(), 0);
+        in_addr server{};
+        server.s_addr = servers[primary ? 0 : 1];
+        address[0] = '\0';
+        if (server.s_addr != 0) {
+            inet_ntop(AF_INET, &server, address, sizeof(address));
+        }
         break;
-    case ORBIS_NET_CTL_INFO_SECONDARY_DNS:
-        strcpy(info->secondary_dns, "1.1.1.1");
-        LOG_DEBUG(Lib_NetCtl, "http secondary dns: {}", info->secondary_dns);
-        break;
+    }
     case ORBIS_NET_CTL_INFO_HTTP_PROXY_SERVER:
         info->http_proxy_server[0] = '\0';
         LOG_DEBUG(Lib_NetCtl, "http proxy server: none");

@@ -48,7 +48,7 @@ s32 PS4_SYSV_ABI sceNetConfigDelMRoute();
 s32 PS4_SYSV_ABI sceNetConfigDelRoute();
 s32 PS4_SYSV_ABI sceNetConfigDelRoute6();
 s32 PS4_SYSV_ABI sceNetConfigDownInterface();
-s32 PS4_SYSV_ABI sceNetConfigEtherGetLinkMode();
+s32 PS4_SYSV_ABI sceNetConfigEtherGetLinkMode(u32 index, u32* mode);
 s32 PS4_SYSV_ABI sceNetConfigEtherPostPlugInOutEvent();
 s32 PS4_SYSV_ABI sceNetConfigEtherSetLinkMode();
 s32 PS4_SYSV_ABI sceNetConfigFlushRoute();
@@ -241,6 +241,7 @@ void RegisterLib(HleModuleDefinition& module);
 
 struct SystemHooks {
     std::function<bool()> is_online;
+    std::function<std::array<u32, 2>()> dns_servers;
     std::function<bool(std::array<u8, 6>* mac)> mac_address;
     std::function<u16()> p2p_port;
     std::function<void(u16 bound_port)> p2p_started;

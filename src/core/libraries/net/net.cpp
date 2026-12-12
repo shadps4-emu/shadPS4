@@ -19,6 +19,7 @@
 #include <source_location>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -776,8 +777,16 @@ s32 PS4_SYSV_ABI sceNetConfigDownInterface() {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceNetConfigEtherGetLinkMode() {
-    LOG_ERROR(Lib_Net, "(STUBBED) called");
+s32 PS4_SYSV_ABI sceNetConfigEtherGetLinkMode(u32 index, u32* mode) {
+    const std::string_view interface_name = sceNetGetIfName(index);
+    if (interface_name.empty() || mode == nullptr) {
+        return ORBIS_NET_CONFIG_ERROR_EFAULT;
+    }
+
+    const auto hooks = GetSystemHooks();
+    const bool connected = interface_name == "eth0" && hooks.is_online && hooks.is_online();
+    constexpr u32 EtherLinkUp = 1;
+    *mode = connected ? EtherLinkUp : 0;
     return ORBIS_OK;
 }
 
@@ -1443,11 +1452,9 @@ s32 PS4_SYSV_ABI sceNetGetDnsInfo(u32* info, s32 flags) {
         servers = g_dns_override;
     }
     if (servers[0] == 0) {
-        // What sceNetCtlGetInfo reports, while online.
         const auto hooks = GetSystemHooks();
-        if (!hooks.is_online || hooks.is_online()) {
-            const u32 cloudflare = ToBigEndian(0x01010101u);
-            servers = {cloudflare, cloudflare};
+        if (hooks.dns_servers && (!hooks.is_online || hooks.is_online())) {
+            servers = hooks.dns_servers();
         }
     }
     info[0] = servers[0];
