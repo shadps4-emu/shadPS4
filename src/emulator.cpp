@@ -474,6 +474,7 @@ bool IsSameHostVolume(const std::filesystem::path& a, const std::filesystem::pat
 struct VshDiscoveredGame {
     std::string title_id;
     std::string title_name;
+    std::unordered_map<std::string, std::string> localized_titles;
     std::string content_id;
     std::string category{"gd"};
     std::string version{"01.00"};
@@ -488,6 +489,22 @@ struct VshDiscoveredGame {
     std::filesystem::path patch_dir;
     std::string source_dir;
     bool is_external = false;
+
+    void ReadTitles(const PSF& psf) {
+        if (const auto title = psf.GetString("TITLE"); title && !title->empty()) {
+            title_name = *title;
+        }
+        for (const auto& entry : psf.GetEntries()) {
+            const std::string_view key = entry.key;
+            if (entry.param_fmt == PSFEntryFmt::Text && key.size() == 8 &&
+                key.starts_with("TITLE_") && key[6] >= '0' && key[6] <= '9' && key[7] >= '0' &&
+                key[7] <= '9') {
+                if (const auto title = psf.GetString(key); title && !title->empty()) {
+                    localized_titles.insert_or_assign(entry.key, std::string(*title));
+                }
+            }
+        }
+    }
 };
 
 struct VshGameScanResult {
@@ -637,9 +654,7 @@ VshGameScanResult MountVshGameInstallDirs(const std::filesystem::path& user_dir,
                 if (const auto v = psf.GetString("TITLE_ID"); v && !v->empty()) {
                     game.title_id = std::string(*v);
                 }
-                if (const auto v = psf.GetString("TITLE"); v && !v->empty()) {
-                    game.title_name = std::string(*v);
-                }
+                game.ReadTitles(psf);
                 if (const auto v = psf.GetString("CONTENT_ID"); v && !v->empty()) {
                     game.content_id = std::string(*v);
                 }
@@ -682,9 +697,7 @@ VshGameScanResult MountVshGameInstallDirs(const std::filesystem::path& user_dir,
                 const auto patch_sce_sys = candidate / "sce_sys";
                 PSF patch_psf;
                 if (patch_psf.Open(patch_sce_sys / "param.sfo")) {
-                    if (const auto v = patch_psf.GetString("TITLE"); v && !v->empty()) {
-                        game.title_name = std::string(*v);
-                    }
+                    game.ReadTitles(patch_psf);
                     if (const auto v = patch_psf.GetString("APP_VER"); v && !v->empty()) {
                         game.app_ver = std::string(*v);
                     }
@@ -866,14 +879,20 @@ void SyncVshGamesToAppDb(const std::filesystem::path& host_system_data_dir,
 
     bool ok = true;
     sqlite3_stmt* info_stmt = nullptr;
-    if (sqlite3_prepare_v2(
+    sqlite3_stmt* clear_titles_stmt = nullptr;
+    ok = sqlite3_prepare_v2(db.get(),
+                            "DELETE FROM tbl_appinfo WHERE titleId = ?1 "
+                            "AND key GLOB 'TITLE_[0-9][0-9]'",
+                            -1, &clear_titles_stmt, nullptr) == SQLITE_OK;
+    if (ok &&
+        sqlite3_prepare_v2(
             db.get(), "INSERT OR REPLACE INTO tbl_appinfo(titleId, key, val) VALUES(?1, ?2, ?3)",
             -1, &info_stmt, nullptr) == SQLITE_OK) {
         const auto put_text = [&](const std::string& tid, const char* key, const std::string& val) {
             sqlite3_reset(info_stmt);
             sqlite3_clear_bindings(info_stmt);
             sqlite3_bind_text(info_stmt, 1, tid.c_str(), -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(info_stmt, 2, key, -1, SQLITE_STATIC);
+            sqlite3_bind_text(info_stmt, 2, key, -1, SQLITE_TRANSIENT);
             sqlite3_bind_text(info_stmt, 3, val.c_str(), -1, SQLITE_TRANSIENT);
             if (sqlite3_step(info_stmt) != SQLITE_DONE) {
                 ok = false;
@@ -883,7 +902,7 @@ void SyncVshGamesToAppDb(const std::filesystem::path& host_system_data_dir,
             sqlite3_reset(info_stmt);
             sqlite3_clear_bindings(info_stmt);
             sqlite3_bind_text(info_stmt, 1, tid.c_str(), -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(info_stmt, 2, key, -1, SQLITE_STATIC);
+            sqlite3_bind_text(info_stmt, 2, key, -1, SQLITE_TRANSIENT);
             sqlite3_bind_int64(info_stmt, 3, val);
             if (sqlite3_step(info_stmt) != SQLITE_DONE) {
                 ok = false;
@@ -891,6 +910,12 @@ void SyncVshGamesToAppDb(const std::filesystem::path& host_system_data_dir,
         };
 
         for (const auto& game : scan_result.games) {
+            sqlite3_reset(clear_titles_stmt);
+            sqlite3_bind_text(clear_titles_stmt, 1, game.title_id.c_str(), -1, SQLITE_TRANSIENT);
+            if (sqlite3_step(clear_titles_stmt) != SQLITE_DONE) {
+                ok = false;
+                break;
+            }
             const int hdd_location = game.is_external ? 1 : 0;
             const std::string meta_path = fmt::format("/user/appmeta/{}", game.title_id);
             const std::string org_path = game.is_external
@@ -898,6 +923,9 @@ void SyncVshGamesToAppDb(const std::filesystem::path& host_system_data_dir,
                                              : fmt::format("/user/app/{}", game.title_id);
             put_text(game.title_id, "TITLE_ID", game.title_id);
             put_text(game.title_id, "TITLE", game.title_name);
+            for (const auto& [key, title] : game.localized_titles) {
+                put_text(game.title_id, key.c_str(), title);
+            }
             put_text(game.title_id, "CONTENT_ID", game.content_id);
             put_text(game.title_id, "CATEGORY", game.category);
             put_text(game.title_id, "VERSION", game.version);
@@ -937,10 +965,13 @@ void SyncVshGamesToAppDb(const std::filesystem::path& host_system_data_dir,
     } else {
         ok = false;
     }
+    sqlite3_finalize(clear_titles_stmt);
 
     std::unordered_set<std::string> pruned_titles;
     std::unordered_set<std::string> disconnected_titles;
 
+    const std::string language_key =
+        fmt::format("TITLE_{:02}", EmulatorSettings.GetConsoleLanguage());
     for (const auto& table : browse_tables) {
         if (!ok) {
             break;
@@ -1003,7 +1034,11 @@ void SyncVshGamesToAppDb(const std::filesystem::path& host_system_data_dir,
                 sqlite3_clear_bindings(upsert_stmt);
                 sqlite3_bind_text(upsert_stmt, 1, game.title_id.c_str(), -1, SQLITE_TRANSIENT);
                 sqlite3_bind_text(upsert_stmt, 2, game.content_id.c_str(), -1, SQLITE_TRANSIENT);
-                sqlite3_bind_text(upsert_stmt, 3, game.title_name.c_str(), -1, SQLITE_TRANSIENT);
+                const auto localized_title = game.localized_titles.find(language_key);
+                const auto& title = localized_title != game.localized_titles.end()
+                                        ? localized_title->second
+                                        : game.title_name;
+                sqlite3_bind_text(upsert_stmt, 3, title.c_str(), -1, SQLITE_TRANSIENT);
                 sqlite3_bind_text(upsert_stmt, 4, meta_path.c_str(), -1, SQLITE_TRANSIENT);
                 sqlite3_bind_text(upsert_stmt, 5, now_str.c_str(), -1, SQLITE_TRANSIENT);
                 sqlite3_bind_int64(upsert_stmt, 6, game.parental_level);
