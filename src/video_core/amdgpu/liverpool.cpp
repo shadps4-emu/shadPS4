@@ -667,6 +667,9 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
                     reinterpret_cast<const PM4CmdDispatchIndirect*>(header);
                 auto& cs_program = GetCsRegs();
                 const auto offset = dispatch_indirect->data_offset;
+                const VAddr args_addr = dispatch_indirect_args_addr != 0
+                                            ? dispatch_indirect_args_addr
+                                            : indirect_args_addr;
                 const auto size = sizeof(PM4CmdDispatchIndirect::GroupDimensions);
                 if (DebugState.DumpingCurrentReg()) {
                     DebugState.PushRegsDumpCompute(base_addr, reinterpret_cast<uintptr_t>(header),
@@ -678,7 +681,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
                 const auto cmd_address = reinterpret_cast<const void*>(header);
                 rasterizer->ScopeMarker(
                     "gfx:{}:DispatchIndirect", fmt::make_format_args(cmd_address),
-                    [&] { rasterizer->DispatchIndirect(indirect_args_addr, offset, size); });
+                    [&] { rasterizer->DispatchIndirect(args_addr, offset, size); });
                 break;
             }
             case PM4ItOpcode::NumInstances: {
@@ -700,7 +703,11 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
             case PM4ItOpcode::SetBase: {
                 const auto* set_base = reinterpret_cast<const PM4CmdSetBase*>(header);
                 ASSERT(set_base->base_index == PM4CmdSetBase::BaseIndex::DrawIndexIndirPatchTable);
-                indirect_args_addr = set_base->Address<u64>();
+                if (header->type3.shader_type == PM4ShaderType::ShaderCompute) {
+                    dispatch_indirect_args_addr = set_base->Address<u64>();
+                } else {
+                    indirect_args_addr = set_base->Address<u64>();
+                }
                 break;
             }
             case PM4ItOpcode::EventWrite: {
