@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <type_traits>
 
 #include "common/scope_exit.h"
@@ -14,6 +15,19 @@ namespace Core {
 /// Return address of the most recent guest call into an HLE function on this thread.
 inline thread_local VAddr g_guest_caller_address{};
 inline thread_local VAddr g_host_import_target{};
+inline std::atomic<u32> g_active_hle_import_overrides{0};
+
+inline std::atomic<VAddr (*)(const VAddr*) noexcept> g_lookup_hle_import_override{nullptr};
+
+inline VAddr ResolveHleImportTarget(VAddr* slot) noexcept {
+    if (g_active_hle_import_overrides.load(std::memory_order_acquire) != 0) [[unlikely]] {
+        const auto lookup = g_lookup_hle_import_override.load(std::memory_order_relaxed);
+        if (const VAddr override_target = lookup(slot); override_target != 0) {
+            return override_target;
+        }
+    }
+    return std::atomic_ref{*slot}.load(std::memory_order_relaxed);
+}
 
 template <auto f, bool posix_to_orbis = false>
 struct HostCallWrapperImpl;

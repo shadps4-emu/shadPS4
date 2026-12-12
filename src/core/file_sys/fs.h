@@ -29,6 +29,10 @@ namespace Core::FileSys {
 [[nodiscard]] std::optional<std::filesystem::path> ResolveGameRoot(
     const std::filesystem::path& root);
 
+[[nodiscard]] bool ConsumeVirtualPkgVerifyAllowance();
+void ClearVirtualPkgVerifyAllowance();
+[[nodiscard]] std::vector<u8> BuildVirtualPpbmData(u64 total_size);
+
 #ifdef _WIN64
 inline constexpr bool NeedsCaseInsensitiveSearch = false;
 #else
@@ -42,6 +46,7 @@ public:
         std::filesystem::path host_path;
         std::string mount; // e.g /app0
         bool read_only;
+        bool case_sensitive = false;
         std::vector<std::shared_ptr<IBackend>> backends;
     };
 
@@ -55,11 +60,17 @@ public:
     explicit MntPoints() = default;
     ~MntPoints() = default;
 
-    std::shared_ptr<IBackend> CreateBackend(const std::filesystem::path& host_path, bool read_only);
+    static bool IsCaseSensitiveGuestMount(std::string_view guest_mount);
+
+    std::shared_ptr<IBackend> CreateBackend(const std::filesystem::path& host_path, bool read_only,
+                                            bool case_sensitive = false);
 
     void Mount(const std::filesystem::path& host_folder, const std::string& guest_folder,
-               bool read_only = false);
+               bool read_only = false, std::optional<bool> case_sensitive = std::nullopt);
+    void MirrorChildMounts(std::string_view src_guest, std::string_view dst_guest,
+                           bool force_read_only = false);
     void Unmount(const std::string& guest_folder);
+    void UnmountSubtree(const std::string& guest_folder);
     void UnmountAll();
 
     std::filesystem::path GetHostPath(std::string_view guest_directory,
@@ -77,6 +88,7 @@ public:
     /// Returns true if the guest path resolves to a directory in any
     /// backend of the mount stack.
     bool IsDirectory(std::string_view guest_path);
+    bool HasChildMount(std::string_view dir);
     bool Stat(std::string_view guest_path, FileStat& out);
 
     /// Opens the guest path through the mount's backend stack. Returns
@@ -98,6 +110,14 @@ public:
 
     /// Invalidates path and case caches for the given guest path or all caches if empty.
     void InvalidateCache(std::string_view guest_path = "");
+    void SetExternalStoragePaths(std::vector<std::filesystem::path> paths) {
+        std::scoped_lock lock{m_mutex};
+        m_external_storage_paths = std::move(paths);
+    }
+    std::vector<std::filesystem::path> GetExternalStoragePaths() {
+        std::scoped_lock lock{m_mutex};
+        return m_external_storage_paths;
+    }
     const MntPair* GetMountFromHostPath(const std::string& host_path) {
         const auto host_norm = std::filesystem::path(host_path).generic_string();
         std::scoped_lock lock{m_mutex};
@@ -125,10 +145,23 @@ public:
     }
 
 private:
+    struct VirtualPkgEntry {
+        std::shared_ptr<const std::vector<u8>> data;
+        FileStat stat{};
+        u64 sfo_size{0};
+        s64 sfo_mtime_sec{0};
+    };
+
+    std::shared_ptr<const std::vector<u8>> GetVirtualAppPkg(std::string_view guest_path,
+                                                            FileStat* out_stat = nullptr);
+    std::shared_ptr<const std::vector<u8>> GetVirtualAppFile(std::string_view guest_path,
+                                                             FileStat* out_stat = nullptr);
     std::vector<std::string> CollectChildMountSegments(std::string_view dir);
     std::vector<MntPair> m_mnt_pairs;
+    std::vector<std::filesystem::path> m_external_storage_paths;
     std::vector<std::filesystem::path> path_parts;
     tsl::robin_map<std::filesystem::path, std::filesystem::path> path_cache;
+    tsl::robin_map<std::string, VirtualPkgEntry> m_virtual_pkgs;
     std::mutex m_mutex;
 };
 
@@ -143,9 +176,13 @@ enum class FileType {
 
 struct File {
     std::atomic_bool is_opened{};
+    bool is_pipe{false};
+    bool is_pipe_read{false};
+    bool is_shm{false};
     std::atomic<FileType> type{FileType::Regular};
     std::atomic<u32> ref_count{1};
     std::atomic<s32> m_flags{0};
+    s32 owner_pid{0};
     std::filesystem::path m_host_name;
     std::string m_guest_name;
     std::unique_ptr<IFile> handle;
@@ -209,6 +246,7 @@ public:
     File* GetFile(int d);
     File* GetSocket(int d);
     std::vector<int> GetSocketHandles();
+    std::vector<int> GetHandlesByPid(s32 pid);
     File* GetFile(const std::filesystem::path& host_name);
     int GetFileDescriptor(File* file);
 

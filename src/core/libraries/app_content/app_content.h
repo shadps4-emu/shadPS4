@@ -120,5 +120,6 @@ int PS4_SYSV_ABI sceAppContentGetAddcontInfoByEntitlementId();
 int PS4_SYSV_ABI sceAppContentGetAddcontInfoListByIroTag();
 int PS4_SYSV_ABI sceAppContentGetDownloadedStoreCountry();
 
+void CleanupProcessAppContent(s32 pid);
 void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::AppContent

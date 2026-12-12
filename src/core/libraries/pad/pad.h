@@ -23,6 +23,8 @@ constexpr int ORBIS_PAD_PORT_TYPE_REMOTE_CONTROL = 16;
 
 constexpr int ORBIS_PAD_CONNECTION_TYPE_LOCAL = 0;
 
+constexpr u64 ORBIS_PAD_DEVICE_ID_BASE = 0x10000001ULL;
+
 enum class OrbisPadDeviceClass {
     Invalid = -1,
     Standard = 0,
@@ -145,6 +147,7 @@ enum class OrbisPadButtonDataOffset : u32 {
     Circle = 0x2000,
     Cross = 0x4000,
     Square = 0x8000,
+    PS = 0x10000,
     TouchPad = 0x100000,
     Intercepted = 0x80000000,
 };
@@ -274,7 +277,7 @@ int PS4_SYSV_ABI scePadDeviceClassGetExtendedInformation(
     s32 handle, OrbisPadDeviceClassExtendedInformation* pExtInfo);
 int PS4_SYSV_ABI scePadDeviceClassParseData(s32 handle, const OrbisPadData* pData,
                                             OrbisPadDeviceClassData* pDeviceClassData);
-int PS4_SYSV_ABI scePadDeviceOpen();
+int PS4_SYSV_ABI scePadDeviceOpen(u64 deviceId, s32 type, s32 index);
 int PS4_SYSV_ABI scePadDisableVibration();
 int PS4_SYSV_ABI scePadDisconnectDevice();
 int PS4_SYSV_ABI scePadDisconnectPort();
@@ -283,7 +286,7 @@ int PS4_SYSV_ABI scePadEnableExtensionPort();
 int PS4_SYSV_ABI scePadEnableSpecificDeviceClass();
 int PS4_SYSV_ABI scePadEnableUsbConnection();
 int PS4_SYSV_ABI scePadGetBluetoothAddress();
-int PS4_SYSV_ABI scePadGetCapability();
+int PS4_SYSV_ABI scePadGetCapability(u32 handle, u32* pCapability);
 int PS4_SYSV_ABI scePadGetControllerInformation(s32 handle, OrbisPadControllerInformation* pInfo);
 int PS4_SYSV_ABI scePadGetDataInternal();
 int PS4_SYSV_ABI scePadGetDeviceId();
@@ -335,7 +338,7 @@ int PS4_SYSV_ABI scePadSetButtonRemappingInfo();
 int PS4_SYSV_ABI scePadSetConnection();
 int PS4_SYSV_ABI scePadSetExtensionReport();
 int PS4_SYSV_ABI scePadSetFeatureReport();
-int PS4_SYSV_ABI scePadSetForceIntercepted();
+int PS4_SYSV_ABI scePadSetForceIntercepted(bool intercepted);
 int PS4_SYSV_ABI scePadSetLightBar(s32 handle, const OrbisPadLightBarParam* pParam);
 int PS4_SYSV_ABI scePadSetLightBarBaseBrightness();
 int PS4_SYSV_ABI scePadSetLightBarBlinking();
@@ -343,7 +346,7 @@ int PS4_SYSV_ABI scePadSetLightBarForTracker(s32 handle, const OrbisPadLightBarP
 int PS4_SYSV_ABI scePadSetLoginUserNumber();
 int PS4_SYSV_ABI scePadSetMotionSensorState(s32 handle, bool bEnable);
 int PS4_SYSV_ABI scePadSetProcessFocus();
-int PS4_SYSV_ABI scePadSetProcessPrivilege();
+int PS4_SYSV_ABI scePadSetProcessPrivilege(bool privilege);
 int PS4_SYSV_ABI scePadSetProcessPrivilegeOfButtonRemapping();
 int PS4_SYSV_ABI scePadSetShareButtonMaskForRemotePlay();
 int PS4_SYSV_ABI scePadSetTiltCorrectionState(s32 handle, bool bEnable);
@@ -367,5 +370,6 @@ int PS4_SYSV_ABI scePadIsChargingCableConnected();
 int PS4_SYSV_ABI Func_89C9237E393DA243();
 int PS4_SYSV_ABI Func_EF103E845B6F0420();
 
+void CleanupProcessPad(s32 pid);
 void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Pad

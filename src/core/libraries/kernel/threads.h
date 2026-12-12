@@ -23,6 +23,8 @@ int PS4_SYSV_ABI posix_pthread_attr_setaffinity_np(PthreadAttrT* pattr, size_t c
                                                    const Cpuset* cpusetp);
 
 int PS4_SYSV_ABI posix_pthread_attr_setstack(PthreadAttrT* attr, void* stackaddr, size_t stacksize);
+int PS4_SYSV_ABI posix_pthread_attr_setdetachstate(PthreadAttrT* attr, int detachstate);
+void PS4_SYSV_ABI posix_pthread_exit(void* status);
 
 void* AllocateSystemStack(size_t size);
 

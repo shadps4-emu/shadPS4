@@ -12,6 +12,7 @@
 #include "common/error.h"
 #include "core/emulator_settings.h"
 #include "core/kernel/address_space.h"
+#include "core/kernel/dmem_map.h"
 #include "core/kernel/vm_map.h"
 #include "core/libraries/kernel/memory.h"
 
@@ -61,7 +62,9 @@ static constexpr u64 SystemReservedSize = SYSTEM_RESERVED_MAX - SYSTEM_RESERVED_
 static constexpr u64 UserSize = USER_MAX - USER_MIN + 1;
 
 // Required backing file size for mapping physical address space.
-static u64 BackingSize = ORBIS_KERNEL_TOTAL_MEM_DEV_PRO + ORBIS_KERNEL_FLEXIBLE_MEMORY_SIZE;
+static u64 BackingSize =
+    std::max<u64>(ORBIS_KERNEL_TOTAL_MEM_DEV_PRO + ORBIS_KERNEL_FLEXIBLE_MEMORY_SIZE,
+                  DmemManager::VSH_DMEM_BASE + DmemManager::VSH_DMEM_SIZE);
 
 #ifdef _WIN32
 
@@ -792,6 +795,7 @@ struct AddressSpace::Impl {
         if ((prot & PROT_EXEC) != 0) {
             ASSERT_MSG(fd == -1, "Requested execute permissions for file mapping");
             phys_addr = -1;
+            flag = MAP_PRIVATE | MAP_ANONYMOUS;
         }
 #endif
         const int handle = fd != -1 ? fd : (phys_addr != -1 ? backing_fd : -1);
@@ -856,6 +860,11 @@ AddressSpace::AddressSpace() : impl{std::make_unique<Impl>()} {
 AddressSpace::~AddressSpace() = default;
 
 void* AddressSpace::Map(VAddr virtual_addr, u64 size, PAddr phys_addr, bool is_exec) {
+#ifdef __APPLE__
+    if (is_exec) {
+        phys_addr = -1;
+    }
+#endif
     const VAddr end_addr = virtual_addr + size - 1;
     if (phys_addr != -1 && std::bit_width(end_addr) <= Traits::ADDRESS_SPACE_BITS) {
         const u64 base_page = virtual_addr >> Traits::PAGE_BITS;

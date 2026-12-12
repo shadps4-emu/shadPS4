@@ -155,9 +155,22 @@ void GameController::SetTouchpadState(int touch_index, bool touch_down, float x,
     PushStateLocked(timestamp);
 }
 
+void GameController::UpdatePowerInfo() {
+    if (!m_sdl_gamepad) {
+        m_power_state.store(SDL_POWERSTATE_NO_BATTERY, std::memory_order_relaxed);
+        m_battery_percent.store(-1, std::memory_order_relaxed);
+        return;
+    }
+    int percent = -1;
+    const SDL_PowerState power = SDL_GetGamepadPowerInfo(m_sdl_gamepad, &percent);
+    m_power_state.store(power, std::memory_order_relaxed);
+    m_battery_percent.store(percent, std::memory_order_relaxed);
+}
+
 void GameController::ConnectController(SDL_Gamepad* pad) {
     std::lock_guard lock{m_state_mutex};
     m_sdl_gamepad = pad;
+    UpdatePowerInfo();
     if (override_colour) {
         SetLightBarRGB({});
     }
@@ -177,6 +190,7 @@ void GameController::DisconnectController() {
     std::lock_guard lock{m_state_mutex};
     m_states_queue.Clear();
     m_sdl_gamepad = nullptr;
+    UpdatePowerInfo();
 
     const u8 connected_count = m_state.connected_count;
     m_state = {};
@@ -434,6 +448,7 @@ void GameControllers::OnGamepadBatteryEvent(SDL_JoystickID id) {
         if (c->m_sdl_gamepad != pad) {
             continue;
         }
+        c->UpdatePowerInfo();
         const auto bat = MapSdlBatteryStatus(pad);
         if (!bat.has_value()) {
             break;
@@ -475,6 +490,7 @@ void GameControllers::FlushPendingNotifications() {
         if (!c->m_pending_handover_notif || !c->m_sdl_gamepad) {
             continue;
         }
+        c->UpdatePowerInfo();
         if (const auto bat = MapSdlBatteryStatus(c->m_sdl_gamepad)) {
             c->m_pending_handover_notif = false;
             c->m_low_battery_notified =

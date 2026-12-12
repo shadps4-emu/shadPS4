@@ -3,6 +3,10 @@
 
 #pragma once
 
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
 #include "common/types.h"
 
 namespace Libraries {
@@ -44,13 +48,41 @@ s32 PS4_SYSV_ABI sceKernelLoadStartModuleForSysmodule(const char* moduleFileName
                                                       const void* argp, u32 flags, const void* pOpt,
                                                       s32* pRes);
 
+s32 PS4_SYSV_ABI sceKernelGetCompiledSdkVersionByPid(s32 pid, s32* ver);
+
+s32 PS4_SYSV_ABI sceKernelGetCompiledSdkVersionByPath(const char* path, s32* ver);
+
+s32 PS4_SYSV_ABI sceKernelInternalMemoryGetModuleSegmentInfo(u64* seg_info);
+
+s32 PS4_SYSV_ABI sceKernelLoadStartModuleInternalForMono(const char* moduleFileName, u64 args,
+                                                         const void* argp, u32 flags,
+                                                         const void* pOpt, s32* pRes);
+
 s32 PS4_SYSV_ABI sceKernelGetModuleInfoForUnwind(VAddr addr, s32 flags,
                                                  OrbisModuleInfoForUnwind* info);
 
 s32 PS4_SYSV_ABI sceKernelStopUnloadModule(s32 handle, u64 args, const void* argp, u32 flags,
                                            const void* pOpt, s32* pRes);
 
+s32 PS4_SYSV_ABI exit(s32 status);
+
+s32 SpawnGuestProcess(const std::string& guest_path, const std::vector<std::string>& args,
+                      s32 app_id, s32 process_type, bool is_primary_process, s32* out_pid,
+                      std::string_view sandbox_root);
+
+void SetApplicationFocusAppId(s32 app_id);
+s32 GetApplicationFocusAppId();
+void SetControllerFocusAppId(s32 app_id);
+s32 GetControllerFocusAppId();
+void SetApplicationNeoMode(bool enabled);
+void RegisterWindowTitleUpdater(std::function<void()> callback);
+void OnProcessExit(s32 pid, s32 app_id);
+void FinalizeExitedChildProcess(Core::Proc& proc);
+void TerminateChildProcess(Core::Proc& proc, s32 exit_code = -9);
+
 [[noreturn]] void HleProcessEntry(VAddr stack_base);
 void RegisterProcess(HleModuleDefinition& module);
+void RegisterDipsw(HleModuleDefinition& module);
+void RegisterSysCore(HleModuleDefinition& module);
 
 } // namespace Libraries::Kernel

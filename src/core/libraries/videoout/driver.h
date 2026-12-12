@@ -1,4 +1,4 @@
-﻿// SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+﻿// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -7,6 +7,7 @@
 #include "common/polyfill_thread.h"
 #include "core/libraries/videoout/video_out.h"
 
+#include <array>
 #include <condition_variable>
 #include <mutex>
 #include <queue>
@@ -33,7 +34,11 @@ struct VideoOutPort {
     std::condition_variable vblank_cv;
     int flip_rate = 0;
     int prev_index = -1;
+    s32 handle = 1;
+    s32 owner_pid = 0;
+    s32 owner_app_id = 0;
     bool is_open = false;
+    bool is_compositor = false;
     bool is_hdr = false;
 
     s32 FindFreeGroup() const {
@@ -76,11 +81,14 @@ struct ServiceThreadParams {
 
 class VideoOutDriver {
 public:
+    static constexpr std::size_t MaxPorts = 8;
+
     VideoOutDriver(u32 width, u32 height);
     ~VideoOutDriver();
 
-    int Open(const ServiceThreadParams* params);
+    int Open(const ServiceThreadParams* params, bool is_compositor = false);
     void Close(s32 handle);
+    void CloseProcessPorts(s32 pid);
 
     VideoOutPort* GetPort(s32 handle);
 
@@ -93,26 +101,37 @@ public:
     bool SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg, bool is_eop = false);
 
 private:
+    enum class PresentTarget {
+        None,
+        Fullscreen,
+        Overlay,
+    };
+
     struct Request {
         Vulkan::Frame* frame;
         VideoOutPort* port;
         s64 flip_arg;
         s32 index;
         bool eop;
+        bool is_overlay = false;
 
         operator bool() const noexcept {
-            return frame != nullptr;
+            return port != nullptr;
         }
     };
 
-    void Flip(const Request& req);
+    void ClosePortLocked(VideoOutPort& port, std::vector<Vulkan::Frame*>& discarded_frames);
+    bool HasOpenNonCompositorPortLocked(s32 app_id) const;
+    PresentTarget GetPortPresentTargetLocked(const VideoOutPort* port) const;
+    bool IsOverlayAllowedLocked() const;
+    void Flip(const Request& req, bool present_frame);
     void DrawBlankFrame(); // Video port out not open
-    void DrawLastFrame();  // Used when there is no flip request
+    bool DrawLastFrame();  // Used when there is no flip request
     void SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_arg, bool is_eop = false);
     void PresentThread(std::stop_token token);
 
     std::mutex mutex;
-    VideoOutPort main_port{};
+    std::array<VideoOutPort, MaxPorts> ports{};
     std::jthread present_thread;
     std::queue<Request> requests;
 };

@@ -3,8 +3,11 @@
 
 #pragma once
 
+#include <atomic>
+#include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 
 #include "common/types.h"
 #include "core/libraries/pad/pad.h"
@@ -73,6 +76,7 @@ public:
     }
 
     void SetIcon(std::span<const u8> png_data);
+    void SetTitle(std::string_view title);
 
     void WaitEvent();
     void InitTimers();
@@ -91,6 +95,8 @@ private:
     Input::GameControllers controllers{};
     WindowSystemInfo window_info{};
     SDL_Window* window{};
+    std::shared_ptr<std::atomic<SDL_Window*>> window_guard_{
+        std::make_shared<std::atomic<SDL_Window*>>(nullptr)};
     bool is_shown{};
     bool is_open{true};
 };

@@ -20,6 +20,28 @@
 
 namespace Core {
 
+static VAddr LookupProcessHleImportOverride(const VAddr* slot) noexcept {
+    auto* proc = TryCurProc();
+    if (!proc) {
+        return 0;
+    }
+    auto& dl = proc->p_dynlib;
+    if (!dl.has_hle_import_overrides.load(std::memory_order_acquire)) {
+        return 0;
+    }
+    std::shared_lock lk{dl.hle_override_mutex};
+    const auto it = dl.hle_import_overrides.find(slot);
+    return it != dl.hle_import_overrides.end() ? it->second : 0;
+}
+
+void DynlibsInfo::ClearHleImportOverrides() noexcept {
+    std::unique_lock lk{hle_override_mutex};
+    hle_import_overrides.clear();
+    if (has_hle_import_overrides.exchange(false, std::memory_order_acq_rel)) {
+        g_active_hle_import_overrides.fetch_sub(1, std::memory_order_relaxed);
+    }
+}
+
 static std::string EncodeHleDynlibId(u16 id) {
     static constexpr std::string_view alphabet =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-";
@@ -110,13 +132,22 @@ LibraryInfo* DynlibsInfo::CreateHleModule(const Libraries::HleModuleDefinition& 
             }
             strings.push_back('\0');
 
+            VAddr symbol_address = export_record.address;
+            if (owner_proc != nullptr && definition.name == "libkernel") {
+                if (nid == "+2thxYZ4syk") {
+                    symbol_address = reinterpret_cast<VAddr>(&owner_proc->guest_environ);
+                } else if (nid == "djxxOmW6-aw") {
+                    symbol_address = reinterpret_cast<VAddr>(&owner_proc->guest_progname);
+                }
+            }
+
             symbols.push_back(elf_symbol{
                 .st_name = symbol_name_offset,
                 .st_info =
                     static_cast<u8>((STB_GLOBAL << 4) | HleElfSymbolType(export_record.type)),
                 .st_other = STV_DEFAULT,
                 .st_shndx = SHN_ABS,
-                .st_value = export_record.address,
+                .st_value = symbol_address,
                 .st_size = 0,
             });
         }
@@ -203,6 +234,11 @@ LibraryInfo* DynlibsInfo::CreateHleModule(const Libraries::HleModuleDefinition& 
 KernelError DynlibsInfo::LoadHleModule(const Libraries::HleModuleDefinition& definition,
                                        LibraryInfo*& object, u32 flags) {
     std::scoped_lock lock{sx_bind};
+    return LoadHleModuleLocked(definition, object, flags);
+}
+
+KernelError DynlibsInfo::LoadHleModuleLocked(const Libraries::HleModuleDefinition& definition,
+                                             LibraryInfo*& object, u32 flags) {
     const auto path = MakeHleModulePath(definition.name);
     object = FindObjByPath(path);
     if (!object) {
@@ -250,15 +286,39 @@ KernelError DynlibsInfo::BindHleImports(const Libraries::HleModuleDefinition* de
         return KernelError::Ok;
     }
     for (const auto& table : definition->imports) {
+        if (table.module != definition->name && owner_proc != nullptr &&
+            !FindObjByPath(MakeHleModulePath(table.module)) &&
+            !FindObjByPath(std::string{table.module} + ".sprx") &&
+            !FindObjByPath(std::string{table.module} + ".prx")) {
+            if (const auto* dep_def =
+                    Libraries::FindOrRegisterHleModule(owner_proc->hle_modules, table.module)) {
+                LibraryInfo* dep_obj{};
+                if (const auto dep_error = LoadHleModuleLocked(*dep_def, dep_obj, 0);
+                    dep_error != KernelError::Ok) {
+                    return dep_error;
+                }
+            }
+        }
         for (const auto& import : table.entries) {
             VAddr resolved_addr{};
+            LibraryInfo* provider{};
             if (!LookupHleImportSymbol(import.nid, table.library, table.module, table.version,
-                                       HleElfSymbolType(import.type), resolved_addr)) {
+                                       HleElfSymbolType(import.type), resolved_addr, &provider)) {
                 LOG_ERROR(Core_Linker, "{} imports {} from {}:{} (version {})", definition->name,
                           import.nid, table.module, table.library, table.version);
                 return KernelError::NoEnt;
             }
-            *import.target = resolved_addr;
+            if (provider && !provider->is_hle) {
+                std::unique_lock lk{hle_override_mutex};
+                hle_import_overrides[import.target] = resolved_addr;
+                if (!has_hle_import_overrides.exchange(true, std::memory_order_acq_rel)) {
+                    g_lookup_hle_import_override.store(&LookupProcessHleImportOverride,
+                                                       std::memory_order_relaxed);
+                    g_active_hle_import_overrides.fetch_add(1, std::memory_order_release);
+                }
+            } else {
+                std::atomic_ref{*import.target}.store(resolved_addr, std::memory_order_relaxed);
+            }
         }
     }
     definition->imports_bound = true;
@@ -302,10 +362,10 @@ bool DynlibsInfo::ResolveStub(LibraryInfo& object, u32 symbol_index, u64& addres
         //             library, module);
     } else {
         if (library == "libc" && nid_name == "Need_sceLibc") {
-            Libraries::SysModule::g_need_scelibc = true;
+            CurProc().need_scelibc = true;
         }
         if (library == "libSceFios2" && nid_name == "sceFiosInitialize") {
-            Libraries::SysModule::g_need_fios2 = true;
+            CurProc().need_fios2 = true;
         }
     }
     return false;

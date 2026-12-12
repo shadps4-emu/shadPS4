@@ -102,9 +102,10 @@ int PS4_SYSV_ABI sceSaveDataDeleteCloudData();
 int PS4_SYSV_ABI sceSaveDataDeleteUser();
 Error PS4_SYSV_ABI sceSaveDataDirNameSearch(const OrbisSaveDataDirNameSearchCond* cond,
                                             OrbisSaveDataDirNameSearchResult* result);
-int PS4_SYSV_ABI sceSaveDataDirNameSearchInternal();
+Error PS4_SYSV_ABI sceSaveDataDirNameSearchInternal(const OrbisSaveDataDirNameSearchCond* cond,
+                                                    OrbisSaveDataDirNameSearchResult* result);
 int PS4_SYSV_ABI sceSaveDataDownload();
-int PS4_SYSV_ABI sceSaveDataGetAllSize();
+Error PS4_SYSV_ABI sceSaveDataGetAllSize(u64* size);
 int PS4_SYSV_ABI sceSaveDataGetAppLaunchedUser();
 int PS4_SYSV_ABI sceSaveDataGetAutoUploadConditions();
 int PS4_SYSV_ABI sceSaveDataGetAutoUploadRequestInfo();
@@ -148,7 +149,8 @@ Error PS4_SYSV_ABI sceSaveDataMount2(const OrbisSaveDataMount2* mount,
                                      OrbisSaveDataMountResult* mount_result);
 int PS4_SYSV_ABI sceSaveDataMount5();
 int PS4_SYSV_ABI sceSaveDataMountInternal();
-int PS4_SYSV_ABI sceSaveDataMountSys();
+Error PS4_SYSV_ABI sceSaveDataMountSys(Libraries::UserService::OrbisUserServiceUserId userId,
+                                       u32 sysId, OrbisSaveDataMountPoint* mountPoint);
 int PS4_SYSV_ABI sceSaveDataPromote5();
 int PS4_SYSV_ABI sceSaveDataRebuildDatabase();
 using OrbisSaveDataEventCallback = void(PS4_SYSV_ABI*)(const OrbisSaveDataEvent*, void*);
@@ -164,7 +166,8 @@ int PS4_SYSV_ABI sceSaveDataSetEventInfo();
 Error PS4_SYSV_ABI sceSaveDataSetParam(const OrbisSaveDataMountPoint* mountPoint,
                                        OrbisSaveDataParamType paramType, const void* paramBuf,
                                        size_t paramBufSize);
-int PS4_SYSV_ABI sceSaveDataSetSaveDataLibraryUser();
+Error PS4_SYSV_ABI
+sceSaveDataSetSaveDataLibraryUser(Libraries::UserService::OrbisUserServiceUserId userId);
 Error PS4_SYSV_ABI
 sceSaveDataSetSaveDataMemory(Libraries::UserService::OrbisUserServiceUserId userId, void* buf,
                              size_t bufSize, int64_t offset);
@@ -182,7 +185,7 @@ Error PS4_SYSV_ABI sceSaveDataTerminate();
 Error PS4_SYSV_ABI sceSaveDataTransferringMount(const OrbisSaveDataTransferringMount* mount,
                                                 OrbisSaveDataMountResult* mountResult);
 Error PS4_SYSV_ABI sceSaveDataUmount(const OrbisSaveDataMountPoint* mountPoint);
-int PS4_SYSV_ABI sceSaveDataUmountSys();
+Error PS4_SYSV_ABI sceSaveDataUmountSys(const OrbisSaveDataMountPoint* mountPoint);
 Error PS4_SYSV_ABI sceSaveDataUmountWithBackup(const OrbisSaveDataMountPoint* mountPoint);
 Error PS4_SYSV_ABI sceSaveDataUnregisterEventCallback();
 int PS4_SYSV_ABI sceSaveDataUpload();

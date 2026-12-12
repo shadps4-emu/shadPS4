@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <mutex>
 #include <optional>
@@ -91,6 +92,7 @@ public:
     virtual ~GameController() = default;
     void ConnectController(SDL_Gamepad* pad);
     void DisconnectController();
+    void UpdatePowerInfo();
 
     State ReadState();
     int ReadStates(State* states, int states_num);
@@ -111,6 +113,8 @@ public:
     float gyro_buf[3] = {0.0f, 0.0f, 0.0f}, accel_buf[3] = {0.0f, 9.81f, 0.0f};
     s32 user_id = Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID;
     SDL_Gamepad* m_sdl_gamepad = nullptr;
+    std::atomic<SDL_PowerState> m_power_state{SDL_POWERSTATE_NO_BATTERY};
+    std::atomic<int> m_battery_percent{-1};
     std::string m_pad_name;
     bool m_low_battery_notified = false;
     bool m_pending_handover_notif = false;

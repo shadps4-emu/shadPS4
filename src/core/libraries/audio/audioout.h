@@ -345,6 +345,8 @@ struct PortOut {
     /// Per-channel volume, indexed by ORBIS_AUDIO_OUT_CHANNEL_*.
     std::array<s32, 8> volume;
     s32 userId = 0;
+    s32 owner_pid = 0;
+    s32 owner_app_id = 0;
     s32 mixLevelPadSpk = ORBIS_AUDIO_OUT_MIXLEVEL_PADSPK_DEFAULT;
     bool is_restricted = false;
     bool is_mix_to_main = false;
@@ -438,5 +440,7 @@ s32 PS4_SYSV_ABI sceAudioOutSetSystemDebugState(OrbisAudioOutSystemDebugStateEle
                                                 OrbisAudioOutSystemDebugStateParam* param);
 s32 ForceClosePort(s32 handle);
 void AdjustVol();
+void SetMusicPlayerDisabled(bool disabled);
+void CleanupProcessAudioOut(s32 pid);
 void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::AudioOut

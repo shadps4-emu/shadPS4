@@ -24,7 +24,6 @@
 namespace Libraries::Np::NpManager {
 
 static bool g_shadnet_enabled = false;
-static s32 g_firmware_version = -1;
 static s32 g_active_requests = 0;
 static std::mutex g_request_mutex;
 
@@ -595,7 +594,8 @@ s32 PS4_SYSV_ABI sceNpGetNpId(Libraries::UserService::OrbisUserServiceUserId use
                               OrbisNpId* np_id) {
     LOG_DEBUG(Lib_NpManager, "user_id {}", user_id);
     if (user_id == Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID) {
-        return (g_firmware_version >= 0 && g_firmware_version < Common::ElfInfo::FW_900)
+        const s32 firmware_version = Core::GetGuestCompiledSdkVersion();
+        return (firmware_version >= 0 && firmware_version < Common::ElfInfo::FW_900)
                    ? ORBIS_NP_ERROR_USER_NOT_FOUND
                    : ORBIS_NP_ERROR_INVALID_ARGUMENT;
     }
@@ -619,7 +619,8 @@ s32 PS4_SYSV_ABI sceNpGetOnlineId(Libraries::UserService::OrbisUserServiceUserId
                                   OrbisNpOnlineId* online_id) {
     LOG_DEBUG(Lib_NpManager, "user_id {}", user_id);
     if (user_id == Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID) {
-        return (g_firmware_version >= 0 && g_firmware_version < Common::ElfInfo::FW_900)
+        const s32 firmware_version = Core::GetGuestCompiledSdkVersion();
+        return (firmware_version >= 0 && firmware_version < Common::ElfInfo::FW_900)
                    ? ORBIS_NP_ERROR_USER_NOT_FOUND
                    : ORBIS_NP_ERROR_INVALID_ARGUMENT;
     }
@@ -644,7 +645,8 @@ s32 PS4_SYSV_ABI sceNpGetNpReachabilityState(Libraries::UserService::OrbisUserSe
         return ORBIS_NP_ERROR_INVALID_ARGUMENT;
     }
     if (user_id == Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID) {
-        if (g_firmware_version < 0 || g_firmware_version >= Common::ElfInfo::FW_400) {
+        const s32 firmware_version = Core::GetGuestCompiledSdkVersion();
+        if (firmware_version < 0 || firmware_version >= Common::ElfInfo::FW_400) {
             return ORBIS_NP_ERROR_INVALID_ARGUMENT;
         }
     }
@@ -660,7 +662,8 @@ s32 PS4_SYSV_ABI sceNpGetState(Libraries::UserService::OrbisUserServiceUserId us
         return ORBIS_NP_ERROR_INVALID_ARGUMENT;
     }
     if (user_id == Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID) {
-        if (g_firmware_version < 0 || g_firmware_version >= Common::ElfInfo::FW_900) {
+        const s32 firmware_version = Core::GetGuestCompiledSdkVersion();
+        if (firmware_version < 0 || firmware_version >= Common::ElfInfo::FW_900) {
             return ORBIS_NP_ERROR_INVALID_ARGUMENT;
         }
     }
@@ -731,7 +734,8 @@ s32 PS4_SYSV_ABI sceNpHasSignedUp(Libraries::UserService::OrbisUserServiceUserId
     }
     *has_signed_up = false;
     if (user_id == Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID) {
-        if (g_firmware_version < 0 || g_firmware_version >= Common::ElfInfo::FW_900) {
+        const s32 firmware_version = Core::GetGuestCompiledSdkVersion();
+        if (firmware_version < 0 || firmware_version >= Common::ElfInfo::FW_900) {
             return ORBIS_NP_ERROR_INVALID_ARGUMENT;
         }
     }
@@ -1212,18 +1216,20 @@ void RegisterLib(HleModuleDefinition& module) {
     module.AddLibrary("libSceNpManager", 1, "libSceNpManager");
     module.AddLibrary("libSceNpManagerForToolkit", 1, "libSceNpManager");
     module.AddLibrary("libSceNpManagerCompat", 1, "libSceNpManager");
-    g_firmware_version = Core::GetGuestCompiledSdkVersion();
     g_shadnet_enabled = EmulatorSettings.IsShadNetEnabled();
 
-    // Route live NP state changes from NpHandler into the dispatch queue so they are
-    // delivered on the game's thread during sceNpCheckCallback (single delivery path).
-    // Registered before Initialize() so the initial SignedIn events are captured.
-    Libraries::Np::NpHandler::GetInstance().RegisterStateCallback(
-        [](Libraries::UserService::OrbisUserServiceUserId user_id, OrbisNpState state) {
-            QueueNpStateEvent(user_id, state);
-        },
-        nullptr);
-    Libraries::Np::NpHandler::GetInstance().Initialize();
+    static std::once_flag np_handler_once;
+    std::call_once(np_handler_once, [] {
+        // Route live NP state changes from NpHandler into the dispatch queue so they are
+        // delivered on the game's thread during sceNpCheckCallback (single delivery path).
+        // Registered before Initialize() so the initial SignedIn events are captured.
+        Libraries::Np::NpHandler::GetInstance().RegisterStateCallback(
+            [](Libraries::UserService::OrbisUserServiceUserId user_id, OrbisNpState state) {
+                QueueNpStateEvent(user_id, state);
+            },
+            nullptr);
+        Libraries::Np::NpHandler::GetInstance().Initialize();
+    });
 
     auto& lib = module.AddLibrary("libSceNpManager", 1, "libSceNpManager");
     lib.Export<&sceNpCreateRequest>("GpLQDNKICac");
