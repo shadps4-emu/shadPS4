@@ -80,6 +80,7 @@ void InstallKernelIntegration() {
     SetKernelErrnoHook([](int orbis_errno) { *Libraries::Kernel::__Error() = orbis_errno; });
     SetSystemHooks({
         .is_online = [] { return EmulatorSettings.IsConnectedToNetwork(); },
+        .dns_servers = NetUtil::NetUtilInternal::GetHostDnsServers,
         .mac_address =
             [](std::array<u8, 6>* mac) {
                 auto* netinfo = Common::Singleton<NetUtil::NetUtilInternal>::Instance();
