@@ -267,7 +267,8 @@ std::shared_ptr<IBackend> MntPoints::CreateBackend(const std::filesystem::path& 
 }
 
 void MntPoints::Mount(const std::filesystem::path& host_folder, const std::string& guest_folder,
-                      bool read_only, std::optional<bool> case_sensitive) {
+                      bool read_only, std::optional<bool> case_sensitive,
+                      const std::filesystem::path& overlay) {
     std::scoped_lock lock{m_mutex};
     const auto guest_folder_sanitized = RemoveTrailingSlashes(guest_folder);
     const bool is_case_sensitive =
@@ -277,7 +278,7 @@ void MntPoints::Mount(const std::filesystem::path& host_folder, const std::strin
     });
     if (it != m_mnt_pairs.end()) {
         if (it->host_path == host_folder && it->read_only == read_only &&
-            it->case_sensitive == is_case_sensitive) {
+            it->case_sensitive == is_case_sensitive && it->overlay == overlay) {
             LOG_DEBUG(Kernel_Fs, "Mount point {} already mounted to {}, skipping",
                       guest_folder_sanitized, host_folder.string());
             return;
@@ -289,6 +290,11 @@ void MntPoints::Mount(const std::filesystem::path& host_folder, const std::strin
 
     // Build the backend stack for this mount.
     std::vector<std::shared_ptr<IBackend>> stack;
+    if (!overlay.empty()) {
+        if (auto backend = CreateBackend(overlay, true, is_case_sensitive)) {
+            stack.push_back(std::move(backend));
+        }
+    }
     const bool eligible_for_overlays = guest_folder_sanitized == "/app0" ||
                                        guest_folder_sanitized == "/hostapp" ||
                                        guest_folder_sanitized.ends_with("/app0");
@@ -319,7 +325,7 @@ void MntPoints::Mount(const std::filesystem::path& host_folder, const std::strin
     stack.push_back(std::move(base));
 
     m_mnt_pairs.emplace_back(host_folder, guest_folder_sanitized, read_only, is_case_sensitive,
-                             std::move(stack));
+                             std::move(stack), overlay);
     // Keep mounts sorted by prefix length in descending order for longest-prefix matching.
     std::stable_sort(
         m_mnt_pairs.begin(), m_mnt_pairs.end(),
@@ -340,6 +346,7 @@ void MntPoints::MirrorChildMounts(std::string_view src_guest, std::string_view d
         std::string dst_mount;
         bool read_only;
         bool case_sensitive;
+        std::filesystem::path overlay;
     };
     std::vector<ChildMount> children;
     const std::string src_prefix = src + "/";
@@ -353,12 +360,13 @@ void MntPoints::MirrorChildMounts(std::string_view src_guest, std::string_view d
             const std::string_view suffix = std::string_view(pair.mount).substr(src.size());
             const std::string mirrored =
                 (dst == "/") ? std::string(suffix) : (dst + std::string(suffix));
-            children.push_back(
-                {pair.host_path, mirrored, pair.read_only || force_read_only, pair.case_sensitive});
+            children.push_back({pair.host_path, mirrored, pair.read_only || force_read_only,
+                                pair.case_sensitive, pair.overlay});
         }
     }
     for (const auto& child : children) {
-        Mount(child.host_path, child.dst_mount, child.read_only, child.case_sensitive);
+        Mount(child.host_path, child.dst_mount, child.read_only, child.case_sensitive,
+              child.overlay);
     }
 }
 
@@ -526,6 +534,14 @@ std::filesystem::path MntPoints::GetHostPath(std::string_view path, bool* is_rea
         return mods_path;
     } else if (path_type == HostPathType::Patch) {
         return patch_path;
+    }
+
+    if (!mount->overlay.empty()) {
+        const auto overlay_path = mount->overlay / rel_path;
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(overlay_path, ec)) {
+            return overlay_path;
+        }
     }
 
     if (need_mods && std::filesystem::exists(mods_path)) {

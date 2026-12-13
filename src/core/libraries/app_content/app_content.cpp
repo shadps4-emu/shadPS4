@@ -153,7 +153,11 @@ int PS4_SYSV_ABI sceAppContentAddcontMount(u32 service_label,
             }
 
             // We've located the correct folder.
-            mnt->Mount(entry.path(), mount_point->data, true);
+            const auto path = Core::FileSys::MntPoints::SanitizeGuestPath(mount_point->data);
+            if (!path) {
+                return ORBIS_APP_CONTENT_ERROR_PARAMETER;
+            }
+            mnt->Mount(entry.path(), *path, true);
             return ORBIS_OK;
         }
     }
@@ -185,7 +189,11 @@ int PS4_SYSV_ABI sceAppContentAddcontUnmount(OrbisAppContentMountPoint* mount_po
     LOG_INFO(Lib_AppContent, "called, mount_point = {}", mp);
 
     auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
-    mnt->Unmount(std::string{mp});
+    const auto path = Core::FileSys::MntPoints::SanitizeGuestPath(mp);
+    if (!path) {
+        return ORBIS_APP_CONTENT_ERROR_PARAMETER;
+    }
+    mnt->Unmount(*path);
     return ORBIS_OK;
 }
 
