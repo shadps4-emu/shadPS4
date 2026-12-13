@@ -83,7 +83,7 @@ public:
     u64 Flush();
     void Finish();
     void OnSubmit();
-    void OnFence();
+    void OnFence(bool writeback = false);
 
     PipelineCache& GetPipelineCache() {
         return pipeline_cache;
