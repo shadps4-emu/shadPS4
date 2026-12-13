@@ -1,15 +1,20 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <ctime>
+#include <limits>
 #include <mutex>
+#include <optional>
 #include <thread>
+#include <vector>
 
 #include "common/assert.h"
 #include "common/native_clock.h"
 #include "common/thread.h"
 #include "core/cpu_patches.h"
 #include "core/kernel/dynlib.h"
+#include "core/kernel/kernel.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/posix_error.h"
@@ -39,6 +44,62 @@ static u64 initial_host_uptime;
 static std::chrono::system_clock::time_point network_boottime;
 static std::chrono::steady_clock::time_point initial_uptime;
 static std::unique_ptr<Common::NativeClock> clock;
+
+struct TimezoneTransition {
+    s64 utc_time;
+    s32 offset_seconds;
+    s32 dst_seconds;
+};
+static_assert(sizeof(TimezoneTransition) == 16);
+
+static std::mutex timezone_mutex;
+static std::vector<TimezoneTransition> timezone_transitions;
+
+static std::optional<TimezoneTransition> GetTimezoneTransition(s64 utc_time) {
+    std::scoped_lock lock{timezone_mutex};
+    if (timezone_transitions.empty()) {
+        return std::nullopt;
+    }
+
+    const auto next =
+        std::ranges::upper_bound(timezone_transitions, utc_time, {}, &TimezoneTransition::utc_time);
+    return next == timezone_transitions.begin() ? *next : *std::prev(next);
+}
+
+static s32 PS4_SYSV_ABI sceKernelSetTimezoneInfo(const TimezoneTransition* transitions, s32 count) {
+    // libSceSystemService accumulates up to 300 transitions before submitting its table.
+    constexpr s32 MaxTransitions = 300;
+    if (count < 1 || count > MaxTransitions) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+
+    const auto start = reinterpret_cast<VAddr>(transitions);
+    const auto size = sizeof(TimezoneTransition) * static_cast<size_t>(count);
+    if (!transitions || start > std::numeric_limits<VAddr>::max() - size) {
+        return ORBIS_KERNEL_ERROR_EFAULT;
+    }
+    const auto end = start + size;
+    auto* memory = Core::Memory::Instance();
+    for (VAddr address = start; address < end;) {
+        VAddr region_end{};
+        u32 protection{};
+        if (memory->QueryProtection(address, nullptr, &region_end, &protection) !=
+                Core::KernelError::Ok ||
+            (protection & static_cast<u32>(Core::MemoryProt::CpuRead)) == 0) {
+            return ORBIS_KERNEL_ERROR_EFAULT;
+        }
+        address = region_end;
+    }
+
+    std::vector<TimezoneTransition> updated(transitions, transitions + count);
+    if (!std::ranges::is_sorted(updated, {}, &TimezoneTransition::utc_time)) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+
+    std::scoped_lock lock{timezone_mutex};
+    timezone_transitions.swap(updated);
+    return ORBIS_OK;
+}
 
 u64 PS4_SYSV_ABI sceKernelGetTscFrequency() {
     u64 freq = 0;
@@ -455,13 +516,18 @@ s32 PS4_SYSV_ABI posix_gettimeofday(OrbisKernelTimeval* tp, OrbisKernelTimezone*
         tp->tv_usec = ticks % TICKS_PER_SECOND;
     }
     if (tz) {
+        time_t t = 0;
+        time(&t);
+        if (const auto transition = GetTimezoneTransition(t)) {
+            tz->tz_minuteswest = transition->offset_seconds / 60;
+            tz->tz_dsttime = transition->dst_seconds / 60;
+            return 0;
+        }
         static int tzflag = 0;
         if (!tzflag) {
             _tzset();
             tzflag++;
         }
-        time_t t = 0;
-        time(&t);
         struct tm tm_val;
         localtime_s(&tm_val, &t);
         tz->tz_minuteswest = -static_cast<s32>(_timezone / 60);
@@ -469,14 +535,23 @@ s32 PS4_SYSV_ABI posix_gettimeofday(OrbisKernelTimeval* tp, OrbisKernelTimezone*
     }
     return 0;
 #else
-    timeval tv;
+    timeval tv{};
     const auto ret = gettimeofday(&tv, nullptr);
+    if (ret < 0) {
+        SetPosixErrno(errno);
+        return -1;
+    }
     if (tp) {
         tp->tv_sec = tv.tv_sec;
         tp->tv_usec = tv.tv_usec;
     }
     if (tz) {
         time_t t = tv.tv_sec;
+        if (const auto transition = GetTimezoneTransition(t)) {
+            tz->tz_minuteswest = transition->offset_seconds / 60;
+            tz->tz_dsttime = transition->dst_seconds / 60;
+            return 0;
+        }
         struct tm tm_val;
         localtime_r(&t, &tm_val);
         s32 is_dst = (tm_val.tm_isdst > 0) ? 1 : 0;
@@ -484,10 +559,6 @@ s32 PS4_SYSV_ABI posix_gettimeofday(OrbisKernelTimeval* tp, OrbisKernelTimezone*
         s32 standard_offset_sec = static_cast<s32>(tm_val.tm_gmtoff) - dst_sec_val;
         tz->tz_minuteswest = standard_offset_sec / 60;
         tz->tz_dsttime = dst_sec_val / 60;
-    }
-    if (ret < 0) {
-        SetPosixErrno(errno);
-        return -1;
     }
     return 0;
 #endif
@@ -541,8 +612,24 @@ Common::NativeClock* GetClock() {
 } // namespace Dev
 
 s32 PS4_SYSV_ABI sceKernelConvertUtcToLocaltime(time_t time, time_t* local_time,
-                                                struct OrbisTimesec* st, u64* dst_sec) {
+                                                struct OrbisTimesec* st, s32* dst_sec) {
     LOG_TRACE(Kernel, "Called");
+    if (const auto transition = GetTimezoneTransition(time)) {
+        const auto offset_seconds = transition->offset_seconds;
+        const auto dst_seconds = transition->dst_seconds;
+        if (local_time) {
+            *local_time = time + static_cast<s64>(offset_seconds) + dst_seconds;
+        }
+        if (st) {
+            st->t = time;
+            st->west_sec = offset_seconds;
+            st->dst_sec = dst_seconds;
+        }
+        if (dst_sec) {
+            *dst_sec = dst_seconds;
+        }
+        return ORBIS_OK;
+    }
 #ifdef _WIN32
     time_t t = time;
     struct tm tm_val;
@@ -839,6 +926,7 @@ void RegisterTime(HleModuleDefinition& module) {
     lib.Export<&sceKernelClockGetres>("wRYVA5Zolso");
     lib.Export<&sceKernelGettimeofday>("ejekcaNQNq0");
     lib.Export<&sceKernelGettimezone>("kOcnerypnQA");
+    lib.Export<&sceKernelSetTimezoneInfo>("cxdklXtQcqA");
     lib.Export<&sceKernelConvertLocaltimeToUtc>("0NTHN1NKONI");
     lib.Export<&sceKernelConvertUtcToLocaltime>("-o5uEDpN+oY");
     auto& lib_posix = module.AddLibrary("libScePosix", 1, "libkernel");
