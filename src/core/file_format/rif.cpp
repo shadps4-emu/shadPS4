@@ -25,8 +25,9 @@ bool RIF::Open(const std::filesystem::path& ridx_path, const std::filesystem::pa
     }
 
     std::vector<u8> ridx(ridxSize);
-    ridx_file.Seek(0);
-    ridx_file.Read(ridx);
+    if (ridx_file.Read(ridx) != ridx.size()) {
+        return false;
+    }
     ridx_file.Close();
 
     const u64 rifaSize = rifa_file.GetSize();
@@ -36,8 +37,9 @@ bool RIF::Open(const std::filesystem::path& ridx_path, const std::filesystem::pa
     }
 
     std::vector<u8> rifa(rifaSize);
-    rifa_file.Seek(0);
-    rifa_file.Read(rifa);
+    if (rifa_file.Read(rifa) != rifa.size()) {
+        return false;
+    }
     rifa_file.Close();
 
     return Open(ridx, rifa);
@@ -51,6 +53,11 @@ bool RIF::Open(const std::vector<u8>& ridx_buffer, const std::vector<u8>& rifa_b
     license_only_entitlements.clear();
     all_entitlements.clear();
 
+    if (ridx_buffer.size() < sizeof(RIDXHeader) || rifa_buffer.size() < sizeof(RIFAHeader)) {
+        LOG_ERROR(Core, "Truncated RIDX or RIFA header");
+        return false;
+    }
+
     RIDXHeader ridx_header{};
     std::memcpy(&ridx_header, ridx_data, sizeof(ridx_header));
 
@@ -60,6 +67,11 @@ bool RIF::Open(const std::vector<u8>& ridx_buffer, const std::vector<u8>& rifa_b
     }
     if (ridx_header.version != RIDX_VERSION) {
         LOG_ERROR(Core, "Unsupported RIDX version: 0x{:08x}", ridx_header.version);
+        return false;
+    }
+
+    if (ridx_header.entry_count > (ridx_buffer.size() - sizeof(RIDXHeader)) / sizeof(RIDXEntry)) {
+        LOG_ERROR(Core, "Truncated RIDX entries");
         return false;
     }
 
@@ -77,8 +89,10 @@ bool RIF::Open(const std::vector<u8>& ridx_buffer, const std::vector<u8>& rifa_b
         RIDXEntry entry{};
         std::memcpy(&entry, ridx_data + sizeof(RIDXHeader) + i * sizeof(RIDXEntry), sizeof(entry));
 
-        if (entry.rif_size != sizeof(RIFData)) {
-            LOG_ERROR(Core, "Invalid RIF size at {}", i);
+        if (entry.rif_size != sizeof(RIFData) || entry.rif_offset < sizeof(RIFAHeader) ||
+            entry.rif_offset > rifa_buffer.size() ||
+            entry.rif_size > rifa_buffer.size() - entry.rif_offset) {
+            LOG_ERROR(Core, "Invalid RIF entry at {}", i);
             continue;
         }
 
