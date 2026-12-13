@@ -489,19 +489,81 @@ s32 PS4_SYSV_ABI sceKernelGettimezone(OrbisKernelTimezone* tz) {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceKernelConvertLocaltimeToUtc(time_t param_1, int64_t param_2, time_t* seconds,
-                                                OrbisKernelTimezone* timezone, s32* dst_seconds) {
-    if (timezone) {
-        sceKernelGettimezone(timezone);
-        param_1 -= (timezone->tz_minuteswest + timezone->tz_dsttime) * 60;
-        if (seconds) {
-            *seconds = param_1;
-        }
-        if (dst_seconds) {
-            *dst_seconds = timezone->tz_dsttime * 60;
-        }
-    } else {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+namespace {
+
+constexpr s32 DstSeconds = 3600;
+constexpr time_t HalfYearSeconds = 182 * 24 * 60 * 60;
+
+struct ZoneInfo {
+    s32 offset_sec;
+    s32 dst_sec;
+};
+
+bool QueryZone(time_t utc, ZoneInfo& zone) {
+    tm tm_val{};
+#ifdef _WIN32
+    if (localtime_s(&tm_val, &utc) != 0) {
+        return false;
+    }
+    _tzset();
+    zone.dst_sec = tm_val.tm_isdst > 0 ? DstSeconds : 0;
+    zone.offset_sec = -static_cast<s32>(_timezone);
+#else
+    if (localtime_r(&utc, &tm_val) == nullptr) {
+        return false;
+    }
+    zone.dst_sec = tm_val.tm_isdst > 0 ? DstSeconds : 0;
+    zone.offset_sec = static_cast<s32>(tm_val.tm_gmtoff) - zone.dst_sec;
+#endif
+    return true;
+}
+
+ZoneInfo ZoneAtUtc(time_t utc) {
+    ZoneInfo zone{};
+    if (QueryZone(utc, zone)) {
+        return zone;
+    }
+    if (QueryZone(time(nullptr), zone)) {
+        zone.dst_sec = 0;
+        return zone;
+    }
+    return {};
+}
+
+bool ZoneObservesDst() {
+    const time_t now = time(nullptr);
+    return ZoneAtUtc(now).dst_sec != 0 || ZoneAtUtc(now + HalfYearSeconds).dst_sec != 0;
+}
+
+} // namespace
+
+s32 PS4_SYSV_ABI sceKernelConvertLocaltimeToUtc(time_t local_time, s32 isdst_hint, time_t* utc_time,
+                                                OrbisTimesec* st, s32* dst_seconds) {
+    const time_t utc_standard = local_time - ZoneAtUtc(local_time).offset_sec;
+    const time_t utc_dst = utc_standard - DstSeconds;
+    const bool standard_valid = ZoneAtUtc(utc_standard).dst_sec == 0;
+    const bool dst_valid = ZoneAtUtc(utc_dst).dst_sec != 0;
+
+    bool use_dst = false;
+    if (standard_valid && dst_valid) {
+        use_dst = isdst_hint > 0;
+    } else if (dst_valid) {
+        use_dst = true;
+    }
+
+    const time_t utc = use_dst ? utc_dst : utc_standard;
+    const ZoneInfo zone = ZoneAtUtc(utc);
+
+    if (utc_time != nullptr) {
+        *utc_time = utc;
+    }
+    if (st != nullptr) {
+        st->t = utc;
+        st->west_sec = zone.offset_sec;
+        st->dst_sec = zone.dst_sec;
+    }
+    if (dst_seconds != nullptr) {
+        *dst_seconds = ZoneObservesDst() ? DstSeconds : 0;
     }
     return ORBIS_OK;
 }
@@ -520,50 +582,21 @@ Common::NativeClock* GetClock() {
 s32 PS4_SYSV_ABI sceKernelConvertUtcToLocaltime(time_t time, time_t* local_time,
                                                 struct OrbisTimesec* st, u64* dst_sec) {
     LOG_TRACE(Kernel, "Called");
-#ifdef _WIN32
-    time_t t = time;
-    struct tm tm_val;
-    localtime_s(&tm_val, &t);
-    s32 is_dst = (tm_val.tm_isdst > 0) ? 1 : 0;
-    s32 dst_sec_val = is_dst ? 3600 : 0;
-    _tzset();
-    s32 west_sec_val = -static_cast<s32>(_timezone);
+    const ZoneInfo zone = ZoneAtUtc(time);
 
     if (local_time != nullptr) {
-        *local_time = time + west_sec_val + dst_sec_val;
+        *local_time = time + zone.offset_sec + zone.dst_sec;
     }
 
     if (st != nullptr) {
         st->t = time;
-        st->west_sec = west_sec_val;
-        st->dst_sec = dst_sec_val;
+        st->west_sec = zone.offset_sec;
+        st->dst_sec = zone.dst_sec;
     }
 
     if (dst_sec != nullptr) {
-        *dst_sec = dst_sec_val;
+        *dst_sec = zone.dst_sec;
     }
-#else
-    time_t t = time;
-    struct tm tm_val;
-    localtime_r(&t, &tm_val);
-    s32 is_dst = (tm_val.tm_isdst > 0) ? 1 : 0;
-    s32 dst_sec_val = is_dst ? 3600 : 0;
-    s32 west_sec_val = static_cast<s32>(tm_val.tm_gmtoff) - dst_sec_val;
-
-    if (local_time != nullptr) {
-        *local_time = time + tm_val.tm_gmtoff;
-    }
-
-    if (st != nullptr) {
-        st->t = time;
-        st->west_sec = west_sec_val;
-        st->dst_sec = dst_sec_val;
-    }
-
-    if (dst_sec != nullptr) {
-        *dst_sec = dst_sec_val;
-    }
-#endif // _WIN32
 
     return ORBIS_OK;
 }
