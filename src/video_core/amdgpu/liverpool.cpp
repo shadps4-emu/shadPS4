@@ -747,7 +747,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
             case PM4ItOpcode::EventWriteEop: {
                 const auto* event_eop = reinterpret_cast<const PM4CmdEventWriteEop*>(header);
                 if (rasterizer) {
-                    rasterizer->OnFence();
+                    rasterizer->OnFence(event_eop->tc_wb_action_ena.Value());
                 }
                 event_eop->SignalFence(
                     [](void* address, u64 data, u32 num_bytes) {
@@ -1233,7 +1233,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
         case PM4ItOpcode::ReleaseMem: {
             const auto* release_mem = reinterpret_cast<const PM4CmdReleaseMem*>(header);
             if (rasterizer) {
-                rasterizer->OnFence();
+                rasterizer->OnFence(release_mem->tc_wb_action_ena.Value());
             }
             release_mem->SignalFence(
                 [pipe_id = queue.pipe_id] {
