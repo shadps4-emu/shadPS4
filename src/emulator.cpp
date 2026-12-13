@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <random>
 #include <set>
 #include <span>
 #include <sstream>
@@ -14,6 +16,7 @@
 #include <unordered_set>
 #include <fmt/core.h>
 #include <fmt/xchar.h>
+#include <httplib.h>
 #include <hwinfo/hwinfo.h>
 #include <sqlite3.h>
 
@@ -41,6 +44,7 @@
 #include "core/emulator_settings.h"
 #include "core/emulator_state.h"
 #include "core/file_format/psf.h"
+#include "core/file_format/rif.h"
 #include "core/file_format/trp.h"
 #include "core/file_sys/fs.h"
 #include "core/kernel/dynlib.h"
@@ -48,6 +52,7 @@
 #include "core/kernel/kernel.h"
 #include "core/kernel/self.h"
 #include "core/kernel/self_patches.h"
+#include "core/libraries/app_content/app_content.h"
 #include "core/libraries/kernel/ipmi.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
@@ -476,6 +481,7 @@ struct VshDiscoveredGame {
     std::string title_name;
     std::unordered_map<std::string, std::string> localized_titles;
     std::string content_id;
+    std::array<std::string, 7> addon_service_ids;
     std::string category{"gd"};
     std::string version{"01.00"};
     std::string app_ver{"01.00"};
@@ -490,7 +496,7 @@ struct VshDiscoveredGame {
     std::string source_dir;
     bool is_external = false;
 
-    void ReadTitles(const PSF& psf) {
+    void ReadMetadata(const PSF& psf) {
         if (const auto title = psf.GetString("TITLE"); title && !title->empty()) {
             title_name = *title;
         }
@@ -502,6 +508,12 @@ struct VshDiscoveredGame {
                 if (const auto title = psf.GetString(key); title && !title->empty()) {
                     localized_titles.insert_or_assign(entry.key, std::string(*title));
                 }
+            }
+        }
+        for (size_t i = 0; i < addon_service_ids.size(); ++i) {
+            if (const auto service =
+                    psf.GetString(fmt::format("SERVICE_ID_ADDCONT_ADD_{}", i + 1))) {
+                addon_service_ids[i] = *service;
             }
         }
     }
@@ -587,7 +599,8 @@ void MountVshSystemAppMetadata(const std::filesystem::path& user_dir,
 
 VshGameScanResult MountVshGameInstallDirs(const std::filesystem::path& user_dir,
                                           Core::FileSys::MntPoints* mnt) {
-    MountCustomUserSubdir(user_dir, EmulatorSettings.GetAddonInstallDir(), "addcont", mnt);
+    const auto addon_dir = EmulatorSettings.GetAddonInstallDir();
+    MountCustomUserSubdir(user_dir, addon_dir, "addcont", mnt);
     MountCustomUserSubdir(user_dir, EmulatorSettings.GetHomeDir(), "home", mnt);
 
     VshGameScanResult result;
@@ -654,7 +667,7 @@ VshGameScanResult MountVshGameInstallDirs(const std::filesystem::path& user_dir,
                 if (const auto v = psf.GetString("TITLE_ID"); v && !v->empty()) {
                     game.title_id = std::string(*v);
                 }
-                game.ReadTitles(psf);
+                game.ReadMetadata(psf);
                 if (const auto v = psf.GetString("CONTENT_ID"); v && !v->empty()) {
                     game.content_id = std::string(*v);
                 }
@@ -697,7 +710,7 @@ VshGameScanResult MountVshGameInstallDirs(const std::filesystem::path& user_dir,
                 const auto patch_sce_sys = candidate / "sce_sys";
                 PSF patch_psf;
                 if (patch_psf.Open(patch_sce_sys / "param.sfo")) {
-                    game.ReadTitles(patch_psf);
+                    game.ReadMetadata(patch_psf);
                     if (const auto v = patch_psf.GetString("APP_VER"); v && !v->empty()) {
                         game.app_ver = std::string(*v);
                     }
@@ -744,6 +757,11 @@ VshGameScanResult MountVshGameInstallDirs(const std::filesystem::path& user_dir,
                 mnt->Mount(game.game_dir, fmt::format("/mnt/ext0/user/app/{}", game.title_id),
                            true);
                 mnt->Mount(meta_dir, fmt::format("/mnt/ext0/user/appmeta/{}", game.title_id), true);
+                const auto addons = addon_dir / game.title_id;
+                if (std::filesystem::is_directory(addons, ec)) {
+                    mnt->Mount(addons, fmt::format("/mnt/ext0/user/addcont/{}", game.title_id),
+                               true);
+                }
                 mnt->Mount(meta_dir, fmt::format("/user/appmeta/external/{}", game.title_id), true);
                 if (!game.patch_dir.empty()) {
                     mnt->Mount(game.patch_dir,
@@ -761,6 +779,394 @@ VshGameScanResult MountVshGameInstallDirs(const std::filesystem::path& user_dir,
                  internal_count, external_count);
     }
     return result;
+}
+
+struct VshAddonMetadata {
+    std::string title;
+    std::string icon_url;
+    bool license_only;
+};
+
+struct VshAddonIcon {
+    std::filesystem::path path;
+    std::string request;
+};
+
+constexpr std::string_view VshAddonImageOrigin = "https://image.api.np.km.playstation.net";
+
+void DownloadVshAddonIcons(std::stop_token stop, const std::vector<VshAddonIcon>& icons) {
+    httplib::Client client(std::string{VshAddonImageOrigin});
+    client.set_connection_timeout(5);
+    client.set_read_timeout(10);
+    client.set_max_timeout(10000);
+    constexpr size_t max_icon_bytes = 1024 * 1024;
+    for (const auto& icon : icons) {
+        if (stop.stop_requested()) {
+            return;
+        }
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(icon.path, ec)) {
+            continue;
+        }
+        std::vector<char> png;
+        const auto result = client.Get(icon.request, [&](const char* data, size_t size) {
+            if (stop.stop_requested() || size > max_icon_bytes - png.size()) {
+                return false;
+            }
+            png.insert(png.end(), data, data + size);
+            return true;
+        });
+        constexpr std::string_view signature = "\x89PNG\r\n\x1a\n";
+        if (!result || result->status != 200 || png.size() < signature.size() ||
+            !std::string_view(png.data(), png.size()).starts_with(signature)) {
+            LOG_WARNING(Loader, "Unable to download VSH add-on icon {}", icon.path.string());
+            continue;
+        }
+        auto temporary = icon.path;
+        temporary += fmt::format(".{:08x}.tmp", std::random_device{}());
+        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+        file.write(png.data(), static_cast<std::streamsize>(png.size()));
+        file.close();
+        if (file && !std::filesystem::is_regular_file(icon.path, ec)) {
+            std::filesystem::rename(temporary, icon.path, ec);
+            if (!ec) {
+                continue;
+            }
+        }
+        std::filesystem::remove(temporary, ec);
+    }
+}
+
+std::unordered_map<std::string, VshAddonMetadata> ReadVshAddonMetadata(
+    const std::filesystem::path& system_data_dir, const VshGameScanResult& scan) {
+    std::unordered_set<std::string_view> installed_titles;
+    std::unordered_set<std::string> services;
+    for (const auto& game : scan.games) {
+        installed_titles.insert(game.title_id);
+        if (const auto separator = game.content_id.rfind('-'); separator != std::string::npos) {
+            services.insert(game.content_id.substr(0, separator));
+        }
+        services.insert(game.addon_service_ids.begin(), game.addon_service_ids.end());
+    }
+    const auto* user = UserSettings.GetUserManager().GetUserByPlayerIndex(1);
+    if (installed_titles.empty()) {
+        return {};
+    }
+    const auto license_dir =
+        user ? EmulatorSettings.GetHomeDir() / fmt::format("{:08x}", user->user_id) / "license"
+             : std::filesystem::path{};
+    const std::array metadata_paths{
+        system_data_dir / "priv/license/entitlement.db",
+        Common::FS::GetUserPath(Common::FS::PathType::GameDataDir) /
+            "sys_priv/license/entitlement.db",
+    };
+    constexpr auto label_offset = Libraries::AppContent::ORBIS_APP_CONTENT_ENTITLEMENT_LABEL_OFFSET;
+    constexpr auto label_size = Libraries::AppContent::ORBIS_NP_UNIFIED_ENTITLEMENT_LABEL_SIZE - 1;
+    std::unordered_map<std::string, RIF> licenses;
+    std::unordered_map<std::string, VshAddonMetadata> addons;
+    for (const auto& path : metadata_paths) {
+        sqlite3* raw_db = nullptr;
+        const auto utf8_path = Common::FS::PathToUTF8String(path);
+        const int result =
+            sqlite3_open_v2(utf8_path.c_str(), &raw_db, SQLITE_OPEN_READONLY, nullptr);
+        std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db(raw_db, sqlite3_close);
+        if (result != SQLITE_OK) {
+            continue;
+        }
+        sqlite3_stmt* raw_tables = nullptr;
+        if (sqlite3_prepare_v2(db.get(),
+                               "SELECT name FROM sqlite_master WHERE type='table' AND "
+                               "name GLOB 'entitlement_[0-9]*' ORDER BY name",
+                               -1, &raw_tables, nullptr) != SQLITE_OK) {
+            continue;
+        }
+        std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> tables(raw_tables,
+                                                                          sqlite3_finalize);
+        while (sqlite3_step(tables.get()) == SQLITE_ROW) {
+            const std::string_view table{
+                reinterpret_cast<const char*>(sqlite3_column_text(tables.get(), 0))};
+            if (!std::ranges::all_of(table.substr(sizeof("entitlement_") - 1),
+                                     [](char c) { return c >= '0' && c <= '9'; })) {
+                continue;
+            }
+            const auto query =
+                fmt::format("SELECT Entitlement_id, CASE WHEN json_valid(JSON) THEN "
+                            "json_extract(JSON, '$.game_meta.name') END, "
+                            "CASE WHEN json_valid(JSON) THEN "
+                            "json_extract(JSON, '$.game_meta.icon_url') END, "
+                            "Package_type='PS4AL' FROM {} "
+                            "WHERE Package_type IN ('PS4AC', 'PS4AL') AND Active_flag=1",
+                            table);
+            sqlite3_stmt* raw_rows = nullptr;
+            if (sqlite3_prepare_v2(db.get(), query.c_str(), -1, &raw_rows, nullptr) != SQLITE_OK) {
+                continue;
+            }
+            std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> rows(raw_rows,
+                                                                            sqlite3_finalize);
+            while (sqlite3_step(rows.get()) == SQLITE_ROW) {
+                const auto* id = reinterpret_cast<const char*>(sqlite3_column_text(rows.get(), 0));
+                const auto* title =
+                    reinterpret_cast<const char*>(sqlite3_column_text(rows.get(), 1));
+                const auto* icon_url =
+                    reinterpret_cast<const char*>(sqlite3_column_text(rows.get(), 2));
+                const bool license_only = sqlite3_column_int(rows.get(), 3) != 0;
+                if (!id || (license_only && (!user || !title || *title == '\0'))) {
+                    continue;
+                }
+                const std::string_view content_id{id};
+                if (content_id.size() != label_offset + label_size ||
+                    content_id[label_offset - 1] != '-' ||
+                    !std::ranges::all_of(content_id, [](char c) {
+                        return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || c == '_' ||
+                               c == '-';
+                    })) {
+                    continue;
+                }
+                if (!license_only) {
+                    if (icon_url && *icon_url != '\0' &&
+                        installed_titles.contains(content_id.substr(7, 9))) {
+                        addons.try_emplace(id, VshAddonMetadata{"", icon_url, false});
+                    }
+                    continue;
+                }
+                const std::string service{content_id.substr(0, label_offset - 1)};
+                if (!services.contains(service)) {
+                    continue;
+                }
+                const auto [it, loaded] = licenses.try_emplace(service);
+                if (loaded) {
+                    it->second.Open(license_dir / (service + ".idx"),
+                                    license_dir / (service + ".rif"));
+                }
+                const auto& entitlements = it->second.GetAllEntitlements();
+                const auto entitlement =
+                    entitlements.find(std::string(content_id.substr(label_offset)));
+                if (entitlement == entitlements.end() ||
+                    entitlement->second.content_type != RIF_CONTENT_TYPE_PS4AL) {
+                    continue;
+                }
+                const auto& rif_id = entitlement->second.content_id;
+                if (content_id == std::string_view(rif_id, strnlen(rif_id, sizeof(rif_id)))) {
+                    addons.try_emplace(id, VshAddonMetadata{title, icon_url ? icon_url : "", true});
+                }
+            }
+        }
+    }
+    return addons;
+}
+
+void SyncVshAddonCatalog(const std::filesystem::path& user_dir,
+                         const std::filesystem::path& system_data_dir,
+                         const VshGameScanResult& scan, Core::FileSys::MntPoints* mnt,
+                         std::vector<VshAddonIcon>& icons) {
+    const auto addon_root = EmulatorSettings.GetAddonInstallDir();
+    std::error_code ec;
+    std::filesystem::directory_iterator games(addon_root, ec);
+    if (ec && ec != std::errc::no_such_file_or_directory) {
+        return;
+    }
+    const auto addon_metadata = ReadVshAddonMetadata(system_data_dir, scan);
+    const auto mms_dir = system_data_dir / "priv/mms";
+    std::filesystem::create_directories(mms_dir, ec);
+    if (ec) {
+        return;
+    }
+
+    const auto catalog_path = mms_dir / "addcont.db";
+    const bool new_catalog = !std::filesystem::exists(catalog_path, ec);
+    const auto catalog = Common::FS::PathToUTF8String(catalog_path);
+    sqlite3* raw_db = nullptr;
+    const int open_result = sqlite3_open_v2(catalog.c_str(), &raw_db,
+                                            SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr);
+    std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db(raw_db, sqlite3_close);
+    if (open_result != SQLITE_OK) {
+        LOG_WARNING(Loader, "Failed to open VSH add-on catalog {}", catalog);
+        return;
+    }
+    sqlite3_busy_timeout(db.get(), 3000);
+
+    constexpr std::array languages{
+        "JAPANESE",   "ENGLISH_US",    "FRENCH",     "SPANISH",   "GERMAN",     "ITALIAN",
+        "DUTCH",      "PORTUGUESE_PT", "RUSSIAN",    "KOREAN",    "CHINESE_T",  "CHINESE_S",
+        "FINNISH",    "SWEDISH",       "DANISH",     "NORWEGIAN", "POLISH",     "PORTUGUESE_BR",
+        "ENGLISH_GB", "TURKISH",       "SPANISH_LA", "ARABIC",    "FRENCH_CA",  "CZECH",
+        "HUNGARIAN",  "GREEK",         "ROMANIAN",   "THAI",      "VIETNAMESE", "INDONESIAN",
+        "UKRAINIAN",
+    };
+    std::string schema = "CREATE TABLE IF NOT EXISTS addcont ("
+                         "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "
+                         "title_id TEXT, dir_name TEXT, content_id TEXT, title TEXT, "
+                         "version INTEGER, attribute TEXT, status INTEGER";
+    std::string columns = "title_id, dir_name, content_id, title, version, attribute, status";
+    std::string values = "?1, ?2, ?3, ?4, ?5, ?6, ?7";
+    for (size_t i = 0; i < languages.size(); ++i) {
+        schema += fmt::format(", titles_{} TEXT", languages[i]);
+        columns += fmt::format(", titles_{}", languages[i]);
+        values += fmt::format(", ?{}", i + 8);
+    }
+    schema += ");"
+              "CREATE INDEX IF NOT EXISTS addcont_index ON addcont(title_id, dir_name, status);"
+              "CREATE UNIQUE INDEX IF NOT EXISTS addcont_unique_index ON addcont(content_id);"
+              "CREATE TABLE IF NOT EXISTS shadps4_addcont (id INTEGER PRIMARY KEY);";
+    if (new_catalog) {
+        schema += "PRAGMA user_version = 4;";
+    }
+    if (sqlite3_exec(db.get(), "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) != SQLITE_OK ||
+        sqlite3_exec(db.get(), schema.c_str(), nullptr, nullptr, nullptr) != SQLITE_OK ||
+        sqlite3_exec(db.get(),
+                     "DELETE FROM addcont WHERE id IN (SELECT id FROM shadps4_addcont);"
+                     "DELETE FROM shadps4_addcont;",
+                     nullptr, nullptr, nullptr) != SQLITE_OK) {
+        LOG_WARNING(Loader, "Failed to initialize VSH add-on catalog: {}",
+                    sqlite3_errmsg(db.get()));
+        return;
+    }
+
+    const auto insert =
+        fmt::format("INSERT OR IGNORE INTO addcont ({}) VALUES ({})", columns, values);
+    sqlite3_stmt* raw_stmt = nullptr;
+    if (sqlite3_prepare_v2(db.get(), insert.c_str(), -1, &raw_stmt, nullptr) != SQLITE_OK) {
+        LOG_WARNING(Loader, "Failed to prepare VSH add-on sync: {}", sqlite3_errmsg(db.get()));
+        return;
+    }
+    std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> stmt(raw_stmt, sqlite3_finalize);
+    constexpr auto label_offset = Libraries::AppContent::ORBIS_APP_CONTENT_ENTITLEMENT_LABEL_OFFSET;
+    const auto register_addon = [&](std::string_view title_id, std::string_view content_id,
+                                    std::string_view title, const PSF* psf) {
+        const auto label = content_id.substr(label_offset);
+        const auto bind_text = [&](int column, std::string_view value) {
+            sqlite3_bind_text(stmt.get(), column, value.data(), static_cast<int>(value.size()),
+                              SQLITE_TRANSIENT);
+        };
+        sqlite3_reset(stmt.get());
+        bind_text(1, title_id);
+        bind_text(2, label);
+        bind_text(3, content_id);
+        bind_text(4, title);
+        // MMS stores the add-on flags in version and the SFO version in attribute.
+        constexpr int installed_addon_flags = 0x20000000;
+        constexpr int installed_status = 0;
+        sqlite3_bind_int(stmt.get(), 5, installed_addon_flags);
+        bind_text(6, psf ? psf->GetString("VERSION").value_or("01.00") : "01.00");
+        sqlite3_bind_int(stmt.get(), 7, installed_status);
+        for (size_t i = 0; i < languages.size(); ++i) {
+            bind_text(static_cast<int>(i + 8),
+                      psf ? psf->GetString(fmt::format("TITLE_{:02}", i)).value_or("") : "");
+        }
+        if (sqlite3_step(stmt.get()) != SQLITE_DONE ||
+            (sqlite3_changes(db.get()) != 0 &&
+             sqlite3_exec(db.get(), "INSERT INTO shadps4_addcont VALUES (last_insert_rowid())",
+                          nullptr, nullptr, nullptr) != SQLITE_OK)) {
+            LOG_WARNING(Loader, "Failed to register VSH add-on {}: {}", content_id,
+                        sqlite3_errmsg(db.get()));
+            return false;
+        }
+        return true;
+    };
+    const auto queue_icon = [&](std::string_view relative, std::string_view request) {
+        const auto metadata = user_dir / "appmeta/addcont" / relative;
+        const auto icon = metadata / "icon0.png";
+        std::error_code icon_ec;
+        if (std::filesystem::is_regular_file(icon, icon_ec)) {
+            return metadata;
+        }
+        if (!request.starts_with(VshAddonImageOrigin)) {
+            return std::filesystem::path{};
+        }
+        request.remove_prefix(VshAddonImageOrigin.size());
+        if (!request.starts_with("/images/?") ||
+            request.find_first_of("\r\n") != std::string_view::npos) {
+            return std::filesystem::path{};
+        }
+        std::filesystem::create_directories(metadata, icon_ec);
+        if (icon_ec) {
+            return std::filesystem::path{};
+        }
+        icons.push_back({icon, std::string(request)});
+        return metadata;
+    };
+    std::unordered_set<std::string> mounted_addons;
+    for (const auto& game : games) {
+        const auto title_id = Common::FS::PathToUTF8String(game.path().filename());
+        const auto installed =
+            std::ranges::find(scan.games, title_id, &VshDiscoveredGame::title_id);
+        if (installed == scan.games.end() || !game.is_directory(ec)) {
+            continue;
+        }
+        for (const auto& addon : std::filesystem::directory_iterator(game.path(), ec)) {
+            const auto metadata = addon.path() / "sce_sys";
+            PSF psf;
+            if (!addon.is_directory(ec) || !psf.Open(metadata / "param.sfo") ||
+                psf.GetString("TITLE_ID") != title_id || psf.GetString("CATEGORY") != "ac") {
+                continue;
+            }
+            const auto content_id = psf.GetString("CONTENT_ID");
+            constexpr auto label_size =
+                Libraries::AppContent::ORBIS_NP_UNIFIED_ENTITLEMENT_LABEL_SIZE - 1;
+            if (!content_id || content_id->size() != label_offset + label_size ||
+                content_id->substr(7, title_id.size()) != title_id) {
+                continue;
+            }
+            const auto label = content_id->substr(label_offset);
+            const auto relative = fmt::format("{}/{}", title_id, label);
+            if (label.find_first_of("/\\") != std::string_view::npos ||
+                !mounted_addons.insert(relative).second) {
+                continue;
+            }
+
+            if (!register_addon(title_id, *content_id, psf.GetString("TITLE").value_or(label),
+                                &psf)) {
+                return;
+            }
+
+            if (Common::FS::PathToUTF8String(addon.path().filename()) != label) {
+                mnt->Mount(addon.path(), fmt::format("/user/addcont/{}", relative), true);
+            }
+            if (installed->is_external) {
+                mnt->Mount(addon.path(), fmt::format("/mnt/ext0/user/addcont/{}", relative), true);
+            }
+            std::filesystem::path artwork;
+            std::error_code icon_ec;
+            if (!std::filesystem::is_regular_file(metadata / "icon0_16.png", icon_ec) &&
+                !std::filesystem::is_regular_file(metadata / "icon0.png", icon_ec)) {
+                const auto info = addon_metadata.find(std::string(*content_id));
+                artwork =
+                    queue_icon(relative, info == addon_metadata.end() ? std::string_view{}
+                                                                      : info->second.icon_url);
+            }
+            mnt->Mount(metadata, fmt::format("/user/appmeta/addcont/{}", relative), true,
+                       std::nullopt, artwork);
+        }
+        if (ec) {
+            LOG_WARNING(Loader, "Unable to scan VSH add-ons for {}: {}", title_id, ec.message());
+            return;
+        }
+    }
+    // License-only records provide metadata to the UI; RifManager evaluates the license.
+    for (const auto& [content_id, addon] : addon_metadata) {
+        if (addon.license_only && !register_addon(std::string_view(content_id).substr(7, 9),
+                                                  content_id, addon.title, nullptr)) {
+            return;
+        }
+    }
+    if (sqlite3_exec(db.get(), "COMMIT", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        LOG_WARNING(Loader, "Failed to save VSH add-on catalog: {}", sqlite3_errmsg(db.get()));
+        return;
+    }
+
+    for (const auto& [content_id, addon] : addon_metadata) {
+        if (!addon.license_only) {
+            continue;
+        }
+        const std::string_view id{content_id};
+        const auto relative = fmt::format("{}/{}", id.substr(7, 9), id.substr(label_offset));
+        const auto guest = fmt::format("/user/appmeta/addcont/{}", relative);
+        if (mounted_addons.contains(relative) || mnt->Exists(guest + "/icon0_16.png") ||
+            mnt->Exists(guest + "/icon0.png")) {
+            continue;
+        }
+        queue_icon(relative, addon.icon_url);
+    }
 }
 
 void SyncVshGamesToAppDb(const std::filesystem::path& host_system_data_dir,
@@ -927,6 +1333,15 @@ void SyncVshGamesToAppDb(const std::filesystem::path& host_system_data_dir,
                 put_text(game.title_id, key.c_str(), title);
             }
             put_text(game.title_id, "CONTENT_ID", game.content_id);
+            for (size_t i = 0; i < game.addon_service_ids.size(); ++i) {
+                const auto key = fmt::format("SERVICE_ID_ADDCONT_ADD_{}", i + 1);
+                const auto& service = game.addon_service_ids[i];
+                if (service.empty()) {
+                    put_int(game.title_id, key.c_str(), 0);
+                } else {
+                    put_text(game.title_id, key.c_str(), service);
+                }
+            }
             put_text(game.title_id, "CATEGORY", game.category);
             put_text(game.title_id, "VERSION", game.version);
             put_text(game.title_id, "APP_VER", game.app_ver);
@@ -1783,6 +2198,7 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         }
     }
 
+    std::jthread addon_icon_thread;
     const auto host_system_data_dir = user_dir / "system_data";
     if (is_system_elf) {
         std::error_code ec;
@@ -1817,6 +2233,14 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
                 const auto host_ext_tmp_dir = user_dir / "ext_tmp";
                 std::filesystem::create_directories(host_ext_tmp_dir, ec_ext0);
                 mnt->Mount(host_ext_tmp_dir, "/mnt/ext_tmp");
+            }
+            std::vector<VshAddonIcon> addon_icons;
+            SyncVshAddonCatalog(user_dir, host_system_data_dir, vsh_games, mnt, addon_icons);
+            if (!addon_icons.empty()) {
+                addon_icon_thread =
+                    std::jthread{[icons = std::move(addon_icons)](std::stop_token stop) {
+                        DownloadVshAddonIcons(stop, icons);
+                    }};
             }
             SyncVshGamesToAppDb(host_system_data_dir, vsh_games);
             SyncVshGamesToBgft(user_dir, host_system_data_dir, host_ext0_dir, vsh_games, mnt);

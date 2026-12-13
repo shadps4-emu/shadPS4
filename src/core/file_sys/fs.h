@@ -48,6 +48,7 @@ public:
         bool read_only;
         bool case_sensitive = false;
         std::vector<std::shared_ptr<IBackend>> backends;
+        std::filesystem::path overlay;
     };
 
     enum class HostPathType {
@@ -66,7 +67,8 @@ public:
                                             bool case_sensitive = false);
 
     void Mount(const std::filesystem::path& host_folder, const std::string& guest_folder,
-               bool read_only = false, std::optional<bool> case_sensitive = std::nullopt);
+               bool read_only = false, std::optional<bool> case_sensitive = std::nullopt,
+               const std::filesystem::path& overlay = {});
     void MirrorChildMounts(std::string_view src_guest, std::string_view dst_guest,
                            bool force_read_only = false);
     void Unmount(const std::string& guest_folder);
@@ -142,13 +144,13 @@ public:
     }
 
 private:
-    struct VirtualPkgEntry {
-        std::shared_ptr<const std::vector<u8>> data;
     static bool IsPathInMount(std::string_view path, std::string_view mount) {
         return path.starts_with(mount) &&
                (path.size() == mount.size() || path[mount.size()] == '/');
     }
 
+    struct VirtualPkgEntry {
+        std::shared_ptr<const std::vector<u8>> data;
         FileStat stat{};
         u64 sfo_size{0};
         s64 sfo_mtime_sec{0};
