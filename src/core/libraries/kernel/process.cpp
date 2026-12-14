@@ -18,6 +18,7 @@
 #include "common/assert.h"
 #include "common/elf_info.h"
 #include "common/logging/log.h"
+#include "common/memory_patcher.h"
 #include "common/path_util.h"
 #include "common/singleton.h"
 #include "common/thread.h"
@@ -47,6 +48,7 @@
 #include "core/libraries/libs.h"
 #include "core/libraries/pad/pad.h"
 #include "core/libraries/videoout/video_out.h"
+#include "emulator.h"
 
 namespace Libraries::Kernel {
 
@@ -60,6 +62,7 @@ static std::mutex g_metadata_mutex;
 static std::optional<s32> g_active_metadata_app_id;
 static Common::ElfInfo::MetadataSnapshot g_vsh_elf_snapshot{};
 static PSF g_vsh_psf_snapshot{};
+static std::string g_vsh_patch_serial_snapshot{};
 static std::mutex g_title_updater_mutex;
 static std::function<void()> g_title_updater;
 
@@ -144,13 +147,22 @@ static void LoadChildProcessMetadata(Core::Proc& child, const std::string& guest
         return;
     }
 
+    std::vector<std::string> child_np_comm_ids;
+    std::map<s32, std::string> child_trophy_index_map;
+    if (!loaded_psf_dir.empty() && mnt->Exists(loaded_psf_dir + "/npbind.dat")) {
+        child_trophy_index_map = Core::ExtractTrophies(
+            loaded_psf_dir + "/npbind.dat", loaded_psf_dir + "/trophy", &child_np_comm_ids);
+    }
+
     std::scoped_lock lk{g_metadata_mutex};
     if (!g_active_metadata_app_id.has_value()) {
         g_vsh_elf_snapshot = Common::ElfInfo::Instance().SaveMetadata();
         g_vsh_psf_snapshot = *Common::Singleton<PSF>::Instance();
+        g_vsh_patch_serial_snapshot = MemoryPatcher::g_game_serial;
     }
     g_active_metadata_app_id = child.app_id;
     *Common::Singleton<PSF>::Instance() = psf;
+    MemoryPatcher::g_game_serial = !serial.empty() ? serial : child.cusa_name;
 
     auto meta = Common::ElfInfo::Instance().SaveMetadata();
     meta.initialized = true;
@@ -180,6 +192,8 @@ static void LoadChildProcessMetadata(Core::Proc& child, const std::string& guest
             }
         }
     }
+    meta.np_comm_ids = std::move(child_np_comm_ids);
+    meta.trophy_index_map = std::move(child_trophy_index_map);
     Common::ElfInfo::Instance().RestoreMetadata(meta);
     child.neo_mode = -1;
     NotifyWindowTitleChanged();
@@ -1296,6 +1310,7 @@ void OnProcessExit(s32 pid, s32 app_id) {
         if (g_active_metadata_app_id == app_id) {
             Common::ElfInfo::Instance().RestoreMetadata(g_vsh_elf_snapshot);
             *Common::Singleton<PSF>::Instance() = g_vsh_psf_snapshot;
+            MemoryPatcher::g_game_serial = g_vsh_patch_serial_snapshot;
             g_active_metadata_app_id.reset();
             Core::UpdateGuestTscMultiplier();
             metadata_restored = true;

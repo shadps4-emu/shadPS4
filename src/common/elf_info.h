@@ -75,6 +75,8 @@ public:
         PSFAttributes psf_attributes{};
         std::vector<u8> splash_data{};
         std::filesystem::path game_folder{};
+        std::vector<std::string> np_comm_ids{};
+        std::map<s32, std::string> trophy_index_map{};
     };
 
 private:
@@ -185,6 +187,8 @@ public:
             .psf_attributes = psf_attributes,
             .splash_data = splash_data,
             .game_folder = game_folder,
+            .np_comm_ids = npCommIds,
+            .trophy_index_map = trophy_index_map,
         };
     }
 
@@ -199,6 +203,8 @@ public:
         psf_attributes = snapshot.psf_attributes;
         splash_data = snapshot.splash_data;
         game_folder = snapshot.game_folder;
+        npCommIds = snapshot.np_comm_ids;
+        trophy_index_map = snapshot.trophy_index_map;
     }
 
     static u32 ParsePubtoolSdkVer(std::string_view pubtool_info, u32 default_ver) {
