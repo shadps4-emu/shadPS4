@@ -15,6 +15,8 @@
 namespace Libraries::SysModule {
 
 bool g_need_scelibc = false, g_need_fios2 = false;
+static bool g_discmap_preloaded = false;
+static std::array<bool, g_num_modules> g_stubbed_modules{};
 
 s32 GetModule(s32 id, s32* handle) {
     if (id == 0) {
@@ -176,12 +178,14 @@ s32 LoadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
             guest_path.c_str(), argc, argv, 0, nullptr, &start_result);
         if (handle >= 0) {
             mod.handle = handle;
+            g_stubbed_modules[index] = false;
         } else if (handle == ORBIS_KERNEL_ERROR_ENOENT) {
             if (Libraries::IsSystemModuleLleAllowed(mod_name)) {
                 LOG_INFO(Loader, "No HLE available for {} module", mod_name);
             }
             // Some internal checks rely on a handle, stub a valid one.
             mod.handle = stub_handle++;
+            g_stubbed_modules[index] = true;
             start_result = ORBIS_OK;
         } else {
             LOG_ERROR(Lib_SysModule, "Failed to load system library {}: {:#x}", mod_name, handle);
@@ -254,16 +258,13 @@ s32 UnloadModule(s32 id, s32 argc, const void* argv, s32* res_out, bool is_inter
             continue;
         }
 
-        // Skips checking libSceDiscMap
-        if (i == 0x22) {
-            continue;
-        }
-
         // If the module is loaded once, and is part of the second preload list,
         // then return OK and do nothing.
-        for (s32 index : g_preload_list_2) {
-            if (index == i && mod.is_loaded == 1) {
-                return ORBIS_OK;
+        if (i != 0x22 || g_discmap_preloaded) {
+            for (s32 index : g_preload_list_2) {
+                if (index == i && mod.is_loaded == 1) {
+                    return ORBIS_OK;
+                }
             }
         }
 
@@ -283,7 +284,8 @@ s32 UnloadModule(s32 id, s32 argc, const void* argv, s32* res_out, bool is_inter
 
     // Unload the module and it's dependencies
     for (s64 i = 0; i < mod.num_to_load; i++) {
-        OrbisSysmoduleModuleInternal dep_mod = g_modules_array[mod.to_load[i]];
+        const u16 dep_index = mod.to_load[i];
+        OrbisSysmoduleModuleInternal& dep_mod = g_modules_array[dep_index];
         // If this is a debug module and we're not emulating a devkit, skip it.
         if ((dep_mod.flags & OrbisSysmoduleModuleInternalFlags::IsDebug) != 0 &&
             !EmulatorSettings.IsDevKit()) {
@@ -298,13 +300,28 @@ s32 UnloadModule(s32 id, s32 argc, const void* argv, s32* res_out, bool is_inter
         // By this point, all necessary checks are performed, decrement the load count.
         dep_mod.is_loaded--;
 
-        // Normally, this is where the real library would actually unload the module,
-        // through a call to sceKernelStopUnloadModule.
-        // As we don't implement module unloading, this behavior is skipped.
+        // If this was the last load for an LLE module, unload it.
+        if (dep_mod.is_loaded == 0 && !g_stubbed_modules[dep_index]) {
+            s32 ret = 0;
+            s32 unload_ret = 0;
+            if (i == 0) {
+                // Unloading the module this was called on, apply args and save return.
+                ret = g_libkernel->sceKernelStopUnloadModule(dep_mod.handle, argc, argv, 0, nullptr,
+                                                             &unload_ret);
+                if (res_out) {
+                    *res_out = unload_ret;
+                }
+            } else {
+                // Unloading a dependency, arguments are skipped and the unload result is ignored.
+                ret = g_libkernel->sceKernelStopUnloadModule(dep_mod.handle, 0, nullptr, 0, nullptr,
+                                                             &unload_ret);
+            }
 
-        // Stub success during requested module unload.
-        if (i == 0 && res_out != nullptr) {
-            *res_out = ORBIS_OK;
+            if (ret < 0) {
+                LOG_ERROR(Lib_SysModule, "module unloading failed, ret {:#x}",
+                          static_cast<u32>(ret));
+                return ret;
+            }
         }
     }
     return ORBIS_OK;
@@ -328,8 +345,11 @@ s32 PreloadModulesForLibkernel() {
         }
 
         // libSceDiscMap case, skipped on newer SDK versions.
-        if (module_index == 0x22 && sdk_ver >= Common::ElfInfo::FW_200) {
-            continue;
+        if (module_index == 0x22) {
+            if (sdk_ver >= Common::ElfInfo::FW_200) {
+                continue;
+            }
+            g_discmap_preloaded = true;
         }
 
         // libSceDbgAssist is skipped on non-testkit consoles.
