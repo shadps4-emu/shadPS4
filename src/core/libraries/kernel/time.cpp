@@ -492,7 +492,6 @@ s32 PS4_SYSV_ABI sceKernelGettimezone(OrbisKernelTimezone* tz) {
 namespace {
 
 constexpr s32 DstSeconds = 3600;
-constexpr time_t HalfYearSeconds = 182 * 24 * 60 * 60;
 
 struct ZoneInfo {
     s32 offset_sec;
@@ -530,11 +529,6 @@ ZoneInfo ZoneAtUtc(time_t utc) {
     return {};
 }
 
-bool ZoneObservesDst() {
-    const time_t now = time(nullptr);
-    return ZoneAtUtc(now).dst_sec != 0 || ZoneAtUtc(now + HalfYearSeconds).dst_sec != 0;
-}
-
 } // namespace
 
 s32 PS4_SYSV_ABI sceKernelConvertLocaltimeToUtc(time_t local_time, s32 isdst_hint, time_t* utc_time,
@@ -563,7 +557,7 @@ s32 PS4_SYSV_ABI sceKernelConvertLocaltimeToUtc(time_t local_time, s32 isdst_hin
         st->dst_sec = zone.dst_sec;
     }
     if (dst_seconds != nullptr) {
-        *dst_seconds = ZoneObservesDst() ? DstSeconds : 0;
+        *dst_seconds = zone.dst_sec;
     }
     return ORBIS_OK;
 }
@@ -580,7 +574,7 @@ Common::NativeClock* GetClock() {
 } // namespace Dev
 
 s32 PS4_SYSV_ABI sceKernelConvertUtcToLocaltime(time_t time, time_t* local_time,
-                                                struct OrbisTimesec* st, u64* dst_sec) {
+                                                struct OrbisTimesec* st, s32* dst_sec) {
     LOG_TRACE(Kernel, "Called");
     const ZoneInfo zone = ZoneAtUtc(time);
 
