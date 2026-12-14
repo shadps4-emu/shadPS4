@@ -232,7 +232,8 @@ s32 ReadCompiledSdkVersion(const std::string& guest_or_host_path) {
 }
 
 std::map<s32, std::string> ExtractTrophies(std::string_view npbind_guest,
-                                           std::string_view trophy_dir_guest) {
+                                           std::string_view trophy_dir_guest,
+                                           std::vector<std::string>* out_np_comm_ids) {
     std::map<s32, std::string> trophy_index_map{};
 
     auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
@@ -249,8 +250,12 @@ std::map<s32, std::string> ExtractTrophies(std::string_view npbind_guest,
         LOG_WARNING(Common_Filesystem, "No NPCommIDs in npbind.dat");
         return trophy_index_map;
     }
-    auto& game_info = Common::ElfInfo::Instance();
-    game_info.SetNpCommIds(np_comm_ids);
+    if (out_np_comm_ids != nullptr) {
+        *out_np_comm_ids = np_comm_ids;
+    } else {
+        auto& game_info = Common::ElfInfo::Instance();
+        game_info.SetNpCommIds(np_comm_ids);
+    }
 
     if (!mnt->IsDirectory(trophy_dir_guest)) {
         LOG_WARNING(Common_Filesystem, "Game does not contain a trophy directory");
