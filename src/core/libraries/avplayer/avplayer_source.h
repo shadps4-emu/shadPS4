@@ -220,9 +220,10 @@ private:
     std::atomic_bool m_is_eof = false;
     std::atomic_bool m_is_jumping = false;
     std::atomic_bool m_pause_jump_frame_pending = false;
+    std::atomic_bool m_jump_complete_pending = false;
     // Decoded frames older than these timestamps (in ms) are dropped after a jump.
-    std::atomic<u64> m_video_skip_until = 0;
-    std::atomic<u64> m_audio_skip_until = 0;
+    std::atomic<std::optional<u64>> m_video_skip_until{};
+    std::atomic<std::optional<u64>> m_audio_skip_until{};
 
     std::unique_ptr<IDataStreamer> m_up_data_streamer;
 

@@ -403,8 +403,9 @@ bool AvPlayerSource::Stop() {
     m_is_paused = false;
     m_is_eof = false;
     m_pause_jump_frame_pending = false;
-    m_video_skip_until = 0;
-    m_audio_skip_until = 0;
+    m_jump_complete_pending = false;
+    m_video_skip_until = std::nullopt;
+    m_audio_skip_until = std::nullopt;
 
     return true;
 }
@@ -464,8 +465,12 @@ bool AvPlayerSource::JumpToTime(u64 time) {
     } else {
         // The seek lands on a key frame before the requested time. Decoded frames that precede
         // the requested time are dropped by the decoder threads.
-        m_video_skip_until = m_video_stream_index.has_value() ? time : 0;
-        m_audio_skip_until = m_audio_stream_index.has_value() ? time : 0;
+        if (m_video_stream_index.has_value()) {
+            m_video_skip_until = time;
+        }
+        if (m_audio_stream_index.has_value()) {
+            m_audio_skip_until = time;
+        }
     }
     if (m_video_codec_context != nullptr) {
         avcodec_flush_buffers(m_video_codec_context.get());
@@ -490,12 +495,20 @@ bool AvPlayerSource::JumpToTime(u64 time) {
     // While paused the player still delivers the first frame after the jump, so that
     // the game can show the new position.
     m_pause_jump_frame_pending = m_is_paused.load();
+    // The game is notified once the first data after the jump has been delivered.
+    m_jump_complete_pending = result;
     m_is_eof = false;
 
     StartPthread(m_demuxer_thread, m_demuxer_stop, DemuxerThreadEntry, this);
     StartPthread(m_video_decoder_thread, m_video_decoder_stop, VideoDecoderThreadEntry, this);
     StartPthread(m_audio_decoder_thread, m_audio_decoder_stop, AudioDecoderThreadEntry, this);
     m_is_jumping = false;
+
+    // A paused audio-only source has no frame to deliver, so the jump is already complete.
+    if (result && m_is_paused && !m_video_stream_index.has_value() &&
+        m_jump_complete_pending.exchange(false)) {
+        m_state.OnWarning(ORBIS_AVPLAYER_ERROR_WAR_JUMP_COMPLETE);
+    }
 
     return result;
 }
@@ -550,6 +563,9 @@ bool AvPlayerSource::GetVideoData(AvPlayerFrameInfoEx& video_info) {
     if (is_jump_frame) {
         m_pause_jump_frame_pending = false;
     }
+    if (m_jump_complete_pending.exchange(false)) {
+        m_state.OnWarning(ORBIS_AVPLAYER_ERROR_WAR_JUMP_COMPLETE);
+    }
     return true;
 }
 
@@ -580,6 +596,9 @@ bool AvPlayerSource::GetAudioData(AvPlayerFrameInfo& audio_info) {
     audio_info.details.audio.size = frame->info.details.audio.size;
     audio_info.details.audio.channel_count = frame->info.details.audio.channel_count;
     m_current_audio_frame = std::move(frame);
+    if (!m_video_stream_index.has_value() && m_jump_complete_pending.exchange(false)) {
+        m_state.OnWarning(ORBIS_AVPLAYER_ERROR_WAR_JUMP_COMPLETE);
+    }
     return true;
 }
 
@@ -716,8 +735,8 @@ void AvPlayerSource::DemuxerThread(std::stop_token stop) {
                 if (m_is_looping) {
                     LOG_INFO(Lib_AvPlayer, "EOF reached in demuxer. Looping the source...");
                     m_state.OnWarning(ORBIS_AVPLAYER_ERROR_WAR_LOOPING_BACK);
-                    m_video_skip_until = 0;
-                    m_audio_skip_until = 0;
+                    m_video_skip_until = std::nullopt;
+                    m_audio_skip_until = std::nullopt;
                     avio_seek(m_avformat_context->pb, 0, SEEK_SET);
                     if (m_video_stream_index.has_value()) {
                         const auto index = m_streams[m_video_stream_index.value()].ffmpeg_index;
@@ -821,20 +840,20 @@ static u64 FrameTimestampMillis(const AVFrame& frame, AVRational time_base) {
 
 // Returns true for frames decoded after a jump that precede the requested time.
 static bool IsFrameBeforeJumpTarget(const AVFrame& frame, AVRational time_base,
-                                    std::atomic<u64>& skip_until) {
+                                    std::atomic<std::optional<u64>>& skip_until) {
     const auto target = skip_until.load();
-    if (target == 0) {
+    if (!target.has_value()) {
         return false;
     }
     if (frame.best_effort_timestamp == AV_NOPTS_VALUE && frame.pts == AV_NOPTS_VALUE &&
         frame.pkt_dts == AV_NOPTS_VALUE) {
-        skip_until = 0;
+        skip_until = std::nullopt;
         return false;
     }
-    if (FrameTimestampMillis(frame, time_base) < target) {
+    if (FrameTimestampMillis(frame, time_base) < target.value()) {
         return true;
     }
-    skip_until = 0;
+    skip_until = std::nullopt;
     return false;
 }
 
