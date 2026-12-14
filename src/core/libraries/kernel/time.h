@@ -82,7 +82,7 @@ s32 PS4_SYSV_ABI sceKernelConvertLocaltimeToUtc(time_t local_time, s32 isdst_hin
                                                 OrbisTimesec* st, s32* dst_seconds);
 
 s32 PS4_SYSV_ABI sceKernelConvertUtcToLocaltime(time_t time, time_t* local_time, OrbisTimesec* st,
-                                                u64* dst_sec);
+                                                s32* dst_sec);
 s32 PS4_SYSV_ABI sceKernelUsleep(u32 microseconds);
 s32 PS4_SYSV_ABI posix_clock_gettime(u32 clock_id, OrbisKernelTimespec* ts);
 s32 PS4_SYSV_ABI posix_clock_settime(s32 clock_id, OrbisKernelTimespec* tp);
