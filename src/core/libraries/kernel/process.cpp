@@ -793,21 +793,7 @@ s32 PS4_SYSV_ABI sceKernelGetModuleList2(s32* handles, u64 num_array, u64* out_c
 }
 
 s32 PS4_SYSV_ABI sceKernelGetModuleListInternal(s32* handles, u64 num_array, u64* out_count) {
-    if (out_count == nullptr || (handles == nullptr && num_array > 0)) {
-        return ORBIS_KERNEL_ERROR_EFAULT;
-    }
-
-    auto& dl = Core::CurProc().p_dynlib;
-    std::shared_lock lk{dl.sx_bind};
-    if (dl.obj_count > num_array) {
-        return ORBIS_KERNEL_ERROR_ENOMEM;
-    }
-    u64 idx = 0;
-    for (const auto& module : dl.objects) {
-        handles[idx++] = module.id;
-    }
-    *out_count = idx;
-    return ORBIS_OK;
+    return ToOrbisError(Core::SysDynlibGetList(Core::CurProc(), handles, num_array, out_count));
 }
 
 s32 PS4_SYSV_ABI sceKernelIsModuleLoaded(const char* name) {
