@@ -20,7 +20,7 @@ s32 NativeToPosixErrno(s32 const e);
 s32* PS4_SYSV_ABI __Error();
 const char* PS4_SYSV_ABI sceKernelGetFsSandboxRandomWord();
 
-constexpr u32 CURRENT_FIRMWARE_VERSION = 0x14040001;
+constexpr u32 CURRENT_FIRMWARE_VERSION = 0x14050001;
 
 s32* PS4_SYSV_ABI __Error();
 
