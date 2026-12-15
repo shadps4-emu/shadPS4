@@ -91,20 +91,22 @@ std::mutex exit_mutex{};
 
 static std::string BuildWindowTitle(std::string_view id, std::string_view title,
                                     std::string_view app_version) {
-    const std::string game_title = fmt::format("{} - {} <{}>", id, title, app_version);
+    const bool has_metadata = !id.empty() || !title.empty() || !app_version.empty();
+    const std::string game_title =
+        has_metadata ? fmt::format(" | {} - {} <{}>", id, title, app_version) : std::string{};
     const std::string remote_url(Common::g_scm_remote_url);
     const std::string remote_host = Common::GetRemoteNameFromLink();
     if (Common::g_is_release) {
         if (remote_host == "shadps4-emu" || remote_url.empty()) {
-            return fmt::format("shadPS4 v{} | {}", Common::g_version, game_title);
+            return fmt::format("shadPS4 v{}{}", Common::g_version, game_title);
         }
-        return fmt::format("shadPS4 {}/v{} | {}", remote_host, Common::g_version, game_title);
+        return fmt::format("shadPS4 {}/v{}{}", remote_host, Common::g_version, game_title);
     }
     if (remote_host == "shadps4-emu" || remote_url.empty()) {
-        return fmt::format("shadPS4 v{} {} {} | {}", Common::g_version, Common::g_scm_branch,
+        return fmt::format("shadPS4 v{} {} {}{}", Common::g_version, Common::g_scm_branch,
                            Common::g_scm_desc, game_title);
     }
-    return fmt::format("shadPS4 v{} {}/{} {} | {}", Common::g_version, remote_host,
+    return fmt::format("shadPS4 v{} {}/{} {}{}", Common::g_version, remote_host,
                        Common::g_scm_branch, Common::g_scm_desc, game_title);
 }
 
@@ -2067,8 +2069,11 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         if (g_window == nullptr) {
             return;
         }
-        const auto& info = Common::ElfInfo::Instance();
-        g_window->SetTitle(BuildWindowTitle(info.GameSerial(), info.Title(), info.AppVer()));
+        std::string id;
+        std::string title;
+        std::string app_ver;
+        Libraries::Kernel::GetFocusedWindowTitleMetadata(id, title, app_ver);
+        g_window->SetTitle(BuildWindowTitle(id, title, app_ver));
     });
 
     if (auto icon = mnt->ReadFile("/app0/sce_sys/icon0.png")) {

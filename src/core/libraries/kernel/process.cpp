@@ -155,48 +155,50 @@ static void LoadChildProcessMetadata(Core::Proc& child, const std::string& guest
             loaded_psf_dir + "/npbind.dat", loaded_psf_dir + "/trophy", &child_np_comm_ids);
     }
 
-    std::scoped_lock lk{g_metadata_mutex};
-    if (!g_active_metadata_app_id.has_value()) {
-        g_vsh_elf_snapshot = Common::ElfInfo::Instance().SaveMetadata();
-        g_vsh_psf_snapshot = *Common::Singleton<PSF>::Instance();
-        g_vsh_patch_serial_snapshot = MemoryPatcher::g_game_serial;
-    }
-    g_active_metadata_app_id = child.app_id;
-    *Common::Singleton<PSF>::Instance() = psf;
-    MemoryPatcher::g_game_serial = !serial.empty() ? serial : child.cusa_name;
-
-    auto meta = Common::ElfInfo::Instance().SaveMetadata();
-    meta.initialized = true;
-    if (!serial.empty()) {
-        meta.game_serial = serial;
-    }
-    meta.title = std::string(psf.GetString("TITLE").value_or("Unknown title"));
-    meta.app_ver = std::string(psf.GetString("APP_VER").value_or("Unknown version"));
-    meta.firmware_ver = child.firmware_ver;
-    meta.raw_firmware_ver = raw_fw;
-    meta.sdk_ver = child.compiled_sdk_version != 0
-                       ? child.compiled_sdk_version
-                       : Common::ElfInfo::ParsePubtoolSdkVer(
-                             psf.GetString("PUBTOOLINFO").value_or(""), raw_fw);
-    meta.psf_attributes = child.psf_attributes;
-    if (!loaded_psf_dir.empty()) {
-        if (auto splash = mnt->ReadFile(loaded_psf_dir + "/pic1.png")) {
-            meta.splash_data = std::move(*splash);
+    {
+        std::scoped_lock lk{g_metadata_mutex};
+        if (!g_active_metadata_app_id.has_value()) {
+            g_vsh_elf_snapshot = Common::ElfInfo::Instance().SaveMetadata();
+            g_vsh_psf_snapshot = *Common::Singleton<PSF>::Instance();
+            g_vsh_patch_serial_snapshot = MemoryPatcher::g_game_serial;
         }
-        const auto app0_pos = loaded_psf_dir.rfind("/sce_sys");
-        if (app0_pos != std::string::npos) {
-            bool is_read_only = false;
-            const auto host_app0 =
-                mnt->GetHostPath(loaded_psf_dir.substr(0, app0_pos), &is_read_only);
-            if (!host_app0.empty()) {
-                meta.game_folder = host_app0;
+        g_active_metadata_app_id = child.app_id;
+        *Common::Singleton<PSF>::Instance() = psf;
+        MemoryPatcher::g_game_serial = !serial.empty() ? serial : child.cusa_name;
+
+        auto meta = Common::ElfInfo::Instance().SaveMetadata();
+        meta.initialized = true;
+        if (!serial.empty()) {
+            meta.game_serial = serial;
+        }
+        meta.title = std::string(psf.GetString("TITLE").value_or("Unknown title"));
+        meta.app_ver = std::string(psf.GetString("APP_VER").value_or("Unknown version"));
+        meta.firmware_ver = child.firmware_ver;
+        meta.raw_firmware_ver = raw_fw;
+        meta.sdk_ver = child.compiled_sdk_version != 0
+                           ? child.compiled_sdk_version
+                           : Common::ElfInfo::ParsePubtoolSdkVer(
+                                 psf.GetString("PUBTOOLINFO").value_or(""), raw_fw);
+        meta.psf_attributes = child.psf_attributes;
+        if (!loaded_psf_dir.empty()) {
+            if (auto splash = mnt->ReadFile(loaded_psf_dir + "/pic1.png")) {
+                meta.splash_data = std::move(*splash);
+            }
+            const auto app0_pos = loaded_psf_dir.rfind("/sce_sys");
+            if (app0_pos != std::string::npos) {
+                bool is_read_only = false;
+                const auto host_app0 =
+                    mnt->GetHostPath(loaded_psf_dir.substr(0, app0_pos), &is_read_only);
+                if (!host_app0.empty()) {
+                    meta.game_folder = host_app0;
+                }
             }
         }
+        meta.np_comm_ids = std::move(child_np_comm_ids);
+        meta.trophy_index_map = std::move(child_trophy_index_map);
+        Common::ElfInfo::Instance().RestoreMetadata(meta);
+        child.neo_mode = -1;
     }
-    meta.np_comm_ids = std::move(child_np_comm_ids);
-    meta.trophy_index_map = std::move(child_trophy_index_map);
-    Common::ElfInfo::Instance().RestoreMetadata(meta);
-    child.neo_mode = -1;
     NotifyWindowTitleChanged();
 }
 
@@ -1287,6 +1289,45 @@ void SetApplicationNeoMode(bool enabled) {
 void RegisterWindowTitleUpdater(std::function<void()> callback) {
     std::scoped_lock lk{g_title_updater_mutex};
     g_title_updater = std::move(callback);
+}
+
+void GetFocusedWindowTitleMetadata(std::string& id, std::string& title, std::string& app_ver) {
+    std::scoped_lock lock{g_metadata_mutex};
+    const s32 focused_app_id = GetApplicationFocusAppId();
+    const auto& info = Common::ElfInfo::Instance();
+    if (focused_app_id == 0 ||
+        (g_active_metadata_app_id.has_value() && focused_app_id == *g_active_metadata_app_id)) {
+        id = std::string(info.GameSerial());
+        title = std::string(info.Title());
+        app_ver = std::string(info.AppVer());
+        return;
+    }
+
+    if (const auto focused_proc = Core::FindProcByAppId(focused_app_id);
+        focused_proc && !focused_proc->exited &&
+        focused_proc->process_type != ORBIS_KERNEL_PROCESS_TYPE_SYSTEM &&
+        focused_proc->has_psf_metadata) {
+        if (const auto proc_title = focused_proc->param_sfo.GetString("TITLE");
+            proc_title && !proc_title->empty()) {
+            const auto title_id = focused_proc->param_sfo.GetString("TITLE_ID");
+            id = title_id && !title_id->empty() ? std::string(*title_id) : focused_proc->cusa_name;
+            title = std::string(*proc_title);
+            app_ver = std::string(
+                focused_proc->param_sfo.GetString("APP_VER").value_or("Unknown version"));
+            return;
+        }
+    }
+
+    if (g_vsh_elf_snapshot.initialized) {
+        id = g_vsh_elf_snapshot.game_serial;
+        title = g_vsh_elf_snapshot.title;
+        app_ver = g_vsh_elf_snapshot.app_ver;
+        return;
+    }
+
+    id = std::string(info.GameSerial());
+    title = std::string(info.Title());
+    app_ver = std::string(info.AppVer());
 }
 
 void OnProcessExit(s32 pid, s32 app_id) {

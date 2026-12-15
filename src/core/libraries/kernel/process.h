@@ -76,6 +76,7 @@ void SetControllerFocusAppId(s32 app_id);
 s32 GetControllerFocusAppId();
 void SetApplicationNeoMode(bool enabled);
 void RegisterWindowTitleUpdater(std::function<void()> callback);
+void GetFocusedWindowTitleMetadata(std::string& id, std::string& title, std::string& app_ver);
 void OnProcessExit(s32 pid, s32 app_id);
 void FinalizeExitedChildProcess(Core::Proc& proc);
 void TerminateChildProcess(Core::Proc& proc, s32 exit_code = -9);
