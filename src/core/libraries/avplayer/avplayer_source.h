@@ -161,6 +161,7 @@ public:
     bool Stop();
     void Pause();
     void Resume();
+    bool JumpToTime(u64 time);
     bool GetAudioData(AvPlayerFrameInfo& audio_info);
     bool GetVideoData(AvPlayerFrameInfo& video_info);
     bool GetVideoData(AvPlayerFrameInfoEx& video_info);
@@ -217,6 +218,12 @@ private:
     std::atomic_bool m_is_looping = false;
     std::atomic_bool m_is_paused = false;
     std::atomic_bool m_is_eof = false;
+    std::atomic_bool m_is_jumping = false;
+    std::atomic_bool m_pause_jump_frame_pending = false;
+    std::atomic_bool m_jump_complete_pending = false;
+    // Decoded frames older than these timestamps (in ms) are dropped after a jump.
+    std::atomic<std::optional<u64>> m_video_skip_until{};
+    std::atomic<std::optional<u64>> m_audio_skip_until{};
 
     std::unique_ptr<IDataStreamer> m_up_data_streamer;
 
