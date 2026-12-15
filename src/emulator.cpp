@@ -2067,8 +2067,11 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         if (g_window == nullptr) {
             return;
         }
-        const auto& info = Common::ElfInfo::Instance();
-        g_window->SetTitle(BuildWindowTitle(info.GameSerial(), info.Title(), info.AppVer()));
+        std::string id;
+        std::string title;
+        std::string app_ver;
+        Libraries::Kernel::GetFocusedWindowTitleMetadata(id, title, app_ver);
+        g_window->SetTitle(BuildWindowTitle(id, title, app_ver));
     });
 
     if (auto icon = mnt->ReadFile("/app0/sce_sys/icon0.png")) {
