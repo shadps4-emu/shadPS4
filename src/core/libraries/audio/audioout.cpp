@@ -24,6 +24,7 @@
 #include "core/libraries/audio/audioout.h"
 #include "core/libraries/audio/audioout_backend.h"
 #include "core/libraries/audio/audioout_error.h"
+#include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/kernel/threads.h"
 #include "core/libraries/kernel/time.h"
@@ -57,10 +58,13 @@ std::mutex port_allocation_mutex;
 static std::unique_ptr<AudioOutBackend> audio;
 static std::atomic<bool> g_music_player_disabled{false};
 
-static s32 CurrentAudioPid(s32* out_app_id = nullptr) {
+static s32 CurrentAudioPid(s32* out_app_id = nullptr, bool* out_is_system = nullptr) {
     const auto* proc = Core::TryCurProc();
     if (out_app_id != nullptr) {
         *out_app_id = proc ? proc->app_id : 0;
+    }
+    if (out_is_system != nullptr) {
+        *out_is_system = proc && proc->process_type == Kernel::ORBIS_KERNEL_PROCESS_TYPE_SYSTEM;
     }
     return proc ? proc->pid : 0;
 }
@@ -381,7 +385,10 @@ static void AudioOutputThread(std::shared_ptr<PortOut> port, const std::stop_tok
 
             if (port->output_ready) {
                 const s32 focused_app_id = Kernel::GetApplicationFocusAppId();
-                const bool unfocused = focused_app_id != 0 && port->owner_app_id != focused_app_id;
+                const bool system_se_exempt =
+                    port->owner_is_system && port->type != OrbisAudioOutPort::Bgm;
+                const bool unfocused = !system_se_exempt && focused_app_id != 0 &&
+                                       port->owner_app_id != focused_app_id;
                 const bool bgm_muted = port->type == OrbisAudioOutPort::Bgm &&
                                        g_music_player_disabled.load(std::memory_order_relaxed);
                 if (unfocused || bgm_muted) {
@@ -466,7 +473,8 @@ s32 PS4_SYSV_ABI sceAudioOutOpen(UserService::OrbisUserServiceUserId user_id,
              static_cast<u32>(param_type.attributes.Value()));
 
     s32 app_id = 0;
-    const s32 pid = CurrentAudioPid(&app_id);
+    bool is_system = false;
+    const s32 pid = CurrentAudioPid(&app_id, &is_system);
     if (!IsAudioInitialized(pid)) {
         LOG_ERROR(Lib_AudioOut, "Audio out not initialized");
         return ORBIS_AUDIO_OUT_ERROR_NOT_INIT;
@@ -559,6 +567,7 @@ s32 PS4_SYSV_ABI sceAudioOutOpen(UserService::OrbisUserServiceUserId user_id,
         port->userId = user_id;
         port->owner_pid = pid;
         port->owner_app_id = app_id;
+        port->owner_is_system = is_system;
         port->type = static_cast<OrbisAudioOutPort>(_type);
         port->format_info = GetFormatInfo(param_type.data_format.Value());
         port->sample_rate = sample_rate;
