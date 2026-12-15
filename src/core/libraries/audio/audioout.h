@@ -348,6 +348,7 @@ struct PortOut {
     s32 owner_pid = 0;
     s32 owner_app_id = 0;
     s32 mixLevelPadSpk = ORBIS_AUDIO_OUT_MIXLEVEL_PADSPK_DEFAULT;
+    bool owner_is_system = false;
     bool is_restricted = false;
     bool is_mix_to_main = false;
     /// PADSPK only: no controller speaker device is available, so the port is mixed with
