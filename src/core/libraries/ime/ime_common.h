@@ -3,11 +3,11 @@
 
 #pragma once
 
-#include <core/libraries/system/userservice.h>
 #include <magic_enum/magic_enum.hpp>
 #include "common/enum.h"
 #include "common/types.h"
 #include "core/libraries/rtc/rtc.h"
+#include "core/libraries/system/userservice.h"
 
 constexpr u32 ORBIS_IME_MAX_TEXT_LENGTH = 2048;
 constexpr u32 ORBIS_IME_MAX_PREEDIT_LENGTH = 30;

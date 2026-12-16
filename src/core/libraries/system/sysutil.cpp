@@ -343,55 +343,32 @@ s32 PS4_SYSV_ABI sceSysUtilSendSystemNotification2(const SysUtilSystemNotificati
     return SendRequest(req);
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("jTNAhVZ-5Nc", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendSystemNotification);
-    LIB_FUNCTION("YbAfwT8fO7Q", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendSystemNotificationWithUserId);
-    LIB_FUNCTION("SxYUo6o6mjo", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendSystemNotificationWithDeviceId);
-    LIB_FUNCTION("ISeIA7PBwyc", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendSystemNotificationWithDeviceIdRelatedToUser);
-    LIB_FUNCTION("Btgtlzfk9EQ", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendSystemNotificationWithText);
-    LIB_FUNCTION("HJyZ8CZGVoY", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendSystemNotificationWithTextRelatedToUser);
-    LIB_FUNCTION("iSlI1LKy7Bg", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendSystemNotificationWithErrorCode);
-    LIB_FUNCTION("KQxuDpbldZs", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendSystemNotificationWithAppId);
-    LIB_FUNCTION("N4AToF3po08", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendSystemNotificationWithAppName);
-    LIB_FUNCTION("3vHcGnZpiN8", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendSystemNotificationWithAppInfo);
-    LIB_FUNCTION("+RZFlwV4k3I", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendSystemNotificationWithAppNameRelatedToUser);
-    LIB_FUNCTION("AodT6gE5Qpk", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendSystemNotificationWithParams);
-    LIB_FUNCTION("DC2NSz1IDyk", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendSystemNotificationWithUserName);
-    LIB_FUNCTION("Kl9aRhwtXBM", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendSystemNotificationWithUserNameInfo);
-    LIB_FUNCTION("TnvxGzkFmbo", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendAddressingSystemNotification);
-    LIB_FUNCTION("yKfATNkQZdc", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendAddressingSystemNotificationWithDeviceId);
-    LIB_FUNCTION("VHGBWkTe0Jg", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendAddressingSystemNotificationWithUserName);
-    LIB_FUNCTION("BgOJY0UvOQ4", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendAddressingSystemNotificationWithUserId);
-    LIB_FUNCTION("AAk6w60xP3A", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendNotificationRequest);
-    LIB_FUNCTION("-0FdPC78x7U", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendTrcCheckNotificationRequest);
-    LIB_FUNCTION("Eu7QNB9x1r0", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendNpDebugNotificationRequest);
-    LIB_FUNCTION("V+TVN7J5JbA", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendWebDebugNotificationRequest);
-    LIB_FUNCTION("-+7YODtoVLM", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendSystemNotificationParamInit);
-    LIB_FUNCTION("f21DEbadT98", "libSceSysUtil", 1, "libSceSysUtil",
-                 sceSysUtilSendSystemNotification2);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceSysUtil", 1, "libSceSysUtil");
+    lib.Export<&sceSysUtilSendSystemNotification>("jTNAhVZ-5Nc");
+    lib.Export<&sceSysUtilSendSystemNotificationWithUserId>("YbAfwT8fO7Q");
+    lib.Export<&sceSysUtilSendSystemNotificationWithDeviceId>("SxYUo6o6mjo");
+    lib.Export<&sceSysUtilSendSystemNotificationWithDeviceIdRelatedToUser>("ISeIA7PBwyc");
+    lib.Export<&sceSysUtilSendSystemNotificationWithText>("Btgtlzfk9EQ");
+    lib.Export<&sceSysUtilSendSystemNotificationWithTextRelatedToUser>("HJyZ8CZGVoY");
+    lib.Export<&sceSysUtilSendSystemNotificationWithErrorCode>("iSlI1LKy7Bg");
+    lib.Export<&sceSysUtilSendSystemNotificationWithAppId>("KQxuDpbldZs");
+    lib.Export<&sceSysUtilSendSystemNotificationWithAppName>("N4AToF3po08");
+    lib.Export<&sceSysUtilSendSystemNotificationWithAppInfo>("3vHcGnZpiN8");
+    lib.Export<&sceSysUtilSendSystemNotificationWithAppNameRelatedToUser>("+RZFlwV4k3I");
+    lib.Export<&sceSysUtilSendSystemNotificationWithParams>("AodT6gE5Qpk");
+    lib.Export<&sceSysUtilSendSystemNotificationWithUserName>("DC2NSz1IDyk");
+    lib.Export<&sceSysUtilSendSystemNotificationWithUserNameInfo>("Kl9aRhwtXBM");
+    lib.Export<&sceSysUtilSendAddressingSystemNotification>("TnvxGzkFmbo");
+    lib.Export<&sceSysUtilSendAddressingSystemNotificationWithDeviceId>("yKfATNkQZdc");
+    lib.Export<&sceSysUtilSendAddressingSystemNotificationWithUserName>("VHGBWkTe0Jg");
+    lib.Export<&sceSysUtilSendAddressingSystemNotificationWithUserId>("BgOJY0UvOQ4");
+    lib.Export<&sceSysUtilSendNotificationRequest>("AAk6w60xP3A");
+    lib.Export<&sceSysUtilSendTrcCheckNotificationRequest>("-0FdPC78x7U");
+    lib.Export<&sceSysUtilSendNpDebugNotificationRequest>("Eu7QNB9x1r0");
+    lib.Export<&sceSysUtilSendWebDebugNotificationRequest>("V+TVN7J5JbA");
+    lib.Export<&sceSysUtilSendSystemNotificationParamInit>("-+7YODtoVLM");
+    lib.Export<&sceSysUtilSendSystemNotification2>("f21DEbadT98");
 }
 
 } // namespace Libraries::SysUtil

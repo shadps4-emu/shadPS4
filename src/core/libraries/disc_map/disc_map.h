@@ -5,8 +5,8 @@
 
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 namespace Libraries::DiscMap {
 
@@ -18,5 +18,5 @@ int PS4_SYSV_ABI sceDiscMapRequestToBlockRange(char* path, s64 offset, s64 nbyte
                                                int* ret1, int* ret2);
 int PS4_SYSV_ABI sceDiscMapCountBlocksOnHDD();
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::DiscMap

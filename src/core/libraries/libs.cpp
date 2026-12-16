@@ -4,12 +4,14 @@
 #include "common/arch.h"
 #include "common/elf_info.h"
 #include "common/singleton.h"
+#include "core/emulator_settings.h"
 #include "core/libraries/ajm/ajm.h"
 #include "core/libraries/app_content/app_content.h"
 #include "core/libraries/audio/audioin.h"
 #include "core/libraries/audio/audioout.h"
 #include "core/libraries/audio3d/audio3d.h"
 #include "core/libraries/audio3d/audio3d_openal.h"
+#include "core/libraries/audiodec/audiodec.h"
 #include "core/libraries/avplayer/avplayer.h"
 #include "core/libraries/camera/camera.h"
 #include "core/libraries/companion/companion_httpd.h"
@@ -17,6 +19,8 @@
 #include "core/libraries/content_export/content_export.h"
 #include "core/libraries/disc_map/disc_map.h"
 #include "core/libraries/fiber/fiber.h"
+#include "core/libraries/font/font.h"
+#include "core/libraries/font/fontft.h"
 #include "core/libraries/game_custom_data_dialog/game_custom_data_dialog.h"
 #include "core/libraries/game_live_streaming/gamelivestreaming.h"
 #include "core/libraries/gnmdriver/gnmdriver.h"
@@ -30,8 +34,11 @@
 #include "core/libraries/jpeg/jpegdec.h"
 #include "core/libraries/jpeg/jpegenc.h"
 #include "core/libraries/kernel/kernel.h"
+#include "core/libraries/kernel/process.h"
 #include "core/libraries/keyboard/keyboard.h"
 #include "core/libraries/libc_internal/libc_internal.h"
+#include "core/libraries/libpng/pngdec.h"
+#include "core/libraries/libpng/pngenc.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/mouse/mouse.h"
 #include "core/libraries/move/move.h"
@@ -42,6 +49,7 @@
 #include "core/libraries/network/netctl.h"
 #include "core/libraries/network/ssl.h"
 #include "core/libraries/network/ssl2.h"
+#include "core/libraries/ngs2/ngs2.h"
 #include "core/libraries/np/np_auth/np_auth.h"
 #include "core/libraries/np/np_commerce/np_commerce.h"
 #include "core/libraries/np/np_common.h"
@@ -65,6 +73,7 @@
 #include "core/libraries/random/random.h"
 #include "core/libraries/razor_cpu/razor_cpu.h"
 #include "core/libraries/remote_play/remoteplay.h"
+#include "core/libraries/rtc/rtc.h"
 #include "core/libraries/rudp/rudp.h"
 #include "core/libraries/save_data/dialog/savedatadialog.h"
 #include "core/libraries/save_data/savedata.h"
@@ -77,6 +86,7 @@
 #include "core/libraries/system/systemservice.h"
 #include "core/libraries/system/sysutil.h"
 #include "core/libraries/system/userservice.h"
+#include "core/libraries/system_gesture/system_gesture.h"
 #include "core/libraries/ulobjmgr/ulobjmgr.h"
 #include "core/libraries/usbd/usbd.h"
 #include "core/libraries/usbd/usbstorage.h"
@@ -91,33 +101,175 @@
 #include "core/libraries/vr_tracker/vr_tracker.h"
 #include "core/libraries/web_browser_dialog/webbrowserdialog.h"
 #include "core/libraries/zlib/zlib_sce.h"
-#include "emulator.h"
 
-#include <array>
-
-void LinkSymbolImpl(Core::Loader::SymbolsResolver* sym, char const* nid, char const* lib,
-                    u16 libversion, char const* mod, u64 symbol,
-                    Core::Loader::SymbolType sym_type) {
-    Core::Loader::SymbolResolver sr{};
-    sr.name = nid;
-    sr.library = lib;
-    sr.library_version = libversion;
-    sr.module = mod;
-    sr.type = sym_type;
-    sym->AddSymbol(sr, symbol);
-}
+#include "core/libraries/kernel/time.h"
 
 namespace Libraries {
 
-static void RegisterAudio3d(Core::Loader::SymbolsResolver* sym) {
+static void RegisterAudio3d(HleModuleDefinition& module) {
     if (EmulatorSettings.GetAudioBackend() == AudioBackend::OpenAL) {
-        Libraries::Audio3dOpenAL::RegisterLib(sym);
+        Libraries::Audio3dOpenAL::RegisterLib(module);
     } else {
-        Libraries::Audio3d::RegisterLib(sym);
+        Libraries::Audio3d::RegisterLib(module);
     }
 }
 
-void InitHLELibs(Core::Loader::SymbolsResolver* sym) {
+static constexpr HleSysModule HLE_LIBRARIES[] = {
+    {"libkernel.sprx", Libraries::Kernel::RegisterLib},
+    {"libSceLibcInternal.sprx", Libraries::LibcInternal::RegisterLib},
+    {"libSceGnmDriver.sprx", Libraries::GnmDriver::RegisterLib},
+    {"libSceVideoOut.sprx", Libraries::VideoOut::RegisterLib},
+    {"libSceUserService.sprx", Libraries::UserService::RegisterLib},
+    {"libSceSystemService.sprx", Libraries::SystemService::RegisterLib},
+    {"libScePad.sprx", Libraries::Pad::RegisterLib},
+    {"libSceSysUtil.sprx", Libraries::SysUtil::RegisterLib},
+    {"libSceCommonDialog.sprx", Libraries::CommonDialog::RegisterLib},
+    {"libSceMsgDialog.sprx", Libraries::MsgDialog::RegisterLib},
+    {"libSceAudioOut.sprx", Libraries::AudioOut::RegisterLib},
+    {"libSceAudioIn.sprx", Libraries::AudioIn::RegisterLib},
+    {"libSceAudio3d.sprx", RegisterAudio3d},
+    {"libSceHttp.sprx", Libraries::Http::RegisterLib},
+    {"libSceHttp2.sprx", Libraries::Http2::RegisterLib},
+    {"libSceNet.sprx", Libraries::Net::RegisterLib},
+    {"libSceNetCtl.sprx", Libraries::NetCtl::RegisterLib},
+    {"libSceSaveData.sprx", Libraries::SaveData::RegisterLib},
+    {"libSceSaveDataDialog.sprx", Libraries::SaveData::Dialog::RegisterLib},
+    {"libSceSsl2.sprx", Libraries::Ssl2::RegisterLib},
+    {"libSceSysmodule.sprx", Libraries::SysModule::RegisterLib},
+    {"libSceNpCommerce.sprx", Libraries::Np::NpCommerce::RegisterLib},
+    {"libSceNpCommon.sprx", Libraries::Np::NpCommon::RegisterLib},
+    {"libSceNpManager.sprx", Libraries::Np::NpManager::RegisterLib},
+    {"libSceNpMatching2.sprx", Libraries::Np::NpMatching2::RegisterLib},
+    {"libSceNpSignaling.sprx", Libraries::Np::NpSignaling::RegisterLib},
+    {"libSceNpScore.sprx", Libraries::Np::NpScore::RegisterLib},
+    {"libSceNpTrophy.sprx", Libraries::Np::NpTrophy::RegisterLib},
+    {"libSceNpWebApi.sprx", Libraries::Np::NpWebApi::RegisterLib},
+    {"libSceNpWebApi2.sprx", Libraries::Np::NpWebApi2::RegisterLib},
+    {"libSceNpProfileDialog.sprx", Libraries::Np::NpProfileDialog::RegisterLib},
+    {"libSceNpSnsFacebookDialog.sprx", Libraries::Np::NpSnsFacebookDialog::RegisterLib},
+    {"libSceNpAuth.sprx", Libraries::Np::NpAuth::RegisterLib},
+    {"libSceNpEntitlementAccess.sprx", Libraries::Np::NpEntitlementAccess::RegisterLib},
+    {"libSceNpParty.sprx", Libraries::Np::NpParty::RegisterLib},
+    {"libSceNpPartner001.sprx", Libraries::Np::NpPartner::RegisterLib},
+    {"libSceNpTus.sprx", Libraries::Np::NpTus::RegisterLib},
+    {"libSceScreenShot.sprx", Libraries::ScreenShot::RegisterLib},
+    {"libSceAppContent.sprx", Libraries::AppContent::RegisterLib},
+    {"libScePlayGo.sprx", Libraries::PlayGo::RegisterLib},
+    {"libScePlayGoDialog.sprx", Libraries::PlayGo::Dialog::RegisterLib},
+    {"libSceRandom.sprx", Libraries::Random::RegisterLib},
+    {"libSceUsbd.sprx", Libraries::Usbd::RegisterLib},
+    {"libSceUsbStorage.sprx", Libraries::UsbStorage::RegisterLib},
+    {"libSceMusicPlayerService.sprx", Libraries::MusicPlayerService::RegisterLib},
+    {"libSceJpegDec.sprx", Libraries::JpegDec::RegisterLib},
+    {"libSceAjm.sprx", Libraries::Ajm::RegisterLib},
+    {"libSceErrorDialog.sprx", Libraries::ErrorDialog::RegisterLib},
+    {"libSceImeDialog.sprx", Libraries::ImeDialog::RegisterLib},
+    {"libSceVdecsw.sprx", Libraries::Vdecsw::RegisterLib},
+    {"libSceVideodec.sprx", Libraries::Videodec::RegisterLib},
+    {"libSceVideodec2.sprx", Libraries::Videodec2::RegisterLib},
+    {"libSceVdecCore.sprx", Libraries::VdecCore::RegisterLib},
+    {"libSceVideoCoreServerInterface.sprx", Libraries::VideoCoreServer::RegisterLib},
+    {"libSceIme.sprx", Libraries::Ime::RegisterLib},
+    {"libSceGameLiveStreaming.sprx", Libraries::GameLiveStreaming::RegisterLib},
+    {"libSceSharePlay.sprx", Libraries::SharePlay::RegisterLib},
+    {"libSceRemoteplay.sprx", Libraries::Remoteplay::RegisterLib},
+    {"libSceRazorCpu.sprx", Libraries::RazorCpu::RegisterLib},
+    {"libSceMove.sprx", Libraries::Move::RegisterLib},
+    {"libSceMouse.sprx", Libraries::Mouse::RegisterLib},
+    {"libSceKeyboard.sprx", Libraries::Keyboard::RegisterLib},
+    {"libSceWebBrowserDialog.sprx", Libraries::WebBrowserDialog::RegisterLib},
+    {"libSceZlib.sprx", Libraries::Zlib::RegisterLib},
+    {"libSceHmd.sprx", Libraries::Hmd::RegisterLib},
+    {"libSceHmdSetupDialog.sprx", Libraries::HmdSetupDialog::RegisterLib},
+    {"libSceDiscMap.sprx", Libraries::DiscMap::RegisterLib},
+    {"ulobjmgr.sprx", Libraries::Ulobjmgr::RegisterLib},
+    {"libSceSigninDialog.sprx", Libraries::SigninDialog::RegisterLib},
+    {"libSceCamera.sprx", Libraries::Camera::RegisterLib},
+    {"libSceCompanionHttpd.sprx", Libraries::CompanionHttpd::RegisterLib},
+    {"libSceCompanionUtil.sprx", Libraries::CompanionUtil::RegisterLib},
+    {"libSceVoice.sprx", Libraries::Voice::RegisterLib},
+    {"libSceVrTracker.sprx", Libraries::VrTracker::RegisterLib},
+    {"libSceVrTrackerDialog.sprx", Libraries::VrServiceDialog::RegisterLib},
+    {"libSceContentExport.sprx", Libraries::ContentExport::RegisterLib},
+    {"libSceVideoRecording.sprx", Libraries::VideoRecording::RegisterLib},
+    {"libSceInvitationDialog.sprx", Libraries::InvitationDialog::RegisterLib},
+    {"libSceGameCustomDataDialog.sprx", Libraries::GameCustomDataDialog::RegisterLib},
+    {"libSceNpUtility.sprx", Libraries::Np::NpUtility::RegisterLib},
+#ifdef ARCH_X86_64
+    {"libSceFiber.sprx", Libraries::Fiber::RegisterLib},
+#endif
+    // Loading libSceSsl is locked behind a title workaround that currently applies to
+    // nothing.
+    // {"libSceSsl.sprx", Libraries::Ssl::RegisterLib},
+};
+
+static constexpr HleSysModule ALLOWED_LLE_MODULES[] = {
+    {"libSceNgs2.sprx", &Libraries::Ngs2::RegisterLib},
+    {"libSceUlt.sprx", nullptr},
+    {"libSceAvPlayer.sprx", &Libraries::AvPlayer::RegisterLib},
+    {"libSceAvPlayerStreaming.sprx", nullptr},
+    {"libSceRtc.sprx", &Libraries::Rtc::RegisterLib},
+    {"libSceJpegDec.sprx", &Libraries::JpegDec::RegisterLib},
+    {"libSceJpegEnc.sprx", &Libraries::JpegEnc::RegisterLib},
+    {"libScePngDec.sprx", &Libraries::PngDec::RegisterLib},
+    {"libScePngEnc.sprx", &Libraries::PngEnc::RegisterLib},
+    {"libSceJson.sprx", nullptr},
+    {"libSceJson2.sprx", nullptr},
+    {"libSceCesCs.sprx", nullptr},
+    {"libSceAt9Enc.sprx", nullptr},
+    {"libSceAudiodec.sprx", &Libraries::Audiodec::RegisterLib},
+    {"libSceAudiodecCpu.sprx", nullptr},
+    {"libSceAudiodecCpuDdp.sprx", nullptr},
+    {"libSceAudiodecCpuM4aac.sprx", nullptr},
+    {"libSceAudiodecCpuDtsHdLbr.sprx", nullptr},
+    {"libSceAudiodecCpuHevag.sprx", nullptr},
+    {"libSceFont.sprx", &Libraries::Font::RegisterLib},
+    {"libSceFontFt.sprx", &Libraries::FontFt::RegisterLib},
+    {"libSceFreeTypeOt.sprx", nullptr},
+    {"libSceFreeTypeOl.sprx", nullptr},
+    {"libSceFreeTypeOptOl.sprx", nullptr},
+    {"libSceBeisobmf.sprx", nullptr},
+    {"libSceBemp2sys.sprx", nullptr},
+    {"libSceVideoNativeExtEssential.sprx", nullptr},
+    {"libSceRudp.sprx", &Libraries::Rudp::RegisterLib},
+    {"libSceWkFontConfig.sprx", nullptr},
+    {"libScePsmKitSystem.sprx", nullptr},
+    {"libSceDepth.sprx", nullptr},
+    {"libScePadTracker.sprx", nullptr},
+    {"libSceMoveTracker.sprx", nullptr},
+    {"libSceSystemGesture.sprx", &Libraries::SystemGesture::RegisterLib},
+    {"libSceXml.sprx", nullptr},
+};
+
+static const HleSysModule* FindAllowedLleModule(std::string_view module_name) {
+    const auto it = std::ranges::find_if(ALLOWED_LLE_MODULES, [&](const HleSysModule& module) {
+        return module_name == module.module_name;
+    });
+    return it == std::end(ALLOWED_LLE_MODULES) ? nullptr : it;
+}
+
+bool IsSystemModuleLleAllowed(std::string_view module_name) {
+    return FindAllowedLleModule(module_name) != nullptr;
+}
+
+const HleModuleDefinition* FindOrRegisterHleModule(HleModuleRegistry& hle_modules,
+                                                   std::string_view module_name) {
+    if (const auto* definition = hle_modules.FindModule(module_name)) {
+        return definition;
+    }
+    if (const auto* lle_entry = FindAllowedLleModule(module_name);
+        lle_entry && lle_entry->callback) {
+        auto name = lle_entry->module_name;
+        if (name.ends_with(".sprx")) {
+            name.remove_suffix(5);
+        }
+        return &hle_modules.RegisterModule(name, lle_entry->callback);
+    }
+    return nullptr;
+}
+
+void InitHLELibs(HleModuleRegistry& hle_modules) {
+    Core::InitializeGuestClock();
     LOG_INFO(Lib_Kernel, "Initializing HLE libraries");
 
     auto* game_info = Common::Singleton<Common::ElfInfo>::Instance();
@@ -125,110 +277,20 @@ void InitHLELibs(Core::Loader::SymbolsResolver* sym) {
     const auto& game_specific_modules_path =
         sys_module_path /
         (game_info->GameSerial().empty() ? std::string_view("no_serial") : game_info->GameSerial());
-    {
-        constexpr auto ModulesToLoad = std::to_array<Core::SysModules>({
-            {"libkernel.sprx", Libraries::Kernel::RegisterLib},
-            {"libSceGnmDriver.sprx", Libraries::GnmDriver::RegisterLib},
-            {"libSceVideoOut.sprx", Libraries::VideoOut::RegisterLib},
-            {"libSceUserService.sprx", Libraries::UserService::RegisterLib},
-            {"libSceSystemService.sprx", Libraries::SystemService::RegisterLib},
-            {"libSceSysUtil.sprx", Libraries::SysUtil::RegisterLib},
-            {"libScePad.sprx", Libraries::Pad::RegisterLib},
-            {"libSceCommonDialog.sprx", Libraries::CommonDialog::RegisterLib},
-            {"libSceMsgDialog.sprx", Libraries::MsgDialog::RegisterLib},
-            {"libSceAudioOut.sprx", Libraries::AudioOut::RegisterLib},
-            {"libSceAudioIn.sprx", Libraries::AudioIn::RegisterLib},
-            {"libSceAudio3d.sprx", RegisterAudio3d},
-            {"libSceHttp.sprx", Libraries::Http::RegisterLib},
-            {"libSceHttp2.sprx", Libraries::Http2::RegisterLib},
-            {"libSceNet.sprx", Libraries::Net::RegisterLib},
-            {"libSceNetCtl.sprx", Libraries::NetCtl::RegisterLib},
-            {"libSceSaveData.sprx", Libraries::SaveData::RegisterLib},
-            {"libSceSaveDataDialog.sprx", Libraries::SaveData::Dialog::RegisterLib},
-            {"libSceSsl2.sprx", Libraries::Ssl2::RegisterLib},
-            {"libSceSysmodule.sprx", Libraries::SysModule::RegisterLib},
-            {"libSceNpCommerce.sprx", Libraries::Np::NpCommerce::RegisterLib},
-            {"libSceNpCommon.sprx", Libraries::Np::NpCommon::RegisterLib},
-            {"libSceNpManager.sprx", Libraries::Np::NpManager::RegisterLib},
-            {"libSceNpMatching2.sprx", Libraries::Np::NpMatching2::RegisterLib},
-            {"libSceNpSignaling.sprx", Libraries::Np::NpSignaling::RegisterLib},
-            {"libSceNpScore.sprx", Libraries::Np::NpScore::RegisterLib},
-            {"libSceNpTrophy.sprx", Libraries::Np::NpTrophy::RegisterLib},
-            {"libSceNpWebApi.sprx", Libraries::Np::NpWebApi::RegisterLib},
-            {"libSceNpWebApi2.sprx", Libraries::Np::NpWebApi2::RegisterLib},
-            {"libSceNpProfileDialog.sprx", Libraries::Np::NpProfileDialog::RegisterLib},
-            {"libSceNpSnsFacebookDialog.sprx", Libraries::Np::NpSnsFacebookDialog::RegisterLib},
-            {"libSceNpAuth.sprx", Libraries::Np::NpAuth::RegisterLib},
-            {"libSceNpEntitlementAccess.sprx", Libraries::Np::NpEntitlementAccess::RegisterLib},
-            {"libSceNpParty.sprx", Libraries::Np::NpParty::RegisterLib},
-            {"libSceNpPartner001.sprx", Libraries::Np::NpPartner::RegisterLib},
-            {"libSceNpTus.sprx", Libraries::Np::NpTus::RegisterLib},
-            {"libSceScreenShot.sprx", Libraries::ScreenShot::RegisterLib},
-            {"libSceAppContent.sprx", Libraries::AppContent::RegisterLib},
-            {"libScePlayGo.sprx", Libraries::PlayGo::RegisterLib},
-            {"libScePlayGoDialog.sprx", Libraries::PlayGo::Dialog::RegisterLib},
-            {"libSceRandom.sprx", Libraries::Random::RegisterLib},
-            {"libSceUsbd.sprx", Libraries::Usbd::RegisterLib},
-            {"libSceUsbStorage.sprx", Libraries::UsbStorage::RegisterLib},
-            {"libSceMusicPlayerService.sprx", Libraries::MusicPlayerService::RegisterLib},
-            {"libSceJpegDec.sprx", Libraries::JpegDec::RegisterLib},
-            {"libSceAjm.sprx", Libraries::Ajm::RegisterLib},
-            {"libSceErrorDialog.sprx", Libraries::ErrorDialog::RegisterLib},
-            {"libSceImeDialog.sprx", Libraries::ImeDialog::RegisterLib},
-            {"libSceVdecsw.sprx", Libraries::Vdecsw::RegisterLib},
-            {"libSceVideodec.sprx", Libraries::Videodec::RegisterLib},
-            {"libSceVideodec2.sprx", Libraries::Videodec2::RegisterLib},
-            {"libSceVdecCore.sprx", Libraries::VdecCore::RegisterLib},
-            {"libSceVideoCoreServerInterface.sprx", Libraries::VideoCoreServer::RegisterLib},
-            {"libSceIme.sprx", Libraries::Ime::RegisterLib},
-            {"libSceGameLiveStreaming.sprx", Libraries::GameLiveStreaming::RegisterLib},
-            {"libSceSharePlay.sprx", Libraries::SharePlay::RegisterLib},
-            {"libSceRemoteplay.sprx", Libraries::Remoteplay::RegisterLib},
-            {"libSceRazorCpu.sprx", Libraries::RazorCpu::RegisterLib},
-            {"libSceMove.sprx", Libraries::Move::RegisterLib},
-            {"libSceMouse.sprx", Libraries::Mouse::RegisterLib},
-            {"libSceKeyboard.sprx", Libraries::Keyboard::RegisterLib},
-            {"libSceWebBrowserDialog.sprx", Libraries::WebBrowserDialog::RegisterLib},
-            {"libSceZlib.sprx", Libraries::Zlib::RegisterLib},
-            {"libSceHmd.sprx", Libraries::Hmd::RegisterLib},
-            {"libSceHmdSetupDialog.sprx", Libraries::HmdSetupDialog::RegisterLib},
-            {"libSceDiscMap.sprx", Libraries::DiscMap::RegisterLib},
-            {"ulobjmgr.sprx", Libraries::Ulobjmgr::RegisterLib},
-            {"libSceSigninDialog.sprx", Libraries::SigninDialog::RegisterLib},
-            {"libSceCamera.sprx", Libraries::Camera::RegisterLib},
-            {"libSceCompanionHttpd.sprx", Libraries::CompanionHttpd::RegisterLib},
-            {"libSceCompanionUtil.sprx", Libraries::CompanionUtil::RegisterLib},
-            {"libSceVoice.sprx", Libraries::Voice::RegisterLib},
-            {"libSceVrTracker.sprx", Libraries::VrTracker::RegisterLib},
-            {"libSceVrTrackerDialog.sprx", Libraries::VrServiceDialog::RegisterLib},
-            {"libSceContentExport.sprx", Libraries::ContentExport::RegisterLib},
-            {"libSceVideoRecording.sprx", Libraries::VideoRecording::RegisterLib},
-            {"libSceInvitationDialog.sprx", Libraries::InvitationDialog::RegisterLib},
-            {"libSceGameCustomDataDialog.sprx", Libraries::GameCustomDataDialog::RegisterLib},
-            {"libSceNpUtility.sprx", Libraries::Np::NpUtility::RegisterLib},
-#ifdef ARCH_X86_64
-            {"libSceFiber.sprx", Libraries::Fiber::RegisterLib},
-#endif
-            // Loading libSceSsl is locked behind a title workaround that currently applies to
-            // nothing.
-            // {"libSceSsl.sprx", Libraries::Ssl::RegisterLib},
-        });
 
-        for (auto mod : ModulesToLoad) {
-            if (mod.module_name == "libSceGnmDriver.sprx") {
-                auto lle_file = Kernel::sceKernelIsNeoMode() ? "libSceGnmDriverForNeoMode.sprx"
-                                                             : mod.module_name;
-                if (std::filesystem::exists(game_specific_modules_path / lle_file)) {
-                    LOG_WARNING(Loader, "{} LLEd", lle_file);
-                } else {
-                    mod.callback(sym);
-                }
-            } else if (std::filesystem::exists(game_specific_modules_path / mod.module_name)) {
-                LOG_WARNING(Loader, "{} LLEd", mod.module_name);
-            } else {
-                mod.callback(sym);
-            }
+    for (const auto& lib : HLE_LIBRARIES) {
+        auto filename = lib.module_name;
+        if (filename == "libSceGnmDriver.sprx" && Core::IsGuestNeoMode()) {
+            filename = "libSceGnmDriverForNeoMode.sprx";
         }
+        if (std::filesystem::exists(game_specific_modules_path / filename)) {
+            LOG_WARNING(Loader, "{} LLEd", filename);
+            continue;
+        }
+        if (filename.ends_with(".sprx")) {
+            filename.remove_suffix(5);
+        }
+        hle_modules.RegisterModule(filename, lib.callback);
     }
 }
 

@@ -106,15 +106,13 @@ s32 PS4_SYSV_ABI sceVideoCoreReleaseDecoderResourceForBeWrapper(u32 resource_id)
     return VideoCoreResourceManager::Instance().ReleaseResource(resource_id, true);
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("vDenqj6dzGk", "libSceVideoCoreServerInterface", 1,
-                 "libSceVideoCoreServerInterface", sceVideoCoreAcquireDecoderResourceForBeWrapper);
-    LIB_FUNCTION("dlG8cpQGq64", "libSceVideoCoreServerInterface", 1,
-                 "libSceVideoCoreServerInterface", sceVideoCoreReleaseDecoderResourceForBeWrapper);
-    LIB_FUNCTION("9eP06So7cfY", "libSceVideoCoreServerInterface", 1,
-                 "libSceVideoCoreServerInterface", sceVideoCoreAcquireDecoderResource);
-    LIB_FUNCTION("k2ZyhP7QdaA", "libSceVideoCoreServerInterface", 1,
-                 "libSceVideoCoreServerInterface", sceVideoCoreReleaseDecoderResource);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib =
+        module.AddLibrary("libSceVideoCoreServerInterface", 1, "libSceVideoCoreServerInterface");
+    lib.Export<&sceVideoCoreAcquireDecoderResourceForBeWrapper>("vDenqj6dzGk");
+    lib.Export<&sceVideoCoreReleaseDecoderResourceForBeWrapper>("dlG8cpQGq64");
+    lib.Export<&sceVideoCoreAcquireDecoderResource>("9eP06So7cfY");
+    lib.Export<&sceVideoCoreReleaseDecoderResource>("k2ZyhP7QdaA");
 }
 
 } // namespace Libraries::VideoCoreServer

@@ -13,6 +13,8 @@ union SDL_Event;
 
 namespace Libraries::Ime {
 
+struct RtcImports;
+
 struct ImeKeyboardContext {
     ImeKbVariant variant;
     u32 mode;
@@ -40,6 +42,6 @@ bool IsImeKeyboardActive();
 void ConfigureImeKeyboard(bool active, s32 user_id = -1,
                           const OrbisImeParamExtended* extended = nullptr);
 bool HasImeKeyboardHandler(OrbisImeEventHandler handler);
-Error DispatchImeKeyboard(OrbisImeEventHandler handler);
+Error DispatchImeKeyboard(OrbisImeEventHandler handler, const RtcImports* rtc);
 
 } // namespace Libraries::Ime

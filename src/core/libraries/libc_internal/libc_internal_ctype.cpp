@@ -108,12 +108,11 @@ const s16* PS4_SYSV_ABI internal__Getptoupper() {
     return &ToUpperTable[1];
 }
 
-void RegisterlibSceLibcInternalCtype(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("sUP1hBaouOw", "libSceLibcInternal", 1, "libSceLibcInternal", internal__Getpctype);
-    LIB_FUNCTION("1uJgoVq3bQU", "libSceLibcInternal", 1, "libSceLibcInternal",
-                 internal__Getptolower);
-    LIB_FUNCTION("rcQCUr0EaRU", "libSceLibcInternal", 1, "libSceLibcInternal",
-                 internal__Getptoupper);
+void RegisterlibSceLibcInternalCtype(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceLibcInternal", 1, "libSceLibcInternal");
+    lib.Export<&internal__Getpctype>("sUP1hBaouOw");
+    lib.Export<&internal__Getptolower>("1uJgoVq3bQU");
+    lib.Export<&internal__Getptoupper>("rcQCUr0EaRU");
 }
 
 } // namespace Libraries::LibcInternal

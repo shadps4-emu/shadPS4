@@ -5,6 +5,7 @@
 
 #include <memory>
 #include "common/types.h"
+#include "core/kernel/errno.h"
 #include "core/libraries/kernel/orbis_error.h"
 
 namespace Core {
@@ -26,13 +27,14 @@ public:
 
     virtual ~BaseDevice() = 0;
 
-    virtual s32 ioctl(u32 cmd, void* args) {
-        return ORBIS_KERNEL_ERROR_ENOTTY;
+    virtual KernelError ioctl(u32 cmd, void* args) {
+        return KernelError::NotTy;
     }
 
-    virtual s32 mmap(u64 offset, u64 size, Core::MemoryProt prot, Core::MemoryProt* max_prot,
-                     Core::MemoryMapFlags flags, std::shared_ptr<VmObject>* out_object) {
-        return ORBIS_KERNEL_ERROR_ENODEV;
+    virtual KernelError mmap(u64 offset, u64 size, Core::MemoryProt prot,
+                             Core::MemoryProt* max_prot, Core::MemoryMapFlags flags,
+                             std::shared_ptr<VmObject>* out_object) {
+        return KernelError::NoDev;
     }
 
     virtual s64 write(const void* buf, u64 nbytes) {

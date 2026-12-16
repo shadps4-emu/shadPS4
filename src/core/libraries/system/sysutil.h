@@ -3,11 +3,11 @@
 
 #pragma once
 
+#include <cstddef>
 #include "common/types.h"
-#include "core/linker.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::SysUtil {
@@ -71,6 +71,6 @@ s32 PS4_SYSV_ABI sceSysUtilSendSystemNotificationParamInit(SysUtilSystemNotifica
                                                            s32 type);
 s32 PS4_SYSV_ABI sceSysUtilSendSystemNotification2(const SysUtilSystemNotificationParam* param);
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 
 } // namespace Libraries::SysUtil

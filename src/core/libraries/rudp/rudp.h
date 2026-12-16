@@ -5,8 +5,8 @@
 
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Rudp {
@@ -46,5 +46,5 @@ s32 PS4_SYSV_ABI sceRudpSetOption();
 s32 PS4_SYSV_ABI sceRudpTerminate();
 s32 PS4_SYSV_ABI sceRudpWrite();
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Rudp

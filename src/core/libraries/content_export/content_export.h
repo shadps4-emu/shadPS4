@@ -4,8 +4,8 @@
 #pragma once
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::ContentExport {
@@ -36,5 +36,5 @@ struct OrbisContentExportCallbackParam {
     void* userdata;
 };
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::ContentExport

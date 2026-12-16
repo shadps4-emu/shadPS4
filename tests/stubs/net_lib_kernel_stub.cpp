@@ -11,13 +11,21 @@
 #include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/kernel/time.h"
 
-namespace Libraries::Kernel {
+namespace Core {
 
-u64 PS4_SYSV_ABI sceKernelGetProcessTime() {
+u64 GetGuestProcessTime() {
     static const auto start = std::chrono::steady_clock::now();
     return static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
                                 std::chrono::steady_clock::now() - start)
                                 .count());
+}
+
+} // namespace Core
+
+namespace Libraries::Kernel {
+
+u64 PS4_SYSV_ABI sceKernelGetProcessTime() {
+    return Core::GetGuestProcessTime();
 }
 
 s32 PS4_SYSV_ABI sceKernelUsleep(u32 microseconds) {

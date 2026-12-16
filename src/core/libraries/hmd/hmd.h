@@ -6,8 +6,8 @@
 #include "common/types.h"
 #include "core/libraries/system/userservice.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Hmd {
@@ -261,7 +261,7 @@ s32 PS4_SYSV_ABI Func_B9A6FA0735EC7E49();
 s32 PS4_SYSV_ABI Func_FC193BD653F2AF2E();
 s32 PS4_SYSV_ABI sceHmdInternalGetHmuOledPanelVersion();
 
-void RegisterDistortion(Core::Loader::SymbolsResolver* sym);
-void RegisterReprojection(Core::Loader::SymbolsResolver* sym);
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterDistortion(HleModuleDefinition& module);
+void RegisterReprojection(HleModuleDefinition& module);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Hmd

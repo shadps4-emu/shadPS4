@@ -11,8 +11,8 @@
 #include "core/libraries/np/np_types.h"
 #include "core/libraries/system/userservice.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Np::NpWebApi {
@@ -162,5 +162,5 @@ s32 PS4_SYSV_ABI sceNpWebApiSendRequest2(s64 requestId, const void* pData, u64 d
                                          OrbisNpWebApiResponseInformationOption* pRespInfoOption);
 s32 PS4_SYSV_ABI sceNpWebApiDeleteRequest(s64 requestId);
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Np::NpWebApi

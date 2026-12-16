@@ -17,9 +17,9 @@
 #include "common/singleton.h"
 #include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
+#include "core/kernel/kernel.h"
 #include "core/libraries/ime/ime.h"
 #include "core/libraries/ime/ime_kb_language.h"
-#include "core/memory/kernel.h"
 #include "imgui/notifications_layer.h"
 #include "input/controller.h"
 
