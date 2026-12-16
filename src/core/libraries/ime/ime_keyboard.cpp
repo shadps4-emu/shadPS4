@@ -26,7 +26,6 @@
 
 namespace Libraries::Ime {
 
-extern const LibkernelImports* g_libkernel;
 extern const RtcImports* g_rtc;
 
 namespace {
@@ -143,7 +142,7 @@ OrbisImeKeyboardType KeyboardType() {
 
 bool ValidUser(s32 user_id) {
     s32 sdk = 0;
-    g_libkernel->sceKernelGetCompiledSdkVersion(&sdk);
+    Libkernel()->sceKernelGetCompiledSdkVersion(&sdk);
     if (user_id == 0xfe || (sdk < 0x1500000 && (user_id == -1 || user_id == 0xff))) {
         return true;
     }
@@ -1017,7 +1016,7 @@ Error PS4_SYSV_ABI sceImeKeyboardOpen(s32 user_id, const OrbisImeKeyboardParam* 
         return Error::INVALID_USER_ID;
     }
     s32 sdk = 0;
-    g_libkernel->sceKernelGetCompiledSdkVersion(&sdk);
+    Libkernel()->sceKernelGetCompiledSdkVersion(&sdk);
     const u32 allowed = 0xfU | (sdk > 0x24fffff ? 0x10U : 0U) | (sdk > 0x34fffff ? 0x20U : 0U);
     if ((static_cast<u32>(param->option) & ~allowed) != 0) {
         return Error::INVALID_OPTION;
@@ -1101,7 +1100,7 @@ int PS4_SYSV_ABI sceImeKeyboardSetMode(s32 user_id, u32 mode) {
         return static_cast<int>(Error::NOT_OPENED);
     }
     s32 sdk = 0;
-    g_libkernel->sceKernelGetCompiledSdkVersion(&sdk);
+    Libkernel()->sceKernelGetCompiledSdkVersion(&sdk);
     const u32 allowed_mode = sdk < 0x02000000 ? 0x1fU : 0x7fU;
     if ((mode & ~allowed_mode) != 0) {
         return static_cast<int>(Error::INVALID_MODE);
