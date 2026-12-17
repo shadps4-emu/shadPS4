@@ -33,9 +33,11 @@ enum ImageFlagBits : u32 {
     GpuDirty = 1 << 2, ///< Image contents have been modified from the GPU (valid data in buffer
                        ///< cache)
     Dirty = MaybeCpuDirty | CpuDirty | GpuDirty,
-    GpuModified = 1 << 3, ///< Contents have been modified from the GPU
-    Registered = 1 << 6,  ///< True when the image is registered
-    Collected = 1 << 7,   ///< Image is being garbage collected
+    GpuModified = 1 << 3,  ///< Contents have been modified from the GPU
+    StencilDirty = 1 << 4, ///< Stencil plane has been modified from the GPU (valid data in buffer
+                           ///< cache)
+    Registered = 1 << 6,   ///< True when the image is registered
+    Collected = 1 << 7,    ///< Image is being garbage collected
 };
 DECLARE_ENUM_FLAG_OPERATORS(ImageFlagBits)
 
