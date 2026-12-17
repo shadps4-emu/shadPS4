@@ -118,6 +118,7 @@ class ImeDialogUi final : public ImGui::Layer {
     std::optional<Libraries::Ime::ImeKeyboardContext> input_context;
     int preferred_caret_column = -1;
     bool pointer_navigation_active = true;
+    Libraries::Ime::ImeGyroPointer gyro_pointer;
     EditMenuPopup edit_menu_popup = EditMenuPopup::None;
     bool menu_activate_armed = true;
     bool l2_shortcut_armed = true;

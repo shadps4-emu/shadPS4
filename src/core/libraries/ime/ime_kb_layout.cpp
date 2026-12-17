@@ -346,6 +346,14 @@ void ApplyImeStyleToKeyboardDrawParams(const ImeStyleConfig& style, ImeKbDrawPar
     params.key_hotkey_text = ImGui::ColorConvertFloat4ToU32(hotkey);
 }
 
+void ImeGyroPointer::AimWithMouse(const ImeKbGridLayout& grid, const ImGuiIO& io) {
+    if ((io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f) &&
+        ImRect(grid.pos, grid.pos + grid.size).Contains(io.MousePos)) {
+        const ImVec2 offset = io.MousePos - grid.pos;
+        position = {offset.x / grid.size.x, offset.y / grid.size.y};
+    }
+}
+
 void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& params,
                          ImeKbDrawState& state) {
     const auto& language_profile =
@@ -857,15 +865,30 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
     };
 
     int selected_render_index = -1;
-    const auto [visible_row, visible_col] = visible_cell_for_cursor();
-    if (is_selectable_cell(visible_row, visible_col)) {
-        const ImeKbKeySpec* selected_spec =
-            occupied[static_cast<std::size_t>(idx(visible_row, visible_col))];
+    if (params.gyro_pointer) {
         for (int i = 0; i < static_cast<int>(rendered_keys.size()); ++i) {
             const auto& key = rendered_keys[static_cast<std::size_t>(i)];
-            if (key.key == selected_spec && key.selectable) {
+            if (key.selectable &&
+                ImRect(key.pos, key.pos + key.size).Contains(*params.gyro_pointer)) {
                 selected_render_index = i;
+                nav_state.cursor_row = key.row;
+                nav_state.cursor_col = key.col;
+                nav_state.fallback_prefer_col_dir = 0;
                 break;
+            }
+        }
+    }
+    if (selected_render_index < 0) {
+        const auto [visible_row, visible_col] = visible_cell_for_cursor();
+        if (is_selectable_cell(visible_row, visible_col)) {
+            const ImeKbKeySpec* selected_spec =
+                occupied[static_cast<std::size_t>(idx(visible_row, visible_col))];
+            for (int i = 0; i < static_cast<int>(rendered_keys.size()); ++i) {
+                const auto& key = rendered_keys[static_cast<std::size_t>(i)];
+                if (key.key == selected_spec && key.selectable) {
+                    selected_render_index = i;
+                    break;
+                }
             }
         }
     }
@@ -931,7 +954,7 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
         case ImeKbKeyAction::PageNext:
         case ImeKbKeyAction::Keyboard:
         case ImeKbKeyAction::Menu:
-        case ImeKbKeyAction::Settings:
+        case ImeKbKeyAction::Gyro:
         case ImeKbKeyAction::Done:
         default:
             return false;
@@ -1147,20 +1170,27 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
             break;
         }
         case ImeKbKeyGlyph::Gyro: {
-            const float e = glyph_extent;
-            const std::array<ImVec2, 8> controller{{
-                {cx - e * 0.29f, cy + e * 0.01f},
-                {cx - e * 0.04f, cy + e * 0.01f},
-                {cx + e * 0.03f, cy + e * 0.22f},
-                {cx - e * 0.06f, cy + e * 0.22f},
-                {cx - e * 0.12f, cy + e * 0.14f},
-                {cx - e * 0.22f, cy + e * 0.14f},
-                {cx - e * 0.28f, cy + e * 0.22f},
-                {cx - e * 0.36f, cy + e * 0.22f},
+            const bool aiming = params.gyro_pointer.has_value();
+            const float controller_scale = glyph_extent * (aiming ? 0.72f : 1.15f);
+            const ImVec2 controller_center{cx - glyph_extent * 0.18f, cy + glyph_extent * 0.08f};
+            constexpr std::array<ImVec2, 8> controller_shape{{
+                {-0.13f, -0.10f},
+                {0.13f, -0.10f},
+                {0.20f, 0.11f},
+                {0.11f, 0.11f},
+                {0.05f, 0.03f},
+                {-0.05f, 0.03f},
+                {-0.11f, 0.11f},
+                {-0.20f, 0.11f},
             }};
+            auto controller = controller_shape;
+            for (auto& point : controller) {
+                point = controller_center + point * controller_scale;
+            }
             draw_rounded_path(controller, true);
-            const ImVec2 target{cx + e * 0.18f, cy - e * 0.10f};
-            draw->AddCircle(target, e * 0.12f, color, 0, thickness);
+            const ImVec2 target{cx + glyph_extent * 0.19f, cy - glyph_extent * 0.08f};
+            const float radius = glyph_extent * (aiming ? 0.21f : 0.11f);
+            draw->AddCircle(target, radius, color, 0, thickness);
             draw->AddCircleFilled(target, thickness * 0.5f, color);
             break;
         }
@@ -1250,22 +1280,28 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
             if (!hotkey_label || hotkey_label[0] == '\0') {
                 return;
             }
-            const float hotkey_padding_x = std::max(3.0f, size.y * 0.08f);
-            const float hotkey_max_w = std::max(0.0f, size.x - hotkey_padding_x * 2.0f);
+            const float inset = std::max(2.5f, layout.corner_radius * 0.3f + 1.5f);
+            const float pad_x = std::max(1.0f, size.y * 0.05f);
+            const float pad_y = std::max(0.5f, size.y * 0.02f);
+            const ImVec2 available{size.x - 2.0f * (inset + pad_x),
+                                   size.y - 2.0f * (inset + pad_y)};
+            if (available.x <= 0.0f || available.y <= 0.0f) {
+                return;
+            }
+
             float hotkey_font_size = std::max(6.0f, base_font_size * kHotkeyLabelScale);
             ImVec2 hotkey_size = font->CalcTextSizeA(
                 hotkey_font_size, std::numeric_limits<float>::max(), -1.0f, hotkey_label);
-            if (hotkey_max_w > 0.0f && hotkey_size.x > hotkey_max_w && hotkey_size.x > 0.0f) {
-                hotkey_font_size *= hotkey_max_w / hotkey_size.x;
+            const float fit =
+                std::min({1.0f, available.x / hotkey_size.x, available.y / hotkey_size.y});
+            if (fit < 1.0f) {
+                hotkey_font_size *= fit;
                 hotkey_size = font->CalcTextSizeA(
                     hotkey_font_size, std::numeric_limits<float>::max(), -1.0f, hotkey_label);
             }
-            ImVec2 hotkey_pos{pos.x + hotkey_padding_x, pos.y};
-            const float hotkey_bg_pad_x = std::max(2.0f, hotkey_font_size * 0.28f);
-            const float hotkey_bg_pad_bottom = std::max(1.0f, hotkey_font_size * 0.16f);
-            const ImVec2 hotkey_bg_min{hotkey_pos.x - hotkey_bg_pad_x, pos.y};
-            const ImVec2 hotkey_bg_max{hotkey_pos.x + hotkey_size.x + hotkey_bg_pad_x,
-                                       hotkey_pos.y + hotkey_size.y + hotkey_bg_pad_bottom};
+            const ImVec2 hotkey_bg_min = pos + ImVec2{inset, inset};
+            const ImVec2 hotkey_pos = hotkey_bg_min + ImVec2{pad_x, pad_y};
+            const ImVec2 hotkey_bg_max = hotkey_pos + hotkey_size + ImVec2{pad_x, pad_y};
             const float hotkey_bg_rounding = std::max(2.0f, hotkey_font_size * 0.24f);
             const ImU32 hotkey_bg_color =
                 disabled_visual ? IM_COL32(16, 16, 16, 120) : IM_COL32(10, 10, 10, 132);
@@ -1425,6 +1461,27 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
         }
     }
 
+    if (params.gyro_pointer) {
+        const ImVec2 center = *params.gyro_pointer;
+        const float radius = std::max(4.0f, layout.key_h * 0.7f);
+        const float stroke = std::max(1.25f, layout.key_h * 0.05f);
+        const float tick_start = radius * 0.84f;
+        const float tick_end = radius * 1.12f;
+        const auto draw_reticle = [&](ImU32 color, float width) {
+            draw->AddCircle(center, radius, color, 0, width);
+            for (const ImVec2 axis : {ImVec2{1.0f, 0.0f}, ImVec2{0.0f, 1.0f}, ImVec2{-1.0f, 0.0f},
+                                      ImVec2{0.0f, -1.0f}}) {
+                const ImVec2 start = center + axis * tick_start;
+                const ImVec2 end = center + axis * tick_end;
+                draw->AddLine(start, end, color, width);
+                draw->AddCircleFilled(start, width * 0.5f, color);
+                draw->AddCircleFilled(end, width * 0.5f, color);
+            }
+            draw->AddCircleFilled(center, width * 0.65f, color);
+        };
+        draw_reticle(IM_COL32(20, 20, 20, 235), stroke + 2.0f);
+        draw_reticle(params.key_text, stroke);
+    }
     if (activate_selected && selected_render_index >= 0) {
         activate_key(rendered_keys[static_cast<std::size_t>(selected_render_index)],
                      activate_selected_pulse);

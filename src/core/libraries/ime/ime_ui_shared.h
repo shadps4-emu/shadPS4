@@ -42,6 +42,7 @@ struct VirtualPadSnapshot {
     u32 buttons = 0;
     ImVec2 left_stick{};
     ImVec2 panel_delta{};
+    ImVec2 angular_velocity{};
     float l2_analog = 0.0f;
 };
 

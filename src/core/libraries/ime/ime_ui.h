@@ -123,6 +123,7 @@ class ImeUi : public ImGui::Layer {
     std::u16string last_input_text;
     int last_input_caret = -1;
     bool pointer_navigation_active = true;
+    Libraries::Ime::ImeGyroPointer gyro_pointer;
     EditMenuPopup edit_menu_popup = EditMenuPopup::None;
     bool menu_activate_armed = true;
     bool l2_shortcut_armed = true;

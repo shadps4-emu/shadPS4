@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <imgui.h>
 
 #include "core/libraries/ime/ime_common.h"
@@ -151,7 +152,7 @@ enum class ImeKbKeyAction : u8 {
     ArrowDown = 10,
     Keyboard = 11,
     Menu = 12,
-    Settings = 13,
+    Gyro = 13,
     NewLine = 14,
     Done = 15,
     PageNext = 17,
@@ -370,6 +371,14 @@ inline bool DoesImeKeyboardNavigationWrap(const ImeKbLayoutModel& layout, int fr
     return false;
 }
 
+struct ImeGyroPointer {
+    bool active = false;
+    ImVec2 position{0.5f, 0.5f};
+
+    void Update(ImVec2 angular_velocity, float delta_time);
+    void AimWithMouse(const ImeKbGridLayout& grid, const ImGuiIO& io);
+};
+
 struct ImeKbDrawParams {
     ImeKbLayoutSelection selection{};
     const ImeKbLayoutModel* layout_model = nullptr;
@@ -379,6 +388,7 @@ struct ImeKbDrawParams {
     bool use_imgui_lstick_nav = true;
     bool allow_activate_input = true;
     bool allow_pointer_input = true;
+    std::optional<ImVec2> gyro_pointer;
     bool external_nav_left = false;
     bool external_nav_right = false;
     bool external_nav_up = false;

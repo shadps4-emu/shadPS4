@@ -1387,6 +1387,21 @@ static float ApplyAxisDeadzone(float v) {
     return std::copysign(std::clamp(scaled, 0.0f, 1.0f), v);
 }
 
+void ImeGyroPointer::Update(ImVec2 angular_velocity, float delta_time) {
+    if (!active || !std::isfinite(delta_time) || delta_time <= 0.0f) {
+        return;
+    }
+    const float elapsed = std::min(delta_time, 0.05f);
+    const auto integrate = [elapsed](float position, float velocity) {
+        if (!std::isfinite(velocity) || std::abs(velocity) <= 0.01f) {
+            return position;
+        }
+        return std::clamp(position + velocity * elapsed * 1.5f, 0.0f, 1.0f);
+    };
+    position = {integrate(position.x, angular_velocity.x),
+                integrate(position.y, angular_velocity.y)};
+}
+
 VirtualPadSnapshot ReadVirtualPadSnapshot(Libraries::UserService::OrbisUserServiceUserId user_id,
                                           float delta_time, bool include_imgui_fallback) {
     VirtualPadSnapshot snapshot{};
@@ -1416,6 +1431,7 @@ VirtualPadSnapshot ReadVirtualPadSnapshot(Libraries::UserService::OrbisUserServi
     u32 buttons = 0;
     Input::State state{};
     if (UiShared::ReadControllerState(user_id, &state)) {
+        snapshot.angular_velocity = {-state.angularVelocity.y, -state.angularVelocity.x};
         buttons = static_cast<u32>(state.buttonsState);
         const bool cross_down = (buttons & kMaskCross) != 0;
         const bool circle_down = (buttons & kMaskCircle) != 0;
@@ -1783,9 +1799,9 @@ OskShortcutActionResult EvaluateOskShortcutAction(bool allow_osk_shortcuts, bool
     } else if (r1_repeat_pressed) {
         result.action = ImeKbKeyAction::ArrowRight;
         result.repeat = !virtual_pad_input.Pressed(Libraries::Pad::OrbisPadButtonDataOffset::R1);
-    } else if (!numeric &&
+    } else if (!numeric && !True(selection.ext_options & OrbisImeExtOption::DISABLE_POINTER) &&
                virtual_pad_input.Pressed(Libraries::Pad::OrbisPadButtonDataOffset::R3)) {
-        result.action = ImeKbKeyAction::Settings;
+        result.action = ImeKbKeyAction::Gyro;
     } else if (!numeric && selection.family != ImeKbLayoutFamily::Symbols && l2_pressed) {
         result.action = ImeKbKeyAction::Shift;
     }

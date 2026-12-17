@@ -440,6 +440,7 @@ ImeDialogUi& ImeDialogUi::operator=(ImeDialogUi&& other) {
     input_context = other.input_context;
     preferred_caret_column = other.preferred_caret_column;
     pointer_navigation_active = other.pointer_navigation_active;
+    gyro_pointer = other.gyro_pointer;
     edit_menu_popup = other.edit_menu_popup;
     menu_activate_armed = other.menu_activate_armed;
     l2_shortcut_armed = other.l2_shortcut_armed;
@@ -866,10 +867,14 @@ void ImeDialogUi::Draw() {
                                    IsMouseClicked(ImGuiMouseButton_Right, false) ||
                                    IsMouseClicked(ImGuiMouseButton_Middle, false) ||
                                    (mouse_delta.x != 0.0f || mouse_delta.y != 0.0f);
-        if (pointer_input) {
+        if (pointer_input && !gyro_pointer.active) {
             pointer_navigation_active = true;
         }
-        if (osk_control_input) {
+        if (nav_left || nav_right || nav_up || nav_down || !allow_osk_shortcuts ||
+            True(kb_layout_selection.ext_options & OrbisImeExtOption::DISABLE_POINTER)) {
+            gyro_pointer.active = false;
+        }
+        if (osk_control_input || gyro_pointer.active) {
             pointer_navigation_active = false;
         }
         if (native_input_active && virtual_control_input && !request_input_focus &&
@@ -1433,7 +1438,19 @@ void ImeDialogUi::Draw() {
         }
         kb_layout.corner_radius = metrics.corner_radius;
 
+        const bool gyro_input =
+            gyro_pointer.active && !menu_modal && !text_select_mode && !language_picker.IsVisible();
+        if (gyro_input) {
+            gyro_pointer.Update(virtual_pad.angular_velocity, io.DeltaTime);
+            gyro_pointer.AimWithMouse(kb_layout, io);
+            panel_selection = PanelSelectionTarget::Keyboard;
+        }
         Libraries::Ime::ImeKbDrawParams kb_params{};
+        if (gyro_input) {
+            kb_params.gyro_pointer =
+                ImVec2{kb_layout.pos.x + gyro_pointer.position.x * kb_layout.size.x,
+                       kb_layout.pos.y + gyro_pointer.position.y * kb_layout.size.y};
+        }
         kb_params.selection = display_selection;
         kb_params.layout_model = &selected_kb_layout;
         kb_params.enter_label = state->enter_label;
@@ -1929,15 +1946,26 @@ void ImeDialogUi::Draw() {
                 menu_activate_armed = true;
             }
             break;
-        case Libraries::Ime::ImeKbKeyAction::Settings:
-            pointer_navigation_active = !pointer_navigation_active;
-            if (!pointer_navigation_active) {
-                if (native_input_active) {
-                    native_input_active = false;
-                    ImGui::ClearActiveID();
-                }
-                panel_selection = PanelSelectionTarget::Keyboard;
+        case Libraries::Ime::ImeKbKeyAction::Gyro:
+            if (True(kb_layout_selection.ext_options & OrbisImeExtOption::DISABLE_POINTER)) {
+                break;
             }
+            if (gyro_pointer.active && !keyboard_action_from_hotkey) {
+                gyro_pointer.active = false;
+                break;
+            }
+            if (!gyro_pointer.active) {
+                Libraries::Ime::InitializeDefaultOskSelectionAnchor(
+                    kb_layout_selection, kb_layout_selection.ext_options, pending_keyboard_row,
+                    pending_keyboard_col, last_keyboard_selected_row, last_keyboard_selected_col);
+            }
+            gyro_pointer = {.active = true};
+            pointer_navigation_active = false;
+            if (native_input_active) {
+                native_input_active = false;
+                ImGui::ClearActiveID();
+            }
+            panel_selection = PanelSelectionTarget::Keyboard;
             break;
         case Libraries::Ime::ImeKbKeyAction::Done:
             accept_pressed = true;
