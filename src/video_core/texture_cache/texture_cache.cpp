@@ -398,9 +398,15 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
             return {is_compatible ? result_id : ImageId{}, -1, -1};
         }
 
+        // The depth of a volume isn't part of its resources, so check it separately.
+        const bool is_deeper_volume = image_info.tile_mode == cache_image.info.tile_mode &&
+                                      image_info.size.width == cache_image.info.size.width &&
+                                      image_info.size.height == cache_image.info.size.height &&
+                                      image_info.size.depth > cache_image.info.size.depth;
+
         // Size and resources are greater, expand the image.
         if (image_info.type == cache_image.info.type &&
-            !cache_image.info.resources.Contains(image_info.resources)) {
+            (!cache_image.info.resources.Contains(image_info.resources) || is_deeper_volume)) {
             return {ExpandImage(image_info, cache_image_id), -1, -1};
         }
 
