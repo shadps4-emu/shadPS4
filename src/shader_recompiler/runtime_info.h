@@ -80,7 +80,7 @@ struct SwVertexRuntimeInfo {
 };
 
 struct HwLocalRuntimeInfo {
-    u32 ls_stride;
+    u32 num_attrs; ///< Attributes the hull shader reads per input control point
 
     bool operator==(const HwLocalRuntimeInfo& other) const noexcept = default;
 };
@@ -129,7 +129,8 @@ struct SwTessControlRuntimeInfo {
 };
 
 struct SwTessEvalRuntimeInfo {
-    u32 hs_output_cp_stride;
+    u32 hs_output_cp_stride; ///< When the hull shader has it as a literal, otherwise 0
+    u32 num_input_attrs;
     AmdGpu::TessellationType tess_type;
     AmdGpu::TessellationTopology tess_topology;
     AmdGpu::TessellationPartitioning tess_partitioning;
@@ -338,14 +339,15 @@ struct RuntimeInfo {
         }
     }
 
+    // Only a hull shader run with one thread can be passthrough, which the tess constants tell
+    bool NeedsTessConstants() const {
+        return sw_stage == SwStage::TessellationControl && sw.tcs.num_threads == 1;
+    }
+
     void InitFromTessConstants(Shader::TessellationDataConstantBuffer& tess_constants) {
-        if (sw_stage == SwStage::TessellationControl) {
-            sw.tcs.hs_output_cp_stride = tess_constants.hs_cp_stride;
-            sw.tcs.ls_stride = tess_constants.ls_stride;
-            sw.tcs.hs_output_base = tess_constants.hs_output_base;
-        } else if (sw_stage == SwStage::TessellationEval) {
-            sw.tes.hs_output_cp_stride = tess_constants.hs_cp_stride;
-        }
+        sw.tcs.hs_output_cp_stride = tess_constants.hs_cp_stride;
+        sw.tcs.ls_stride = tess_constants.ls_stride;
+        sw.tcs.hs_output_base = tess_constants.hs_output_base;
     }
 };
 
