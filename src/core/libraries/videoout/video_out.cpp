@@ -108,6 +108,11 @@ s32 PS4_SYSV_ABI sceVideoOutAddVblankEvent(Kernel::OrbisKernelEqueue eq, s32 han
     return ORBIS_OK;
 }
 
+s32 PS4_SYSV_ABI sceVideoOutAddPreVblankStartEvent() {
+    LOG_ERROR(Lib_VideoOut, "(STUBBED) called");
+    return ORBIS_OK;
+}
+
 s32 PS4_SYSV_ABI sceVideoOutDeleteVblankEvent(Kernel::OrbisKernelEqueue eq, s32 handle) {
     auto* port = driver->GetPort(handle);
     if (port == nullptr) {
@@ -476,6 +481,7 @@ void RegisterLib(HleModuleDefinition& module) {
     lib.Export<&sceVideoOutRegisterBuffers>("w3BY+tAEiQY");
     lib.Export<&sceVideoOutAddFlipEvent>("HXzjK9yI30k");
     lib.Export<&sceVideoOutAddVblankEvent>("Xru92wHJRmg");
+    lib.Export<&sceVideoOutAddPreVblankStartEvent>("keipklF0pMY");
     lib.Export<&sceVideoOutSetFlipRate>("CBiu4mCE1DA");
     lib.Export<&sceVideoOutSetBufferAttribute>("i6-sR91Wt-4");
     lib.Export<&sceVideoOutGetResolutionStatus>("6kPnj51T62Y");
