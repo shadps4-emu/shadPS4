@@ -5,9 +5,7 @@
 
 #include <algorithm>
 #include <fstream>
-#include <functional>
 #include <mutex>
-#include <set>
 #include <span>
 #include <zlib.h>
 
@@ -38,14 +36,21 @@ public:
     }
 
     u32 Bits(std::size_t offset, u32 start, u32 count) const {
-        if (count > 32 || !Contains(offset + start / 8, (start % 8 + count + 7) / 8)) {
+        if (count == 0 || count > 32) {
             return 0;
         }
-        u32 value = 0;
-        for (u32 bit = start; bit < start + count; ++bit) {
-            value = (value << 1) | ((bytes[offset + bit / 8] >> (7 - bit % 8)) & 1);
+        const u32 first_bit = start % 8;
+        const u32 byte_count = (first_bit + count + 7) / 8;
+        offset += start / 8;
+        if (!Contains(offset, byte_count)) {
+            return 0;
         }
-        return value;
+        u64 value = 0;
+        for (u32 i = 0; i < byte_count; ++i) {
+            value = (value << 8) | bytes[offset + i];
+        }
+        return static_cast<u32>(value >> (byte_count * 8 - first_bit - count)) &
+               (0xffffffffU >> (32 - count));
     }
 
     std::u16string Text(std::size_t offset, std::size_t units) const {
@@ -55,7 +60,9 @@ public:
         std::u16string text;
         text.reserve(units);
         for (std::size_t i = 0; i < units; ++i) {
-            const auto character = static_cast<char16_t>(Integer(offset + i * 2, 2));
+            const auto position = offset + i * 2;
+            const auto character =
+                static_cast<char16_t>((u16{bytes[position]} << 8) | bytes[position + 1]);
             if (character == 0) {
                 return {};
             }
@@ -111,16 +118,21 @@ std::shared_ptr<const ImeDictionary> ImeDictionary::Load(const std::filesystem::
     }
     static std::mutex mutex;
     static std::map<std::filesystem::path, std::shared_ptr<const ImeDictionary>> dictionaries;
-    const std::scoped_lock lock(mutex);
-    if (const auto found = dictionaries.find(path); found != dictionaries.end()) {
-        return found->second;
+    {
+        const std::scoped_lock lock(mutex);
+        if (const auto found = dictionaries.find(path); found != dictionaries.end()) {
+            return found->second;
+        }
     }
     auto dictionary = std::make_shared<ImeDictionary>();
     for (const auto* name : {"njtan.a", "njubase1.a", "njubase2.a", "njubase3.a", "njcangjie.a"}) {
         dictionary->Read(path / name);
     }
-    dictionaries.emplace(path, dictionary);
-    return dictionary;
+    if (dictionary->Empty()) {
+        return dictionary;
+    }
+    const std::scoped_lock lock(mutex);
+    return dictionaries.try_emplace(path, std::move(dictionary)).first->second;
 }
 
 std::shared_ptr<const ImeDictionary> ImeDictionary::LoadApplication(
@@ -310,10 +322,12 @@ void ImeDictionary::Read(const std::filesystem::path& path) {
         !data.Contains(alphabet, alphabet_count * 2)) {
         return;
     }
-    std::set<std::size_t> visited;
-    std::function<void(std::size_t, const std::u16string&)> walk;
-    walk = [&](std::size_t node, const std::u16string& prefix) {
-        while (node < stems && prefix.size() < 55 && visited.insert(node).second) {
+    std::vector<bool> visited(stems - nodes);
+    std::u16string reading;
+    const auto walk = [&](auto&& recurse, std::size_t node) -> void {
+        const auto prefix_size = reading.size();
+        while (node < stems && prefix_size < 55 && !visited[node - nodes]) {
+            visited[node - nodes] = true;
             const auto flags = data.Byte(node);
             const u32 count = (flags & 16) ? (flags & 15) + 2 : 1;
             u32 bit = (flags & 16) ? 8 : 4;
@@ -321,11 +335,11 @@ void ImeDictionary::Read(const std::filesystem::path& path) {
             bit += (flags & 64) ? child_bits : 0;
             const auto record = (flags & 32) ? data.Bits(node, bit, stem_bits) : 0;
             bit += (flags & 32) ? stem_bits : 0;
-            auto reading = prefix;
             for (u32 i = 0; i < count; ++i) {
                 const auto index = data.Bits(node, bit, 8);
                 bit += 8;
                 if (index == 0 || index > alphabet_count) {
+                    reading.resize(prefix_size);
                     return;
                 }
                 reading.push_back(
@@ -354,37 +368,16 @@ void ImeDictionary::Read(const std::filesystem::path& path) {
                 }
             }
             if (child && child < stems - node) {
-                walk(node + child, reading);
+                recurse(recurse, node + child);
             }
+            reading.resize(prefix_size);
             if (flags & 128) {
                 break;
             }
             node += (bit + 7) / 8;
         }
     };
-    walk(nodes, {});
-}
-
-std::vector<std::u16string> ImeDictionary::Find(std::u16string_view reading) const {
-    if (reading.empty()) {
-        return {};
-    }
-    if (const auto found = words.find(reading); found != words.end()) {
-        return found->second;
-    }
-    std::vector<std::u16string> result;
-    for (auto it = words.lower_bound(reading);
-         it != words.end() && it->first.starts_with(reading) && result.size() < 32; ++it) {
-        for (const auto& word : it->second) {
-            if (std::ranges::find(result, word) == result.end()) {
-                result.push_back(word);
-                if (result.size() == 32) {
-                    break;
-                }
-            }
-        }
-    }
-    return result;
+    walk(walk, nodes);
 }
 
 bool ImeDictionary::Empty() const {
