@@ -252,6 +252,18 @@ public:
         return vk13_features.subgroupSizeControl && vk13_props.maxSubgroupSize >= 64;
     }
 
+    /// Returns the subgroup size compute pipelines must require, or 0 if it cannot be required.
+    /// Without it, drivers like ANV may pick a smaller size than the one shaders are compiled for.
+    u32 RequiredComputeSubgroupSize() const {
+        if (IsSubgroupSize64Supported()) {
+            return 64;
+        }
+        const bool can_require =
+            vk13_features.subgroupSizeControl &&
+            (vk13_props.requiredSubgroupSizeStages & vk::ShaderStageFlagBits::eCompute);
+        return can_require ? SubgroupSize() : 0;
+    }
+
     /// Returns true when VK_KHR_workgroup_memory_explicit_layout is supported.
     bool IsWorkgroupMemoryExplicitLayoutSupported() const {
         return workgroup_memory_explicit_layout &&
