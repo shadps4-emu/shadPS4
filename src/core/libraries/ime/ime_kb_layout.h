@@ -427,7 +427,6 @@ struct ImeKbDrawState {
     int selected_row = -1;
     int selected_col = -1;
     ImVec2 selected_center{};
-    bool hovered = false;
     bool clicked = false;
 };
 

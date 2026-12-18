@@ -159,27 +159,29 @@ int DrawImeCandidates(const ImeComposition& composition, ImVec2 position, ImVec2
     }
     auto* draw = ImGui::GetWindowDrawList();
     draw->PushClipRect(position, {position.x + size.x, position.y + size.y}, true);
-    const int selected = std::max(0, composition.Selected());
+    const int selected = composition.Selected();
     constexpr int visible = 5;
-    const int page = selected / visible;
+    const int page = std::max(0, selected) / visible;
     const float cell = size.x / visible;
+    const bool mouse_clicked = pointer_enabled && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    const float text_y = position.y + (size.y - ImGui::GetFontSize()) * 0.5f;
+    const ImU32 text_color = ImeColorToImU32(style.color_text);
+    const ImU32 highlight_color = ImeColorToImU32(style.color_special);
     int chosen = -1;
     for (int i = page * visible;
          i < std::min(static_cast<int>(candidates.size()), (page + 1) * visible); ++i) {
         const ImVec2 minimum{position.x + (i % visible) * cell, position.y};
         const ImVec2 maximum{minimum.x + cell, minimum.y + size.y};
         const bool aimed = aim && ImRect(minimum, maximum).Contains(*aim);
-        if (aimed || (!aim && i == composition.Selected())) {
-            draw->AddRectFilled(minimum, maximum, ImeColorToImU32(style.color_special));
+        if (aimed || (!aim && i == selected)) {
+            draw->AddRectFilled(minimum, maximum, highlight_color);
         }
         const auto label = std::to_string(i + 1) + " " + candidates[i];
         draw->PushClipRect(minimum, maximum, true);
-        draw->AddText({minimum.x + 4, minimum.y + (size.y - ImGui::GetFontSize()) * 0.5f},
-                      ImeColorToImU32(style.color_text), label.c_str());
+        draw->AddText({minimum.x + 4, text_y}, text_color, label.c_str());
         draw->PopClipRect();
         if ((aimed && aim_pressed) ||
-            (pointer_enabled && ImGui::IsMouseHoveringRect(minimum, maximum) &&
-             ImGui::IsMouseClicked(ImGuiMouseButton_Left))) {
+            (mouse_clicked && ImGui::IsMouseHoveringRect(minimum, maximum))) {
             chosen = i;
         }
     }

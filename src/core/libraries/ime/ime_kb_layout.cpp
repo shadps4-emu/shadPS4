@@ -397,7 +397,6 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
     state.selected_row = -1;
     state.selected_col = -1;
     state.selected_center = {};
-    state.hovered = false;
     state.clicked = false;
 
     auto* draw = ImGui::GetWindowDrawList();
@@ -1417,9 +1416,6 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
         ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
         (void)ImGui::InvisibleButton("##ImeGridKey", key.size);
         ImGui::PopItemFlag();
-        if (ImGui::IsItemHovered()) {
-            state.hovered = true;
-        }
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
             state.clicked = true;
             nav_state.cursor_row = key.row;

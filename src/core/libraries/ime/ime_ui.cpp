@@ -990,25 +990,15 @@ void ImeUi::Draw() {
                       panel_selection == PanelSelectionTarget::Prediction,
                       prediction_clicked || (panel_selection == PanelSelectionTarget::Prediction &&
                                              panel_activate_pressed_raw));
-        bool close_pressed = Libraries::Ime::DrawImeCloseButton("##ImeClose", metrics, style_config,
-                                                                native_input_active);
+        const bool close_pressed = Libraries::Ime::DrawImeCloseButton(
+            "##ImeClose", metrics, style_config, native_input_active);
         const bool close_clicked = IsMouseClicked(ImGuiMouseButton_Left, false) && IsItemHovered();
         const int close_element_idx = element_index_for_target(PanelSelectionTarget::Close);
         if (pointer_navigation_active && close_clicked && close_element_idx >= 0) {
             const auto& close_element = top_elements[static_cast<std::size_t>(close_element_idx)];
             set_top_selection(PanelSelectionTarget::Close, close_element.min_col);
         }
-        if (!gyro_pointer.active) {
-            draw_selector(PanelSelectionTarget::Close, metrics.close_pos, metrics.close_size,
-                          panel_selection == PanelSelectionTarget::Close,
-                          close_clicked || (panel_selection == PanelSelectionTarget::Close &&
-                                            panel_activate_pressed_raw));
-        }
-        if (!menu_modal && panel_selection == PanelSelectionTarget::Close &&
-            panel_activate_pressed) {
-            close_pressed = true;
-        }
-        bool cancel_pressed = close_pressed || cancel_shortcut_pressed;
+        const bool close_nav_selected = panel_selection == PanelSelectionTarget::Close;
 
         SetCursorScreenPos(metrics.kb_pos);
 
@@ -1284,15 +1274,17 @@ void ImeUi::Draw() {
         }
         const bool aiming_above_keys =
             kb_params.gyro_pointer && kb_params.gyro_pointer->y < kb_layout.pos.y;
-        const bool aiming_at_close =
-            aiming_above_keys && ImRect(metrics.close_pos, metrics.close_pos + metrics.close_size)
-                                     .Contains(*kb_params.gyro_pointer);
-        const bool gyro_activate_pressed =
-            gyro_input && allow_osk_shortcuts && accept_armed && panel_activate_pressed_raw;
-        if (aiming_at_close && gyro_activate_pressed) {
-            close_pressed = true;
-            cancel_pressed = true;
-        }
+        const bool close_selected =
+            gyro_input ? aiming_above_keys &&
+                             ImRect(metrics.close_pos, metrics.close_pos + metrics.close_size)
+                                 .Contains(*kb_params.gyro_pointer)
+                       : close_nav_selected;
+        draw_selector(PanelSelectionTarget::Close, metrics.close_pos, metrics.close_size,
+                      close_selected,
+                      close_clicked || (close_selected && panel_activate_pressed_raw));
+        bool cancel_pressed = close_pressed || cancel_shortcut_pressed ||
+                              (!menu_modal && close_selected && panel_activate_pressed);
+
         kb_params.selection = display_selection;
         kb_params.layout_model = &selected_kb_layout;
         kb_params.enter_label = ime_param->enter_label;
@@ -1763,7 +1755,6 @@ void ImeUi::Draw() {
             panel_selection = PanelSelectionTarget::Keyboard;
             break;
         case Libraries::Ime::ImeKbKeyAction::Done:
-            ConfirmComposition();
             accept_pressed = true;
             break;
         default:
@@ -1848,11 +1839,11 @@ void ImeUi::Draw() {
         if (state->composition.Active() &&
             !(native_input_active && extended_param &&
               True(extended_param->option & OrbisImeExtOption::DISABLE_LIST_FOR_EXT_KEYBOARD))) {
-            const int chosen =
-                DrawImeCandidates(state->composition, metrics.predict_pos, metrics.predict_size,
-                                  (pointer_navigation_active || gyro_input) && !menu_modal,
-                                  aiming_above_keys ? kb_params.gyro_pointer : std::nullopt,
-                                  gyro_activate_pressed, style_config);
+            const int chosen = DrawImeCandidates(
+                state->composition, metrics.predict_pos, metrics.predict_size,
+                (pointer_navigation_active || gyro_input) && !menu_modal,
+                aiming_above_keys ? kb_params.gyro_pointer : std::nullopt,
+                allow_osk_shortcuts && accept_armed && panel_activate_pressed_raw, style_config);
             if (chosen >= 0) {
                 ConfirmComposition(chosen);
             }
@@ -1867,8 +1858,6 @@ void ImeUi::Draw() {
             }
         }
         if (kb_params.gyro_pointer && gyro_pointer.active) {
-            draw_selector(PanelSelectionTarget::Close, metrics.close_pos, metrics.close_size,
-                          aiming_at_close, aiming_at_close && gyro_activate_pressed);
             DrawImeGyroReticle(*kb_params.gyro_pointer, kb_layout.key_h, kb_params.key_text);
         }
         cancel_pressed |= cancel_composition_key;
@@ -1879,7 +1868,7 @@ void ImeUi::Draw() {
         }
         if (state->composition.Active() && cancel_pressed) {
             CancelComposition();
-            cancel_pressed = close_pressed;
+            cancel_pressed = false;
         }
         if (accept_pressed) {
             state->SendFinishEvent(OrbisImeEventId::PressEnter);
