@@ -5,6 +5,7 @@
 #include "core/debug_state.h"
 #include "core/emulator_settings.h"
 #include "core/kernel/kernel.h"
+#include "core/libraries/kernel/process.h"
 #include "shader_recompiler/resource.h"
 #include "shader_recompiler/runtime_info.h"
 #include "video_core/amdgpu/liverpool.h"
@@ -24,6 +25,8 @@
 
 namespace Vulkan {
 
+static constexpr u32 DbCountControl = 0xA001;
+
 static Shader::PushData MakeUserData(const AmdGpu::Regs& regs) {
     // TODO(roamic): Add support for multiple viewports and geometry shaders when ViewportIndex
     // is encountered and implemented in the recompiler.
@@ -35,6 +38,210 @@ static Shader::PushData MakeUserData(const AmdGpu::Regs& regs) {
     return push_data;
 }
 
+class ConditionalRenderingScope {
+public:
+    explicit ConditionalRenderingScope(const Instance& instance, AmdGpu::Liverpool* liverpool,
+                                       VideoCore::BufferCache& buffer_cache, Runtime& runtime,
+                                       OcclusionCounter& occlusion, bool& needs_barrier) {
+        if (!liverpool || !liverpool->IsDrawPredicated()) {
+            return;
+        }
+
+        const auto op = liverpool->GetPredicationOp();
+        pred_address = liverpool->GetPredicationAddress();
+        inverted = liverpool->IsPredicationInverted();
+
+        if (op == AmdGpu::PM4CmdSetPredication::PredOp::Zpass) {
+            const bool draw_if_visible = !inverted;
+            const auto chain = liverpool->GetPredicationChain();
+            if (chain.size() > 1) {
+                // GCN PREDICATION_CONTINUE chains multiple ZPASS blocks of a query via logical OR.
+                bool any_visible = false;
+                bool any_unknown = false;
+                for (const auto& entry : chain) {
+                    if (entry.op != AmdGpu::PM4CmdSetPredication::PredOp::Zpass) {
+                        continue;
+                    }
+                    const ZpassPredicate res =
+                        occlusion.EvaluateZpass(entry.address, !entry.inverted);
+                    if (res.kind == ZpassPredicate::Kind::Visible) {
+                        any_visible = true;
+                        break;
+                    }
+                    if (res.kind != ZpassPredicate::Kind::Occluded) {
+                        any_unknown = true;
+                    }
+                }
+                should_draw = any_unknown ? true : (any_visible == draw_if_visible);
+                liverpool->SetPredicationAccumulatedResult(should_draw);
+                return;
+            }
+            const ZpassPredicate result = occlusion.EvaluateZpass(pred_address, draw_if_visible);
+            switch (result.kind) {
+            case ZpassPredicate::Kind::Visible:
+            case ZpassPredicate::Kind::Occluded: {
+                const bool visible = (result.kind == ZpassPredicate::Kind::Visible);
+                should_draw = (visible == draw_if_visible);
+                if (!should_draw) {
+                    LOG_TRACE(Render_Vulkan,
+                              "Predication op Zpass at {:#x}: draw culled (visible={})",
+                              pred_address, visible);
+                }
+                break;
+            }
+            case ZpassPredicate::Kind::Gpu:
+                if (instance.IsConditionalRenderingSupported()) {
+                    vk_buffer = occlusion.PredicateBuffer();
+                    offset = result.offset;
+                    active = true;
+                    inverted = false;
+                } else {
+                    should_draw = true;
+                }
+                break;
+            case ZpassPredicate::Kind::Unknown:
+                // ZPass results are not ready or not final.
+                // Per GCN hardware spec (PREDICATION_HINT_NOWAIT_DRAW /
+                // V_201_DRAW_IF_NOT_FINAL_ZPASS_WRITTEN): never cull on CPU when query results are
+                // unready; draw conservatively.
+                LOG_TRACE(Render_Vulkan,
+                          "Predication op Zpass at {:#x}: results not ready, drawing "
+                          "conservatively",
+                          pred_address);
+                should_draw = true;
+                break;
+            }
+            liverpool->SetPredicationAccumulatedResult(should_draw);
+            return;
+        }
+
+        if (op == AmdGpu::PM4CmdSetPredication::PredOp::PrimCount) {
+            static constexpr u64 PrimitiveCounterValidMask = 0x8000000000000000ULL;
+            const bool draw_if_no_overflow = !inverted;
+            auto* memory = Core::Memory::Instance();
+            if (pred_address != 0 && memory) {
+                if (buffer_cache.IsRegionGpuModified(pred_address, sizeof(u64) * 4)) {
+                    buffer_cache.ReadMemory(pred_address, sizeof(u64) * 4, false, true, true);
+                }
+                if (memory->IsValidMapping(pred_address, sizeof(u64) * 4)) {
+                    const auto* q = reinterpret_cast<const u64*>(pred_address);
+                    if ((q[0] & q[1] & q[2] & q[3] & PrimitiveCounterValidMask) != 0) {
+                        const u64 storage_needed = (q[2] - q[0]) & ~PrimitiveCounterValidMask;
+                        const u64 prims_written = (q[3] - q[1]) & ~PrimitiveCounterValidMask;
+                        const bool no_overflow = (storage_needed == prims_written);
+                        should_draw = (no_overflow == draw_if_no_overflow);
+                        if (!should_draw) {
+                            LOG_TRACE(Render_Vulkan,
+                                      "Predication op PrimCount at {:#x}: draw culled "
+                                      "(needed={}, written={})",
+                                      pred_address, storage_needed, prims_written);
+                        }
+                        liverpool->SetPredicationAccumulatedResult(should_draw);
+                        return;
+                    }
+                }
+                if (memory->IsValidMapping(pred_address, sizeof(u64) * 2)) {
+                    const auto* q = reinterpret_cast<const u64*>(pred_address);
+                    if ((q[0] & q[1] & PrimitiveCounterValidMask) != 0) {
+                        const u64 storage_needed = q[0] & ~PrimitiveCounterValidMask;
+                        const u64 prims_written = q[1] & ~PrimitiveCounterValidMask;
+                        const bool no_overflow = (storage_needed == prims_written);
+                        should_draw = (no_overflow == draw_if_no_overflow);
+                        if (!should_draw) {
+                            LOG_TRACE(Render_Vulkan,
+                                      "Predication op PrimCount at {:#x}: draw culled "
+                                      "(needed={}, written={})",
+                                      pred_address, storage_needed, prims_written);
+                        }
+                        liverpool->SetPredicationAccumulatedResult(should_draw);
+                        return;
+                    }
+                }
+            }
+            LOG_TRACE(Render_Vulkan,
+                      "Predication op PrimCount at {:#x}: results not ready, drawing "
+                      "conservatively",
+                      pred_address);
+            should_draw = true;
+            liverpool->SetPredicationAccumulatedResult(should_draw);
+            return;
+        }
+
+        if (op == AmdGpu::PM4CmdSetPredication::PredOp::Bool64 &&
+            !buffer_cache.IsRegionGpuModified(pred_address, sizeof(u64))) {
+            auto* memory = Core::Memory::Instance();
+            if (pred_address != 0 && memory && memory->IsValidMapping(pred_address, sizeof(u64))) {
+                const u64 val = std::atomic_ref<u64>{*reinterpret_cast<u64*>(pred_address)}.load(
+                    std::memory_order_acquire);
+                should_draw = ((val != 0) != inverted);
+                liverpool->SetPredicationAccumulatedResult(should_draw);
+                return;
+            }
+        }
+
+        pred_size =
+            (op == AmdGpu::PM4CmdSetPredication::PredOp::Bool32) ? sizeof(u32) : sizeof(u64);
+
+        if (instance.IsConditionalRenderingSupported()) {
+            std::tie(buffer, offset) = buffer_cache.ObtainBuffer(pred_address, pred_size);
+            if (buffer) {
+                vk_buffer = buffer->Handle();
+                needs_barrier |= runtime.IsBufferAccessed(buffer, offset, pred_size);
+                active = true;
+            } else {
+                LOG_WARNING(Render_Vulkan,
+                            "Predication active at {:#x}, but buffer not found in cache",
+                            pred_address);
+            }
+            return;
+        }
+
+        should_draw = true;
+        liverpool->SetPredicationAccumulatedResult(should_draw);
+    }
+
+    [[nodiscard]] bool ShouldDraw() const {
+        return should_draw;
+    }
+
+    void Begin(vk::CommandBuffer cmdbuf) const {
+        if (active && vk_buffer) {
+            LOG_TRACE(Render_Vulkan,
+                      "beginConditionalRenderingEXT: addr = {:#x}, offset = {:#x}, inverted = {}",
+                      pred_address, offset, inverted);
+            const vk::ConditionalRenderingBeginInfoEXT cr_info = {
+                .buffer = vk_buffer,
+                .offset = offset,
+                .flags = inverted ? vk::ConditionalRenderingFlagBitsEXT::eInverted
+                                  : vk::ConditionalRenderingFlagsEXT{},
+            };
+            cmdbuf.beginConditionalRenderingEXT(cr_info);
+        }
+    }
+
+    void End(vk::CommandBuffer cmdbuf, Runtime& runtime) {
+        if (active && vk_buffer) {
+            cmdbuf.endConditionalRenderingEXT();
+            if (buffer) {
+                runtime.AccessBuffer(buffer, offset, pred_size,
+                                     vk::PipelineStageFlagBits2::eConditionalRenderingEXT,
+                                     vk::AccessFlagBits2::eConditionalRenderingReadEXT);
+            }
+            active = false;
+        }
+    }
+
+private:
+    VAddr pred_address{0};
+    const VideoCore::Buffer* buffer{nullptr};
+    vk::Buffer vk_buffer{};
+    u64 offset{0};
+    u64 pred_size{sizeof(u32)};
+    bool inverted{false};
+    bool active{false};
+    bool should_draw{true};
+};
+
 Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime& runtime_,
                        AmdGpu::Liverpool* liverpool_)
     : instance{instance_}, scheduler{scheduler_}, runtime{runtime_}, page_manager{this},
@@ -42,6 +249,9 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
       texture_cache{instance, scheduler, runtime, liverpool_, buffer_cache, page_manager},
       liverpool{liverpool_}, memory{Core::Memory::Instance()},
       pipeline_cache{instance, scheduler, liverpool, buffer_cache.GetSparsePageShift()},
+      occlusion{instance, scheduler, memory->GetAddressSpace(),
+                Libraries::Kernel::sceKernelIsNeoMode() ? 16u : 8u},
+      streamout{instance, scheduler, buffer_cache, runtime},
       host_markers_enabled{EmulatorSettings.IsVkHostMarkersEnabled()},
       guest_markers_enabled{EmulatorSettings.IsVkGuestMarkersEnabled()},
       submit_draw_interval{EmulatorSettings.GetSubmitDrawInterval()} {
@@ -50,9 +260,11 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
     }
     memory->SetRasterizer(this);
 
+    scheduler.SetEndRenderingCallback([this] { occlusion.OnEndRendering(); });
     scheduler.SetSubmitCallback([this](Vulkan::SubmitInfo& info) {
         runtime.FlushBarriers();
         buffer_cache.SubmitPendingArenaBinds(info);
+        occlusion.OnSubmit(scheduler.CurrentTick() - 1);
     });
 }
 
@@ -195,14 +407,22 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
         return;
     }
 
+    ConditionalRenderingScope cr_scope{instance, liverpool, buffer_cache,
+                                       runtime,  occlusion, needs_barrier};
+    if (!cr_scope.ShouldDraw()) {
+        return;
+    }
+
     const auto& regs = liverpool->regs;
     const GraphicsPipeline* pipeline = pipeline_cache.GetGraphicsPipeline();
     if (!pipeline) {
+        needs_barrier = false;
         return;
     }
 
     PrepareRenderState(pipeline);
     if (!BindResources(pipeline)) {
+        ResetBindings(false);
         return;
     }
     const auto state = BeginRendering(pipeline);
@@ -216,6 +436,17 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
         runtime.FlushBarriers();
     }
 
+    const bool use_opaque = !is_indexed && ((regs.draw_initiator & 0x40u) != 0) &&
+                            streamout.IsSupported() &&
+                            regs.vgt_strmout_draw_opaque_vertex_stride != 0;
+    vk::Buffer opaque_counter_buf{};
+    vk::DeviceSize opaque_counter_ofs{};
+    if (use_opaque) {
+        std::tie(opaque_counter_buf, opaque_counter_ofs) =
+            streamout.PrepareOpaqueCounter(liverpool->GetOpaqueDrawCounterAddress(),
+                                           regs.vgt_strmout_draw_opaque_buffer_filled_size);
+    }
+
     pipeline->BindResources(set_writes, push_data);
     UpdateDynamicState(pipeline, is_indexed);
     scheduler.BeginRendering(state);
@@ -227,13 +458,23 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
     const auto cmdbuf = scheduler.CommandBuffer();
     cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline->Handle());
 
+    occlusion.BeforeDraw(liverpool->regs.reg_array[DbCountControl]);
+    cr_scope.Begin(cmdbuf);
     if (is_indexed) {
         cmdbuf.drawIndexed(regs.num_indices, regs.num_instances.NumInstances(), 0,
                            s32(vertex_offset), instance_offset);
+    } else if (use_opaque && opaque_counter_buf) {
+        streamout.DrawOpaque(cmdbuf, opaque_counter_buf, opaque_counter_ofs,
+                             regs.num_instances.NumInstances(), instance_offset,
+                             regs.vgt_strmout_draw_opaque_offset,
+                             regs.vgt_strmout_draw_opaque_vertex_stride);
     } else {
         cmdbuf.draw(regs.num_indices, regs.num_instances.NumInstances(), vertex_offset,
                     instance_offset);
     }
+
+    cr_scope.End(cmdbuf, runtime);
+
     DebugState.IncDrawCall();
 
     ResetBindings(false);
@@ -251,6 +492,12 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
         return;
     }
 
+    ConditionalRenderingScope cr_scope{instance, liverpool, buffer_cache,
+                                       runtime,  occlusion, needs_barrier};
+    if (!cr_scope.ShouldDraw()) {
+        return;
+    }
+
     const DrawIndirectParams params = {
         .vertex_sgpr_offset = vertex_sgpr_offset,
         .instance_sgpr_offset = instance_sgpr_offset,
@@ -258,11 +505,13 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
     };
     const GraphicsPipeline* pipeline = pipeline_cache.GetGraphicsPipeline(params);
     if (!pipeline) {
+        needs_barrier = false;
         return;
     }
 
     PrepareRenderState(pipeline);
     if (!BindResources(pipeline)) {
+        ResetBindings(false);
         return;
     }
     const auto state = BeginRendering(pipeline);
@@ -297,6 +546,8 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
     const auto cmdbuf = scheduler.CommandBuffer();
     cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline->Handle());
 
+    occlusion.BeforeDraw(liverpool->regs.reg_array[DbCountControl]);
+    cr_scope.Begin(cmdbuf);
     if (is_indexed) {
         ASSERT(sizeof(VkDrawIndexedIndirectCommand) == stride);
 
@@ -319,6 +570,8 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
         DebugState.IncDrawCall();
     }
 
+    cr_scope.End(cmdbuf, runtime);
+
     ResetBindings(false);
 }
 
@@ -328,18 +581,31 @@ void Rasterizer::DispatchDirect() {
     FlushPeriodically();
     scheduler.PopPendingOperations();
 
+    ConditionalRenderingScope cr_scope{instance, liverpool, buffer_cache,
+                                       runtime,  occlusion, needs_barrier};
+    if (!cr_scope.ShouldDraw()) {
+        return;
+    }
+
     const auto& cs_program = liverpool->GetCsRegs();
+    if (cs_program.dim_x == 0 || cs_program.dim_y == 0 || cs_program.dim_z == 0 ||
+        cs_program.address == 0) {
+        return;
+    }
     const ComputePipeline* pipeline = pipeline_cache.GetComputePipeline();
     if (!pipeline) {
+        needs_barrier = false;
         return;
     }
 
     const auto& cs = pipeline->GetStage(Shader::SwStage::Compute);
     if (ExecuteShaderHLE(cs, liverpool->regs, cs_program, *this)) {
+        needs_barrier = false;
         return;
     }
 
     if (!BindResources(pipeline)) {
+        ResetBindings(true);
         return;
     }
 
@@ -352,7 +618,11 @@ void Rasterizer::DispatchDirect() {
 
     const auto cmdbuf = scheduler.CommandBuffer();
     cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline->Handle());
+
+    cr_scope.Begin(cmdbuf);
     cmdbuf.dispatch(cs_program.dim_x, cs_program.dim_y, cs_program.dim_z);
+    cr_scope.End(cmdbuf, runtime);
+
     DebugState.IncDispatch();
 
     ResetBindings(true);
@@ -364,13 +634,21 @@ void Rasterizer::DispatchIndirect(VAddr address, u32 offset, u32 size) {
     FlushPeriodically();
     scheduler.PopPendingOperations();
 
+    ConditionalRenderingScope cr_scope{instance, liverpool, buffer_cache,
+                                       runtime,  occlusion, needs_barrier};
+    if (!cr_scope.ShouldDraw()) {
+        return;
+    }
+
     const auto& cs_program = liverpool->GetCsRegs();
     const ComputePipeline* pipeline = pipeline_cache.GetComputePipeline();
     if (!pipeline) {
+        needs_barrier = false;
         return;
     }
 
     if (!BindResources(pipeline)) {
+        ResetBindings(true);
         return;
     }
 
@@ -387,7 +665,11 @@ void Rasterizer::DispatchIndirect(VAddr address, u32 offset, u32 size) {
 
     const auto cmdbuf = scheduler.CommandBuffer();
     cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline->Handle());
+
+    cr_scope.Begin(cmdbuf);
     cmdbuf.dispatchIndirect(buffer->Handle(), base);
+    cr_scope.End(cmdbuf, runtime);
+
     DebugState.IncDispatch();
 
     ResetBindings(true);
@@ -426,6 +708,7 @@ void Rasterizer::OnSubmit() {
 
 void Rasterizer::OnFence() {
     texture_cache.ProcessDownloadImages();
+    occlusion.OnFence();
 }
 
 bool Rasterizer::BindResources(const Pipeline* pipeline) {
@@ -1421,6 +1704,10 @@ void Rasterizer::UnmapMemory(VAddr addr, u64 size) {
         std::scoped_lock lock{mapped_ranges_mutex};
         mapped_ranges -= decltype(mapped_ranges)::interval_type::right_open(addr, addr + size);
     }
+}
+
+void Rasterizer::StreamoutDump(VAddr address, u32 stream) {
+    streamout.DumpStats(address, stream);
 }
 
 void Rasterizer::UpdateDynamicState(const GraphicsPipeline* pipeline, const bool is_indexed) const {
