@@ -32,7 +32,8 @@ class ImeDictionary;
 std::shared_ptr<const ImeDictionary> LoadImeApplicationDictionary(
     const OrbisImeParamExtended* extended);
 int DrawImeCandidates(const ImeComposition& composition, ImVec2 position, ImVec2 size,
-                      bool pointer_enabled, const ImeStyleConfig& style);
+                      bool pointer_enabled, std::optional<ImVec2> aim, bool aim_pressed,
+                      const ImeStyleConfig& style);
 void CaptureImeCompositionInput(ImeComposition& composition, std::vector<ImeKeyboardText>& pending,
                                 bool native_input_active,
                                 std::optional<ImeKeyboardContext> context = {},

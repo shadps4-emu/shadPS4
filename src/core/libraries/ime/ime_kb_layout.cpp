@@ -346,12 +346,38 @@ void ApplyImeStyleToKeyboardDrawParams(const ImeStyleConfig& style, ImeKbDrawPar
     params.key_hotkey_text = ImGui::ColorConvertFloat4ToU32(hotkey);
 }
 
-void ImeGyroPointer::AimWithMouse(const ImeKbGridLayout& grid, const ImGuiIO& io) {
+ImVec2 ImeGyroPointer::Aim(const ImeKbGridLayout& grid, const ImGuiIO& io, ImVec2 angular_velocity,
+                           float top) {
+    const float min_y = (top - grid.pos.y) / grid.size.y;
+    Update(angular_velocity, io.DeltaTime, min_y);
     if ((io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f) &&
-        ImRect(grid.pos, grid.pos + grid.size).Contains(io.MousePos)) {
+        ImRect({grid.pos.x, top}, grid.pos + grid.size).Contains(io.MousePos)) {
         const ImVec2 offset = io.MousePos - grid.pos;
         position = {offset.x / grid.size.x, offset.y / grid.size.y};
     }
+    return grid.pos + ImVec2{position.x * grid.size.x, position.y * grid.size.y};
+}
+
+void DrawImeGyroReticle(ImVec2 center, float key_height, ImU32 color) {
+    auto* draw = ImGui::GetWindowDrawList();
+    const float radius = std::max(4.0f, key_height * 0.7f);
+    const float stroke = std::max(1.25f, key_height * 0.05f);
+    const float tick_start = radius * 0.84f;
+    const float tick_end = radius * 1.12f;
+    const auto draw_reticle = [&](ImU32 tint, float width) {
+        draw->AddCircle(center, radius, tint, 0, width);
+        for (const ImVec2 axis :
+             {ImVec2{1.0f, 0.0f}, ImVec2{0.0f, 1.0f}, ImVec2{-1.0f, 0.0f}, ImVec2{0.0f, -1.0f}}) {
+            const ImVec2 start = center + axis * tick_start;
+            const ImVec2 end = center + axis * tick_end;
+            draw->AddLine(start, end, tint, width);
+            draw->AddCircleFilled(start, width * 0.5f, tint);
+            draw->AddCircleFilled(end, width * 0.5f, tint);
+        }
+        draw->AddCircleFilled(center, width * 0.65f, tint);
+    };
+    draw_reticle(IM_COL32(20, 20, 20, 235), stroke + 2.0f);
+    draw_reticle(color, stroke);
 }
 
 void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& params,
@@ -1461,27 +1487,6 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
         }
     }
 
-    if (params.gyro_pointer) {
-        const ImVec2 center = *params.gyro_pointer;
-        const float radius = std::max(4.0f, layout.key_h * 0.7f);
-        const float stroke = std::max(1.25f, layout.key_h * 0.05f);
-        const float tick_start = radius * 0.84f;
-        const float tick_end = radius * 1.12f;
-        const auto draw_reticle = [&](ImU32 color, float width) {
-            draw->AddCircle(center, radius, color, 0, width);
-            for (const ImVec2 axis : {ImVec2{1.0f, 0.0f}, ImVec2{0.0f, 1.0f}, ImVec2{-1.0f, 0.0f},
-                                      ImVec2{0.0f, -1.0f}}) {
-                const ImVec2 start = center + axis * tick_start;
-                const ImVec2 end = center + axis * tick_end;
-                draw->AddLine(start, end, color, width);
-                draw->AddCircleFilled(start, width * 0.5f, color);
-                draw->AddCircleFilled(end, width * 0.5f, color);
-            }
-            draw->AddCircleFilled(center, width * 0.65f, color);
-        };
-        draw_reticle(IM_COL32(20, 20, 20, 235), stroke + 2.0f);
-        draw_reticle(params.key_text, stroke);
-    }
     if (activate_selected && selected_render_index >= 0) {
         activate_key(rendered_keys[static_cast<std::size_t>(selected_render_index)],
                      activate_selected_pulse);

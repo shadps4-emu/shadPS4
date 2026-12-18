@@ -1272,30 +1272,36 @@ void ImeUi::Draw() {
         }
         kb_layout.corner_radius = metrics.corner_radius;
 
-        const bool gyro_input =
-            gyro_pointer.active && !menu_modal && !text_select_mode && !language_picker.IsVisible();
-        if (gyro_input) {
-            gyro_pointer.Update(virtual_pad.angular_velocity, io.DeltaTime);
-            gyro_pointer.AimWithMouse(kb_layout, io);
-            panel_selection = PanelSelectionTarget::Keyboard;
-        }
+        const auto show_candidates = [&] {
+            return state->composition.Active() &&
+                   !(native_input_active && extended_param &&
+                     True(extended_param->option &
+                          OrbisImeExtOption::DISABLE_LIST_FOR_EXT_KEYBOARD));
+        };
+        const bool gyro_input = gyro_pointer.active && !hide_keypanel && !menu_modal &&
+                                !text_select_mode && !language_picker.IsVisible();
         Libraries::Ime::ImeKbDrawParams kb_params{};
         if (gyro_input) {
+            const float top = show_candidates() && !state->composition.Candidates().empty()
+                                  ? metrics.predict_pos.y
+                                  : kb_layout.pos.y;
             kb_params.gyro_pointer =
-                ImVec2{kb_layout.pos.x + gyro_pointer.position.x * kb_layout.size.x,
-                       kb_layout.pos.y + gyro_pointer.position.y * kb_layout.size.y};
+                gyro_pointer.Aim(kb_layout, io, virtual_pad.angular_velocity, top);
+            panel_selection = PanelSelectionTarget::Keyboard;
         }
+        const bool aiming_above_keys =
+            kb_params.gyro_pointer && kb_params.gyro_pointer->y < kb_layout.pos.y;
         kb_params.selection = display_selection;
         kb_params.layout_model = &selected_kb_layout;
         kb_params.enter_label = ime_param->enter_label;
-        kb_params.show_selection_highlight =
-            !language_picker.IsVisible() && panel_selection == PanelSelectionTarget::Keyboard;
+        kb_params.show_selection_highlight = !aiming_above_keys && !language_picker.IsVisible() &&
+                                             panel_selection == PanelSelectionTarget::Keyboard;
         kb_params.allow_nav_input = allow_osk_shortcuts && !menu_modal && !text_select_mode &&
                                     (panel_selection == PanelSelectionTarget::Keyboard) &&
                                     !entered_keyboard_from_top;
         kb_params.use_imgui_lstick_nav = false;
         kb_params.allow_activate_input = allow_osk_shortcuts && accept_armed && !menu_modal &&
-                                         !text_select_mode &&
+                                         !text_select_mode && !aiming_above_keys &&
                                          (panel_selection == PanelSelectionTarget::Keyboard);
         kb_params.allow_pointer_input = !menu_modal;
         ApplyOskPanelNavToKeyboardParams(kb_params, allow_osk_shortcuts, panel_input);
@@ -1836,12 +1842,12 @@ void ImeUi::Draw() {
 
         Dummy({metrics.kb_size.x, metrics.kb_size.y + metrics.padding_bottom});
 
-        if (state->composition.Active() &&
-            !(native_input_active && extended_param &&
-              True(extended_param->option & OrbisImeExtOption::DISABLE_LIST_FOR_EXT_KEYBOARD))) {
-            const int chosen =
-                DrawImeCandidates(state->composition, metrics.predict_pos, metrics.predict_size,
-                                  pointer_navigation_active && !menu_modal, style_config);
+        if (show_candidates()) {
+            const int chosen = DrawImeCandidates(
+                state->composition, metrics.predict_pos, metrics.predict_size,
+                (pointer_navigation_active || gyro_input) && !menu_modal,
+                aiming_above_keys ? kb_params.gyro_pointer : std::nullopt,
+                allow_osk_shortcuts && accept_armed && panel_activate_pressed_raw, style_config);
             if (chosen >= 0) {
                 ConfirmComposition(chosen);
             }
@@ -1854,6 +1860,9 @@ void ImeUi::Draw() {
                     UpdateComposition();
                 }
             }
+        }
+        if (kb_params.gyro_pointer && gyro_pointer.active) {
+            DrawImeGyroReticle(*kb_params.gyro_pointer, kb_layout.key_h, kb_params.key_text);
         }
         cancel_pressed |= cancel_composition_key;
         accept_pressed |= std::exchange(native_accept_pressed, false);

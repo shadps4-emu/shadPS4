@@ -375,9 +375,11 @@ struct ImeGyroPointer {
     bool active = false;
     ImVec2 position{0.5f, 0.5f};
 
-    void Update(ImVec2 angular_velocity, float delta_time);
-    void AimWithMouse(const ImeKbGridLayout& grid, const ImGuiIO& io);
+    void Update(ImVec2 angular_velocity, float delta_time, float min_y = 0.0f);
+    ImVec2 Aim(const ImeKbGridLayout& grid, const ImGuiIO& io, ImVec2 angular_velocity, float top);
 };
+
+void DrawImeGyroReticle(ImVec2 center, float key_height, ImU32 color);
 
 struct ImeKbDrawParams {
     ImeKbLayoutSelection selection{};

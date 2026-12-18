@@ -151,7 +151,8 @@ bool DrawImeCloseButton(const char* label, const ImePanelMetrics& metrics,
 }
 
 int DrawImeCandidates(const ImeComposition& composition, ImVec2 position, ImVec2 size,
-                      bool pointer_enabled, const ImeStyleConfig& style) {
+                      bool pointer_enabled, std::optional<ImVec2> aim, bool aim_pressed,
+                      const ImeStyleConfig& style) {
     const auto& candidates = composition.Candidates();
     if (candidates.empty()) {
         return -1;
@@ -167,7 +168,8 @@ int DrawImeCandidates(const ImeComposition& composition, ImVec2 position, ImVec2
          i < std::min(static_cast<int>(candidates.size()), (page + 1) * visible); ++i) {
         const ImVec2 minimum{position.x + (i % visible) * cell, position.y};
         const ImVec2 maximum{minimum.x + cell, minimum.y + size.y};
-        if (i == composition.Selected()) {
+        const bool aimed = aim && ImRect(minimum, maximum).Contains(*aim);
+        if (aimed || (!aim && i == composition.Selected())) {
             draw->AddRectFilled(minimum, maximum, ImeColorToImU32(style.color_special));
         }
         const auto label = std::to_string(i + 1) + " " + candidates[i];
@@ -175,8 +177,9 @@ int DrawImeCandidates(const ImeComposition& composition, ImVec2 position, ImVec2
         draw->AddText({minimum.x + 4, minimum.y + (size.y - ImGui::GetFontSize()) * 0.5f},
                       ImeColorToImU32(style.color_text), label.c_str());
         draw->PopClipRect();
-        if (pointer_enabled && ImGui::IsMouseHoveringRect(minimum, maximum) &&
-            ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if ((aimed && aim_pressed) ||
+            (pointer_enabled && ImGui::IsMouseHoveringRect(minimum, maximum) &&
+             ImGui::IsMouseClicked(ImGuiMouseButton_Left))) {
             chosen = i;
         }
     }
@@ -1387,19 +1390,19 @@ static float ApplyAxisDeadzone(float v) {
     return std::copysign(std::clamp(scaled, 0.0f, 1.0f), v);
 }
 
-void ImeGyroPointer::Update(ImVec2 angular_velocity, float delta_time) {
+void ImeGyroPointer::Update(ImVec2 angular_velocity, float delta_time, float min_y) {
     if (!active || !std::isfinite(delta_time) || delta_time <= 0.0f) {
         return;
     }
     const float elapsed = std::min(delta_time, 0.05f);
-    const auto integrate = [elapsed](float position, float velocity) {
-        if (!std::isfinite(velocity) || std::abs(velocity) <= 0.01f) {
-            return position;
+    const auto integrate = [elapsed](float position, float velocity, float minimum) {
+        if (std::isfinite(velocity) && std::abs(velocity) > 0.01f) {
+            position += velocity * elapsed * 1.5f;
         }
-        return std::clamp(position + velocity * elapsed * 1.5f, 0.0f, 1.0f);
+        return std::clamp(position, minimum, 1.0f);
     };
-    position = {integrate(position.x, angular_velocity.x),
-                integrate(position.y, angular_velocity.y)};
+    position = {integrate(position.x, angular_velocity.x, 0.0f),
+                integrate(position.y, angular_velocity.y, min_y)};
 }
 
 VirtualPadSnapshot ReadVirtualPadSnapshot(Libraries::UserService::OrbisUserServiceUserId user_id,
