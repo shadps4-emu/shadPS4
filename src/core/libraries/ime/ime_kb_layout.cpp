@@ -346,16 +346,22 @@ void ApplyImeStyleToKeyboardDrawParams(const ImeStyleConfig& style, ImeKbDrawPar
     params.key_hotkey_text = ImGui::ColorConvertFloat4ToU32(hotkey);
 }
 
-ImVec2 ImeGyroPointer::Aim(const ImeKbGridLayout& grid, const ImGuiIO& io, ImVec2 angular_velocity,
-                           float top) {
-    const float min_y = (top - grid.pos.y) / grid.size.y;
-    Update(angular_velocity, io.DeltaTime, min_y);
+ImVec2 ImeGyroPointer::Aim(const ImeKbGridLayout& grid, const ImePanelMetrics& metrics,
+                           const ImGuiIO& io, ImVec2 angular_velocity) {
+    const ImVec2 top_left = metrics.predict_pos;
+    const ImVec2 bottom_right{metrics.close_pos.x + metrics.close_size.x, grid.pos.y + grid.size.y};
+    const auto normalize = [&](ImVec2 point) {
+        const ImVec2 offset = point - grid.pos;
+        return ImVec2{offset.x / grid.size.x, offset.y / grid.size.y};
+    };
+    const ImVec2 aim_max = bottom_right - ImVec2{0.5f, 0.0f};
+    Update(angular_velocity, io.DeltaTime, normalize(top_left), normalize(aim_max));
     if ((io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f) &&
-        ImRect({grid.pos.x, top}, grid.pos + grid.size).Contains(io.MousePos)) {
-        const ImVec2 offset = io.MousePos - grid.pos;
-        position = {offset.x / grid.size.x, offset.y / grid.size.y};
+        ImRect(top_left, bottom_right).Contains(io.MousePos)) {
+        position = normalize(ImClamp(io.MousePos, top_left, aim_max));
     }
-    return grid.pos + ImVec2{position.x * grid.size.x, position.y * grid.size.y};
+    return ImClamp(grid.pos + ImVec2{position.x * grid.size.x, position.y * grid.size.y}, top_left,
+                   aim_max);
 }
 
 void DrawImeGyroReticle(ImVec2 center, float key_height, ImU32 color) {

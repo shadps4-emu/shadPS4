@@ -1390,19 +1390,20 @@ static float ApplyAxisDeadzone(float v) {
     return std::copysign(std::clamp(scaled, 0.0f, 1.0f), v);
 }
 
-void ImeGyroPointer::Update(ImVec2 angular_velocity, float delta_time, float min_y) {
+void ImeGyroPointer::Update(ImVec2 angular_velocity, float delta_time, ImVec2 minimum,
+                            ImVec2 maximum) {
     if (!active || !std::isfinite(delta_time) || delta_time <= 0.0f) {
         return;
     }
     const float elapsed = std::min(delta_time, 0.05f);
-    const auto integrate = [elapsed](float position, float velocity, float minimum) {
+    const auto integrate = [elapsed](float position, float velocity, float min, float max) {
         if (std::isfinite(velocity) && std::abs(velocity) > 0.01f) {
             position += velocity * elapsed * 1.5f;
         }
-        return std::clamp(position, minimum, 1.0f);
+        return std::clamp(position, min, max);
     };
-    position = {integrate(position.x, angular_velocity.x, 0.0f),
-                integrate(position.y, angular_velocity.y, min_y)};
+    position = {integrate(position.x, angular_velocity.x, minimum.x, maximum.x),
+                integrate(position.y, angular_velocity.y, minimum.y, maximum.y)};
 }
 
 VirtualPadSnapshot ReadVirtualPadSnapshot(Libraries::UserService::OrbisUserServiceUserId user_id,

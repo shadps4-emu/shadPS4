@@ -371,12 +371,16 @@ inline bool DoesImeKeyboardNavigationWrap(const ImeKbLayoutModel& layout, int fr
     return false;
 }
 
+struct ImePanelMetrics;
+
 struct ImeGyroPointer {
     bool active = false;
     ImVec2 position{0.5f, 0.5f};
 
-    void Update(ImVec2 angular_velocity, float delta_time, float min_y = 0.0f);
-    ImVec2 Aim(const ImeKbGridLayout& grid, const ImGuiIO& io, ImVec2 angular_velocity, float top);
+    void Update(ImVec2 angular_velocity, float delta_time, ImVec2 minimum = {},
+                ImVec2 maximum = {1.0f, 1.0f});
+    ImVec2 Aim(const ImeKbGridLayout& grid, const ImePanelMetrics& metrics, const ImGuiIO& io,
+               ImVec2 angular_velocity);
 };
 
 void DrawImeGyroReticle(ImVec2 center, float key_height, ImU32 color);
