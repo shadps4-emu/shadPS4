@@ -6,6 +6,7 @@
 #include "core/emulator_settings.h"
 #include "core/kernel/kernel.h"
 #include "core/libraries/kernel/process.h"
+#include "shader_recompiler/frontend/copy_shader.h"
 #include "shader_recompiler/resource.h"
 #include "shader_recompiler/runtime_info.h"
 #include "video_core/amdgpu/liverpool.h"
@@ -420,6 +421,10 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
         return;
     }
 
+    if (regs.vgt_strmout_config.IsEnabled()) {
+        streamout.PrepareDraw();
+    }
+
     PrepareRenderState(pipeline);
     if (!BindResources(pipeline)) {
         ResetBindings(false);
@@ -432,9 +437,8 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
         BindIndexBuffer(index_offset);
     }
 
-    if (needs_barrier) {
-        runtime.FlushBarriers();
-    }
+    std::array<StreamoutBinding, 4> so_bindings{};
+    const bool has_xfb = PrepareStreamout(pipeline, so_bindings);
 
     const bool use_opaque = !is_indexed && ((regs.draw_initiator & 0x40u) != 0) &&
                             streamout.IsSupported() &&
@@ -442,9 +446,16 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
     vk::Buffer opaque_counter_buf{};
     vk::DeviceSize opaque_counter_ofs{};
     if (use_opaque) {
-        std::tie(opaque_counter_buf, opaque_counter_ofs) =
-            streamout.PrepareOpaqueCounter(liverpool->GetOpaqueDrawCounterAddress(),
-                                           regs.vgt_strmout_draw_opaque_buffer_filled_size);
+        const VAddr opaque_addr = liverpool->GetOpaqueDrawCounterAddress();
+        if (opaque_addr != 0) {
+            needs_barrier = true;
+        }
+        std::tie(opaque_counter_buf, opaque_counter_ofs) = streamout.PrepareOpaqueCounter(
+            opaque_addr, regs.vgt_strmout_draw_opaque_buffer_filled_size);
+    }
+
+    if (needs_barrier) {
+        runtime.FlushBarriers();
     }
 
     pipeline->BindResources(set_writes, push_data);
@@ -460,6 +471,7 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
 
     occlusion.BeforeDraw(liverpool->regs.reg_array[DbCountControl]);
     cr_scope.Begin(cmdbuf);
+    streamout.BeginDraw(cmdbuf, regs, so_bindings, has_xfb);
     if (is_indexed) {
         cmdbuf.drawIndexed(regs.num_indices, regs.num_instances.NumInstances(), 0,
                            s32(vertex_offset), instance_offset);
@@ -472,6 +484,7 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
         cmdbuf.draw(regs.num_indices, regs.num_instances.NumInstances(), vertex_offset,
                     instance_offset);
     }
+    streamout.EndDraw(cmdbuf);
 
     cr_scope.End(cmdbuf, runtime);
 
@@ -509,6 +522,10 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
         return;
     }
 
+    if (liverpool->regs.vgt_strmout_config.IsEnabled()) {
+        streamout.PrepareDraw();
+    }
+
     PrepareRenderState(pipeline);
     if (!BindResources(pipeline)) {
         ResetBindings(false);
@@ -535,6 +552,9 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
                                    vk::AccessFlagBits2::eIndirectCommandRead);
     }
 
+    std::array<StreamoutBinding, 4> so_bindings{};
+    const bool has_xfb = PrepareStreamout(pipeline, so_bindings);
+
     if (needs_barrier) {
         runtime.FlushBarriers();
     }
@@ -548,6 +568,7 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
 
     occlusion.BeforeDraw(liverpool->regs.reg_array[DbCountControl]);
     cr_scope.Begin(cmdbuf);
+    streamout.BeginDraw(cmdbuf, liverpool->regs, so_bindings, has_xfb);
     if (is_indexed) {
         ASSERT(sizeof(VkDrawIndexedIndirectCommand) == stride);
 
@@ -569,6 +590,7 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
         }
         DebugState.IncDrawCall();
     }
+    streamout.EndDraw(cmdbuf);
 
     cr_scope.End(cmdbuf, runtime);
 
@@ -891,6 +913,84 @@ void Rasterizer::BindIndexBuffer(u32 index_offset, bool is_indirect) {
     } else {
         cmdbuf.bindIndexBuffer(index_buffer, buffer_offset, index_type);
     }
+}
+
+bool Rasterizer::PrepareStreamout(const GraphicsPipeline* pipeline,
+                                  std::array<StreamoutBinding, 4>& bindings) {
+    const auto& regs = liverpool->regs;
+    if (!streamout.IsSupported() || !regs.vgt_strmout_config.IsEnabled()) {
+        return false;
+    }
+
+    const auto stages = pipeline->GetStages();
+    const auto* gs_info = stages[static_cast<u32>(Shader::SwStage::Geometry)];
+    if (!gs_info) {
+        return false;
+    }
+
+    Shader::CopyShaderData parsed_copy;
+    const Shader::CopyShaderData* copy_data = &gs_info->gs_copy_data;
+    if (copy_data->xfb_outputs.empty() && regs.vs_program.Address<u32*>() != nullptr) {
+        parsed_copy = Shader::ParseCopyShader(AmdGpu::GetParams(regs.vs_program).code);
+        copy_data = &parsed_copy;
+    }
+    if (copy_data->xfb_outputs.empty()) {
+        return false;
+    }
+
+    const auto& ud = regs.vs_program.user_data;
+    const u32 enabled_bufs = regs.vgt_strmout_buffer_config.EnabledBuffers(regs.vgt_strmout_config);
+    bool has_binding = false;
+    for (u32 i = 0; i < bindings.size(); ++i) {
+        if (enabled_bufs != 0 && (enabled_bufs & (1u << i)) == 0) {
+            continue;
+        }
+        const auto& desc = copy_data->so_buffers[i];
+        if (!desc.valid) {
+            continue;
+        }
+        AmdGpu::Buffer vsharp{};
+        bool has_vsharp = false;
+        if (desc.from_table) {
+            if (desc.user_data_slot + 1u < ud.size()) {
+                u64 table_ptr = 0;
+                std::memcpy(&table_ptr, &ud[desc.user_data_slot], sizeof(table_ptr));
+                table_ptr &= 0xFFFFFFFFFFFFULL;
+                const VAddr entry_addr = table_ptr + desc.table_offset;
+                if (memory && entry_addr != 0 &&
+                    memory->IsValidMapping(entry_addr, sizeof(AmdGpu::Buffer))) {
+                    std::memcpy(&vsharp, reinterpret_cast<const void*>(entry_addr),
+                                sizeof(AmdGpu::Buffer));
+                    has_vsharp = true;
+                }
+            }
+        } else if (desc.user_data_slot + 4u <= ud.size()) {
+            std::memcpy(&vsharp, &ud[desc.user_data_slot], sizeof(AmdGpu::Buffer));
+            has_vsharp = true;
+        }
+        if (!has_vsharp || !vsharp.Valid() || vsharp.base_address == 0) {
+            continue;
+        }
+
+        const u64 reg_bytes = static_cast<u64>(regs.vgt_strmout_buffers[i].size) << 2u;
+        const u64 vsharp_bytes = vsharp.GetSize();
+        const u64 buf_size = (reg_bytes != 0 && vsharp_bytes != 0)
+                                 ? std::min(reg_bytes, vsharp_bytes)
+                                 : (reg_bytes != 0 ? reg_bytes : vsharp_bytes);
+        if (buf_size == 0) {
+            continue;
+        }
+
+        const auto [buf, ofs] = buffer_cache.ObtainBuffer(vsharp.base_address, buf_size,
+                                                          VideoCore::ObtainBufferFlags::IsWritten);
+        if (buf) {
+            needs_barrier |= runtime.IsBufferAccessed(buf, ofs, buf_size);
+            bindings[i] = {buf, ofs, buf_size};
+            has_binding = true;
+        }
+    }
+
+    return has_binding;
 }
 
 void Rasterizer::ResetBindings(bool is_compute) {
