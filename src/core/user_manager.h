@@ -53,6 +53,7 @@ public:
     User* GetUserByPlayerIndex(s32 index);
     const std::vector<User>& GetAllUsers() const;
     Users CreateDefaultUsers();
+    void EnsureUserDirectories() const;
     bool SetDefaultUser(u32 user_id);
     User GetDefaultUser();
     void SetControllerPort(u32 user_id, int port);
