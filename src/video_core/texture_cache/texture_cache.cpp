@@ -357,8 +357,16 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
     if (image_info.guest_address == cache_image.info.guest_address) {
         const u32 lhs_block_size = image_info.num_bits * image_info.num_samples;
         const u32 rhs_block_size = cache_image.info.num_bits * cache_image.info.num_samples;
-        if (image_info.BlockDim() != cache_image.info.BlockDim() ||
-            lhs_block_size != rhs_block_size) {
+        const bool is_2d_3d_reinterpret =
+            image_info.guest_size == cache_image.info.guest_size &&
+            lhs_block_size == rhs_block_size &&
+            image_info.tile_mode == cache_image.info.tile_mode &&
+            ((image_info.type == AmdGpu::ImageType::Color3D &&
+              cache_image.info.type == AmdGpu::ImageType::Color2D) ||
+             (image_info.type == AmdGpu::ImageType::Color2D &&
+              cache_image.info.type == AmdGpu::ImageType::Color3D));
+        if (!is_2d_3d_reinterpret && (image_info.BlockDim() != cache_image.info.BlockDim() ||
+                                      lhs_block_size != rhs_block_size)) {
             // Very likely this kind of overlap is caused by allocation from a pool.
             if (safe_to_delete) {
                 FreeImage(cache_image_id);
