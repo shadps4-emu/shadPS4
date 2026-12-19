@@ -17,6 +17,10 @@
 #include "core/libraries/pad/pad.h"
 #include "core/libraries/system/userservice.h"
 
+namespace Input {
+class GameController;
+}
+
 namespace Libraries::Ime {
 
 bool IsImeKeyPanelHidden(OrbisImeOption option, OrbisImeExtOption extended,
@@ -45,7 +49,11 @@ struct VirtualPadSnapshot {
     ImVec2 panel_delta{};
     ImVec2 angular_velocity{};
     float l2_analog = 0.0f;
+    Input::GameController* controller = nullptr;
+    bool circle_enter = false;
 };
+
+void ConsumeOskFinishButtonsForGuest(const VirtualPadSnapshot& snapshot, bool cancel_shortcut);
 
 constexpr double kPanelEdgeWrapHoldDelaySec = 0.5;
 constexpr float kSelectorFadeOutDurationSec = 0.2f;

@@ -396,7 +396,6 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
     state.pressed_text = nullptr;
     state.selected_row = -1;
     state.selected_col = -1;
-    state.selected_center = {};
     state.clicked = false;
 
     auto* draw = ImGui::GetWindowDrawList();
@@ -482,18 +481,13 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
         const ImeKbKeySpec* key = nullptr;
         int row = 0;
         int col = 0;
-        u8 col_span = 1;
-        u8 row_span = 1;
         ImVec2 pos{};
         ImVec2 size{};
-        ImVec2 center{};
         ImU32 bg = 0;
         const char* label = nullptr;
         const char* hotkey_label = nullptr;
         ImeKbKeyGlyph glyph = ImeKbKeyGlyph::None;
-        bool underline_label = false;
         bool is_done = false;
-        bool disabled_visual = false;
         bool selectable = false;
     };
 
@@ -542,8 +536,6 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
             const char* label = nullptr;
             const char* hotkey_label = nullptr;
             ImeKbKeyGlyph glyph = ImeKbKeyGlyph::None;
-            bool underline_label = false;
-            bool disabled_visual = false;
             if (key) {
                 const bool symbols_layout = params.selection.family == ImeKbLayoutFamily::Symbols;
                 const bool typing_key = key->action == ImeKbKeyAction::Character;
@@ -578,18 +570,13 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
                 .key = key,
                 .row = row,
                 .col = col,
-                .col_span = col_span,
-                .row_span = row_span,
                 .pos = pos,
                 .size = size,
-                .center = {pos.x + size.x * 0.5f, pos.y + size.y * 0.5f},
                 .bg = bg,
                 .label = label,
                 .hotkey_label = hotkey_label,
                 .glyph = glyph,
-                .underline_label = underline_label,
                 .is_done = is_done,
-                .disabled_visual = disabled_visual,
                 .selectable = (key && key->action != ImeKbKeyAction::None),
             });
         }
@@ -818,31 +805,17 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
     };
 
     if (params.allow_nav_input) {
-        const bool use_imgui_lstick_nav = params.use_imgui_lstick_nav;
-        const bool imgui_move_left_once =
-            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, false) ||
-            (use_imgui_lstick_nav && ImGui::IsKeyPressed(ImGuiKey_GamepadLStickLeft, false));
-        const bool imgui_move_right_once =
-            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, false) ||
-            (use_imgui_lstick_nav && ImGui::IsKeyPressed(ImGuiKey_GamepadLStickRight, false));
-        const bool imgui_move_up_once =
-            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp, false) ||
-            (use_imgui_lstick_nav && ImGui::IsKeyPressed(ImGuiKey_GamepadLStickUp, false));
-        const bool imgui_move_down_once =
-            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown, false) ||
-            (use_imgui_lstick_nav && ImGui::IsKeyPressed(ImGuiKey_GamepadLStickDown, false));
+        const bool imgui_move_left_once = ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, false);
+        const bool imgui_move_right_once = ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, false);
+        const bool imgui_move_up_once = ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp, false);
+        const bool imgui_move_down_once = ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown, false);
         const bool imgui_move_left_with_repeat =
-            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, true) ||
-            (use_imgui_lstick_nav && ImGui::IsKeyPressed(ImGuiKey_GamepadLStickLeft, true));
+            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, true);
         const bool imgui_move_right_with_repeat =
-            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, true) ||
-            (use_imgui_lstick_nav && ImGui::IsKeyPressed(ImGuiKey_GamepadLStickRight, true));
-        const bool imgui_move_up_with_repeat =
-            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp, true) ||
-            (use_imgui_lstick_nav && ImGui::IsKeyPressed(ImGuiKey_GamepadLStickUp, true));
+            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, true);
+        const bool imgui_move_up_with_repeat = ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp, true);
         const bool imgui_move_down_with_repeat =
-            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown, true) ||
-            (use_imgui_lstick_nav && ImGui::IsKeyPressed(ImGuiKey_GamepadLStickDown, true));
+            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown, true);
         const bool imgui_move_left_repeat = imgui_move_left_with_repeat && !imgui_move_left_once;
         const bool imgui_move_right_repeat = imgui_move_right_with_repeat && !imgui_move_right_once;
         const bool imgui_move_up_repeat = imgui_move_up_with_repeat && !imgui_move_up_once;
@@ -925,10 +898,6 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
     }
     state.selected_row = nav_state.cursor_row;
     state.selected_col = nav_state.cursor_col;
-    if (selected_render_index >= 0) {
-        state.selected_center =
-            rendered_keys[static_cast<std::size_t>(selected_render_index)].center;
-    }
 
     constexpr double kSelectionFadeOutDurationSec = 0.2;
     int highlighted_row = -1;
@@ -1258,8 +1227,7 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
 
     const auto draw_key = [&](ImVec2 pos, ImVec2 size, ImU32 bg, const char* label,
                               const char* hotkey_label, ImeKbKeyGlyph glyph, float selection_alpha,
-                              float pulse_expand_px, bool emphasize_main_label,
-                              bool underline_main_label, bool disabled_visual, bool done_key) {
+                              float pulse_expand_px, bool emphasize_main_label, bool done_key) {
         const float clamped_selection_alpha = std::clamp(selection_alpha, 0.0f, 1.0f);
         if (clamped_selection_alpha > 0.0f) {
             const float selection_boost = 0.11f * clamped_selection_alpha;
@@ -1268,17 +1236,6 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
             selected_bg.y = std::min(1.0f, selected_bg.y + selection_boost);
             selected_bg.z = std::min(1.0f, selected_bg.z + selection_boost);
             bg = ImGui::ColorConvertFloat4ToU32(selected_bg);
-        }
-        ImU32 key_text_color = params.key_text;
-        ImU32 key_hotkey_color = params.key_hotkey_text;
-        if (disabled_visual) {
-            ImVec4 dim_bg = ImGui::ColorConvertU32ToFloat4(bg);
-            dim_bg.x *= 0.72f;
-            dim_bg.y *= 0.72f;
-            dim_bg.z *= 0.72f;
-            bg = ImGui::ColorConvertFloat4ToU32(dim_bg);
-            key_text_color = IM_COL32(150, 150, 150, 255);
-            key_hotkey_color = IM_COL32(122, 122, 122, 255);
         }
         const float expand = std::max(0.0f, pulse_expand_px);
         const ImVec2 draw_min{pos.x - expand, pos.y - expand};
@@ -1334,14 +1291,12 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
             const ImVec2 hotkey_pos = hotkey_bg_min + ImVec2{pad_x, pad_y};
             const ImVec2 hotkey_bg_max = hotkey_pos + hotkey_size + ImVec2{pad_x, pad_y};
             const float hotkey_bg_rounding = std::max(2.0f, hotkey_font_size * 0.24f);
-            const ImU32 hotkey_bg_color =
-                disabled_visual ? IM_COL32(16, 16, 16, 120) : IM_COL32(10, 10, 10, 132);
-            const ImU32 hotkey_bg_border =
-                disabled_visual ? IM_COL32(70, 70, 70, 90) : IM_COL32(92, 92, 92, 105);
+            constexpr ImU32 hotkey_bg_color = IM_COL32(10, 10, 10, 132);
+            constexpr ImU32 hotkey_bg_border = IM_COL32(92, 92, 92, 105);
             draw->AddRectFilled(hotkey_bg_min, hotkey_bg_max, hotkey_bg_color, hotkey_bg_rounding);
             draw->AddRect(hotkey_bg_min, hotkey_bg_max, hotkey_bg_border, hotkey_bg_rounding, 0,
                           1.0f);
-            draw->AddText(font, hotkey_font_size, hotkey_pos, key_hotkey_color, hotkey_label);
+            draw->AddText(font, hotkey_font_size, hotkey_pos, params.key_hotkey_text, hotkey_label);
         };
         if ((!label || label[0] == '\0') && glyph != ImeKbKeyGlyph::None) {
             draw_key_glyph(pos, size, glyph);
@@ -1359,17 +1314,9 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
                 text_size = font->CalcTextSizeA(label_font_size, std::numeric_limits<float>::max(),
                                                 -1.0f, label);
             }
-            ImVec2 text_pos{pos.x + (size.x - text_size.x) * 0.5f,
-                            pos.y + (size.y - text_size.y) * 0.5f};
-            draw->AddText(font, label_font_size, text_pos, key_text_color, label);
-            if (underline_main_label) {
-                const float underline_pad = std::max(1.0f, label_font_size * 0.05f);
-                const float underline_y =
-                    std::min(pos.y + size.y - 3.0f, text_pos.y + text_size.y + underline_pad);
-                const float underline_thickness = std::max(1.0f, label_font_size * 0.06f);
-                draw->AddLine({text_pos.x, underline_y}, {text_pos.x + text_size.x, underline_y},
-                              key_text_color, underline_thickness);
-            }
+            const ImVec2 text_pos{pos.x + (size.x - text_size.x) * 0.5f,
+                                  pos.y + (size.y - text_size.y) * 0.5f};
+            draw->AddText(font, label_font_size, text_pos, params.key_text, label);
         }
         // Draw hotkey tag last so it always stays over main key label/glyph.
         draw_hotkey_badge();
@@ -1392,10 +1339,8 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
                 kSelectedBorderThickness * kSelectorPressPulseExpandBorderFactor);
         }
         const bool emphasize_main_label = key.key && key.key->action == ImeKbKeyAction::Character;
-        const bool underline_main_label = key.underline_label;
         draw_key(key.pos, key.size, key.bg, key.label, key.hotkey_label, key.glyph, selection_alpha,
-                 press_pulse_expand, emphasize_main_label, underline_main_label,
-                 key.disabled_visual, key.is_done);
+                 press_pulse_expand, emphasize_main_label, key.is_done);
         if (emphasize_main_label &&
             language_profile.preferred_characters.contains(Utf8FirstCodeUnit(key.label)) &&
             selection_alpha == 0.0f) {

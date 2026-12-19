@@ -18,6 +18,7 @@
 #include "core/libraries/system/notification_ui.h"
 #include "core/libraries/system/userservice.h"
 #include "core/user_settings.h"
+#include "imgui/renderer/imgui_core.h"
 #include "input/controller.h"
 
 namespace Input {
@@ -82,7 +83,7 @@ int GameController::ReadStates(State* states, int states_num) {
     if (states_num == 1) {
         // Retained history can make a later multi-sample read return up to 64 stale reports, so
         // mixed single- and multi-sample reads require dedicated tests.
-        states[0] = m_state;
+        states[0] = GuestStateLocked();
         return 1;
     }
 
@@ -97,9 +98,17 @@ int GameController::ReadStates(State* states, int states_num) {
     return read_count;
 }
 
+void GameController::ConsumeButtonsForGuest(OrbisPadButtonDataOffset buttons) {
+    std::lock_guard lock{m_state_mutex};
+    m_guest_consumed_buttons |= m_state.buttonsState & buttons;
+}
+
 void GameController::Button(OrbisPadButtonDataOffset button, bool is_pressed) {
     std::lock_guard lock{m_state_mutex};
     m_state.OnButton(button, is_pressed);
+    if (!is_pressed) {
+        m_guest_consumed_buttons &= ~button;
+    }
     PushStateLocked();
 }
 
@@ -180,6 +189,7 @@ void GameController::DisconnectController() {
 
     const u8 connected_count = m_state.connected_count;
     m_state = {};
+    m_guest_consumed_buttons = {};
     m_state.connected_count = connected_count;
     std::fill(gyro_buf, gyro_buf + 3, 0.0f);
     std::fill(accel_buf, accel_buf + 3, 0.0f);
@@ -204,6 +214,13 @@ void GameController::UpdateOrientationLocked(u64 timestamp) {
     m_last_orientation_update = timestamp;
 }
 
+State GameController::GuestStateLocked() const {
+    State state = m_state;
+    state.buttonsState &= ~m_guest_consumed_buttons;
+    state.guest_intercepted = ImGui::Core::IsGamepadInputCaptured();
+    return state;
+}
+
 void GameController::PushStateLocked(u64 timestamp) {
     if (timestamp == 0) {
         timestamp = Core::GetGuestProcessTime();
@@ -215,7 +232,7 @@ void GameController::PushStateLocked(u64 timestamp) {
     m_state.time = timestamp;
     m_state.touch_time_since_held_down =
         m_touch_down_timestamp == 0 ? 0 : timestamp - m_touch_down_timestamp;
-    m_states_queue.Push(m_state);
+    m_states_queue.Push(GuestStateLocked());
 }
 
 void GameController::SetLightBarRGB(u8 const r, u8 const g, u8 const b) {

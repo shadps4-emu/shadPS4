@@ -365,7 +365,8 @@ int PS4_SYSV_ABI scePadOutputReport() {
     return ORBIS_OK;
 }
 
-int ProcessStates(OrbisPadData* pData, const Input::State* states, s32 num) {
+int ProcessStates(OrbisPadData* pData, const Input::State* states, s32 num,
+                  bool gamepad_input_intercepted) {
     if (num > 0 && !states[0].connected) {
         pData[0] = {};
         pData[0].orientation = {0.0f, 0.0f, 0.0f, 1.0f};
@@ -373,10 +374,9 @@ int ProcessStates(OrbisPadData* pData, const Input::State* states, s32 num) {
         return 1;
     }
 
-    const bool gamepad_input_intercepted = ImGui::Core::IsGamepadInputCaptured();
     for (int i = 0; i < num; i++) {
         pData[i] = {};
-        if (gamepad_input_intercepted) {
+        if (gamepad_input_intercepted || states[i].guest_intercepted) {
             pData[i].buttons = OrbisPadButtonDataOffset::Intercepted;
             pData[i].leftStick = {128, 128};
             pData[i].rightStick = {128, 128};
@@ -440,8 +440,10 @@ int PS4_SYSV_ABI scePadRead(s32 handle, OrbisPadData* pData, s32 num) {
     }
     auto& controller = *it->second;
     std::array<Input::State, ORBIS_PAD_MAX_DATA_NUM> states;
+    const bool gamepad_input_intercepted = ImGui::Core::IsGamepadInputCaptured();
     const int ret_num = controller.ReadStates(states.data(), num);
-    return ProcessStates(pData, states.data(), ret_num);
+    return ProcessStates(pData, states.data(), ret_num,
+                         gamepad_input_intercepted || ImGui::Core::IsGamepadInputCaptured());
 }
 
 int PS4_SYSV_ABI scePadReadBlasterForTracker() {

@@ -306,36 +306,20 @@ float ToAxisUnit(const s32 axis) {
     return std::clamp(centered, -1.0f, 1.0f);
 }
 
-bool ReadControllerState(Libraries::UserService::OrbisUserServiceUserId user_id,
-                         Input::State* out_state) {
-    if (!out_state) {
-        return false;
-    }
+Input::GameController* ReadControllerState(Libraries::UserService::OrbisUserServiceUserId user_id,
+                                           Input::State& out_state) {
     auto* controllers = Common::Singleton<Input::GameControllers>::Instance();
-    if (!controllers) {
-        return false;
-    }
 
-    const auto read_state = [&](u8 index, bool* has_state) {
-        if (has_state) {
-            *has_state = false;
-        }
-        Input::State pad_state = (*controllers)[index]->ReadState();
-        if (!pad_state.connected) {
-            return false;
-        }
-        if (has_state) {
-            *has_state = true;
-        }
-        *out_state = pad_state;
-        return true;
+    const auto read_state = [&](u8 index) -> Input::GameController* {
+        auto* controller = (*controllers)[index];
+        out_state = controller->ReadState();
+        return out_state.connected ? controller : nullptr;
     };
 
     const auto mapped = Input::GameControllers::GetControllerIndexFromUserID(user_id);
     if (mapped.has_value() && *mapped < 5) {
-        bool has_state = false;
-        if (read_state(*mapped, &has_state) && has_state) {
-            return true;
+        if (auto* controller = read_state(*mapped)) {
+            return controller;
         }
     }
 
@@ -343,12 +327,11 @@ bool ReadControllerState(Libraries::UserService::OrbisUserServiceUserId user_id,
         if (mapped.has_value() && index == *mapped) {
             continue;
         }
-        bool has_state = false;
-        if (read_state(index, &has_state) && has_state) {
-            return true;
+        if (auto* controller = read_state(index)) {
+            return controller;
         }
     }
-    return false;
+    return nullptr;
 }
 
 } // namespace UiShared
@@ -1408,6 +1391,16 @@ void ImeGyroPointer::Update(ImVec2 angular_velocity, float delta_time, ImVec2 mi
                 integrate(position.y, angular_velocity.y, minimum.y, maximum.y)};
 }
 
+static u32 RemapOskFaceButtons(u32 buttons, bool circle_enter) {
+    using Button = Libraries::Pad::OrbisPadButtonDataOffset;
+    constexpr u32 cross = static_cast<u32>(Button::Cross);
+    constexpr u32 circle = static_cast<u32>(Button::Circle);
+    if (circle_enter && ((buttons & cross) != 0) != ((buttons & circle) != 0)) {
+        buttons ^= cross | circle;
+    }
+    return buttons;
+}
+
 VirtualPadSnapshot ReadVirtualPadSnapshot(Libraries::UserService::OrbisUserServiceUserId user_id,
                                           float delta_time, bool include_imgui_fallback) {
     VirtualPadSnapshot snapshot{};
@@ -1436,14 +1429,10 @@ VirtualPadSnapshot ReadVirtualPadSnapshot(Libraries::UserService::OrbisUserServi
     float r2_analog = 0.0f;
     u32 buttons = 0;
     Input::State state{};
-    if (UiShared::ReadControllerState(user_id, &state)) {
+    snapshot.controller = UiShared::ReadControllerState(user_id, state);
+    if (snapshot.controller) {
         snapshot.angular_velocity = {-state.angularVelocity.y, -state.angularVelocity.x};
         buttons = static_cast<u32>(state.buttonsState);
-        const bool cross_down = (buttons & kMaskCross) != 0;
-        const bool circle_down = (buttons & kMaskCircle) != 0;
-        if (EmulatorSettings.IsCircleEnter() && cross_down != circle_down) {
-            buttons ^= kMaskCross | kMaskCircle;
-        }
         lx = ApplyAxisDeadzone(
             UiShared::ToAxisUnit(state.axes[static_cast<std::size_t>(Input::Axis::LeftX)]));
         ly = ApplyAxisDeadzone(
@@ -1520,7 +1509,8 @@ VirtualPadSnapshot ReadVirtualPadSnapshot(Libraries::UserService::OrbisUserServi
         }
     }
 
-    snapshot.buttons = buttons;
+    snapshot.circle_enter = EmulatorSettings.IsCircleEnter();
+    snapshot.buttons = RemapOskFaceButtons(buttons, snapshot.circle_enter);
     snapshot.left_stick = {lx, ly};
     snapshot.l2_analog = l2_analog;
 
@@ -1529,6 +1519,17 @@ VirtualPadSnapshot ReadVirtualPadSnapshot(Libraries::UserService::OrbisUserServi
                                 ry * UiShared::kPanelMoveSpeed * delta_time};
     }
     return snapshot;
+}
+
+void ConsumeOskFinishButtonsForGuest(const VirtualPadSnapshot& snapshot, bool cancel_shortcut) {
+    using Button = Libraries::Pad::OrbisPadButtonDataOffset;
+    const u32 button_mask =
+        static_cast<u32>(cancel_shortcut ? Button::Cross | Button::Circle : Button::Cross);
+    const u32 buttons = snapshot.buttons & button_mask;
+    if (snapshot.controller && buttons != 0) {
+        snapshot.controller->ConsumeButtonsForGuest(
+            static_cast<Button>(RemapOskFaceButtons(buttons, snapshot.circle_enter)));
+    }
 }
 
 static StickNavDirection ResolveStickNavDirection(float lx, float ly, float* strength) {

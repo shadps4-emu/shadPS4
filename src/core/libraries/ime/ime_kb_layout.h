@@ -391,7 +391,6 @@ struct ImeKbDrawParams {
     OrbisImeEnterLabel enter_label = OrbisImeEnterLabel::Default;
     bool show_selection_highlight = true;
     bool allow_nav_input = true;
-    bool use_imgui_lstick_nav = true;
     bool allow_activate_input = true;
     bool allow_pointer_input = true;
     std::optional<ImVec2> gyro_pointer;
@@ -422,11 +421,9 @@ struct ImeKbDrawState {
     bool pressed_repeat = false;
     ImeKbKeyAction pressed_action = ImeKbKeyAction::None;
     const char* pressed_text = nullptr;
-    // Logical grid cursor. If the cursor cell is disabled, selected_center points to the
-    // visible nearest enabled fallback key used for drawing and activation.
+    // Logical grid cursor, which can differ from the visible fallback key.
     int selected_row = -1;
     int selected_col = -1;
-    ImVec2 selected_center{};
     bool clicked = false;
 };
 
