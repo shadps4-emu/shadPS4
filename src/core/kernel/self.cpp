@@ -628,12 +628,9 @@ static KernelError LoadSelfImage(Image& obj, SelfImageKind kind, bool wire = fal
                 }
             }
 #ifdef ARCH_X86_64
-            if (use_static_patching) {
-                Dwarf::EHHeaderInfo hdr_info;
-                if (Dwarf::DecodeEHHdr(eh_hdr_start, eh_hdr_end, hdr_info)) {
-                    SelfPatches::DecodeFunctionStarts(hdr_info, eh_hdr_end, obj.name,
-                                                      function_starts);
-                }
+            Dwarf::EHHeaderInfo hdr_info;
+            if (Dwarf::DecodeEHHdr(eh_hdr_start, eh_hdr_end, hdr_info)) {
+                SelfPatches::DecodeFunctionStarts(hdr_info, eh_hdr_end, obj.name, function_starts);
             }
 #endif
             break;
