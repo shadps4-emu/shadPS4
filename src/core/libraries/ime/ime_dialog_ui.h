@@ -42,7 +42,6 @@ class ImeDialogState final {
     u32 panel_req_width = 0;
     u32 panel_req_height = 0;
     u32 panel_full_height = 0;
-    u32 ext_keyboard_mode = 0;
     OrbisImeExtOption ext_option = OrbisImeExtOption::DEFAULT;
     OrbisImeDisableDevice disable_device = OrbisImeDisableDevice::DEFAULT;
     OrbisImePanelPriority panel_priority = OrbisImePanelPriority::Default;
@@ -59,7 +58,6 @@ class ImeDialogState final {
     std::shared_ptr<const Libraries::Ime::ImeDictionary> application_dictionary;
     OrbisImeEnterLabel enter_label{};
     OrbisImeTextFilter text_filter{};
-    OrbisImeExtKeyboardFilter keyboard_filter{};
     u32 max_text_length{};
     char16_t* text_buffer{};
     std::vector<char16_t> original_text;
@@ -118,6 +116,7 @@ class ImeDialogUi final : public ImGui::Layer {
     std::optional<Libraries::Ime::ImeKeyboardContext> input_context;
     int preferred_caret_column = -1;
     bool pointer_navigation_active = true;
+    Libraries::Ime::ImeGyroPointer gyro_pointer;
     EditMenuPopup edit_menu_popup = EditMenuPopup::None;
     bool menu_activate_armed = true;
     bool l2_shortcut_armed = true;

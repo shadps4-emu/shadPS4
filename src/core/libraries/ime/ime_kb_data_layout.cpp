@@ -152,7 +152,7 @@ KeyboardLayout MakeLayout(const ImeKbLayoutSelection& selection, ImeKbVariant va
             control(1, 6, 1,
                     True(selection.ext_options & OrbisImeExtOption::DISABLE_POINTER)
                         ? ImeKbKeyAction::None
-                        : ImeKbKeyAction::Settings,
+                        : ImeKbKeyAction::Gyro,
                     ImeKbKeyGlyph::Gyro, nullptr, "R3");
         }
         control(1, 7, 1, selection.multiline ? ImeKbKeyAction::NewLine : ImeKbKeyAction::None,

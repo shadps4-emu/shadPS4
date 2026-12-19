@@ -718,10 +718,14 @@ void ImeUi::Draw() {
                                    IsMouseClicked(ImGuiMouseButton_Right, false) ||
                                    IsMouseClicked(ImGuiMouseButton_Middle, false) ||
                                    (mouse_delta.x != 0.0f || mouse_delta.y != 0.0f);
-        if (pointer_input) {
+        if (pointer_input && !gyro_pointer.active) {
             pointer_navigation_active = true;
         }
-        if (osk_control_input) {
+        if (nav_left || nav_right || nav_up || nav_down || !allow_osk_shortcuts ||
+            True(kb_layout_selection.ext_options & OrbisImeExtOption::DISABLE_POINTER)) {
+            gyro_pointer.active = false;
+        }
+        if (osk_control_input || gyro_pointer.active) {
             pointer_navigation_active = false;
         }
         if (native_input_active && virtual_control_input && !request_input_focus &&
@@ -898,7 +902,7 @@ void ImeUi::Draw() {
         const int keyboard_col_before_panel_nav =
             std::clamp(keyboard_col_before_panel_nav_raw, keyboard_min_col, keyboard_max_col);
         bool entered_top_from_keyboard = false;
-        const auto move_keyboard_edge_to_top = [&](int wrap_dir_y, int keyboard_col) {
+        const auto move_keyboard_edge_to_top = [&](int keyboard_col) {
             const int top_col = keyboard_to_top_col(keyboard_col);
             const int element_idx = element_index_for_col(top_col);
             if (element_idx >= 0) {
@@ -927,7 +931,7 @@ void ImeUi::Draw() {
                 if (!hold_before_wrap_to_top ||
                     !ShouldDelayImeEdgeWrap(panel_vertical_nav_state, wrap_dir_y, 0, wrap_repeat,
                                             true, nav_now, kPanelEdgeWrapHoldDelaySec)) {
-                    move_keyboard_edge_to_top(wrap_dir_y, keyboard_col_before_panel_nav);
+                    move_keyboard_edge_to_top(keyboard_col_before_panel_nav);
                 }
             }
         }
@@ -986,23 +990,15 @@ void ImeUi::Draw() {
                       panel_selection == PanelSelectionTarget::Prediction,
                       prediction_clicked || (panel_selection == PanelSelectionTarget::Prediction &&
                                              panel_activate_pressed_raw));
-        bool cancel_pressed = Libraries::Ime::DrawImeCloseButton("##ImeClose", metrics,
-                                                                 style_config, native_input_active);
-        cancel_pressed = cancel_pressed || cancel_shortcut_pressed;
+        const bool close_pressed = Libraries::Ime::DrawImeCloseButton(
+            "##ImeClose", metrics, style_config, native_input_active);
         const bool close_clicked = IsMouseClicked(ImGuiMouseButton_Left, false) && IsItemHovered();
         const int close_element_idx = element_index_for_target(PanelSelectionTarget::Close);
         if (pointer_navigation_active && close_clicked && close_element_idx >= 0) {
             const auto& close_element = top_elements[static_cast<std::size_t>(close_element_idx)];
             set_top_selection(PanelSelectionTarget::Close, close_element.min_col);
         }
-        draw_selector(PanelSelectionTarget::Close, metrics.close_pos, metrics.close_size,
-                      panel_selection == PanelSelectionTarget::Close,
-                      close_clicked || (panel_selection == PanelSelectionTarget::Close &&
-                                        panel_activate_pressed_raw));
-        if (!menu_modal && !cancel_pressed && panel_selection == PanelSelectionTarget::Close &&
-            panel_activate_pressed) {
-            cancel_pressed = true;
-        }
+        const bool close_nav_selected = panel_selection == PanelSelectionTarget::Close;
 
         SetCursorScreenPos(metrics.kb_pos);
 
@@ -1268,18 +1264,37 @@ void ImeUi::Draw() {
         }
         kb_layout.corner_radius = metrics.corner_radius;
 
+        const bool gyro_input = gyro_pointer.active && !hide_keypanel && !menu_modal &&
+                                !text_select_mode && !language_picker.IsVisible();
         Libraries::Ime::ImeKbDrawParams kb_params{};
+        if (gyro_input) {
+            kb_params.gyro_pointer =
+                gyro_pointer.Aim(kb_layout, metrics, io, virtual_pad.angular_velocity);
+            panel_selection = PanelSelectionTarget::Keyboard;
+        }
+        const bool aiming_above_keys =
+            kb_params.gyro_pointer && kb_params.gyro_pointer->y < kb_layout.pos.y;
+        const bool close_selected =
+            gyro_input ? aiming_above_keys &&
+                             ImRect(metrics.close_pos, metrics.close_pos + metrics.close_size)
+                                 .Contains(*kb_params.gyro_pointer)
+                       : close_nav_selected;
+        const bool close_activated =
+            !menu_modal && close_selected && panel_activate_pressed && panel_activate_pressed_raw;
+        draw_selector(PanelSelectionTarget::Close, metrics.close_pos, metrics.close_size,
+                      close_selected, close_clicked || close_activated);
+        bool cancel_pressed = close_pressed || cancel_shortcut_pressed || close_activated;
+
         kb_params.selection = display_selection;
         kb_params.layout_model = &selected_kb_layout;
         kb_params.enter_label = ime_param->enter_label;
-        kb_params.show_selection_highlight =
-            !language_picker.IsVisible() && panel_selection == PanelSelectionTarget::Keyboard;
+        kb_params.show_selection_highlight = !aiming_above_keys && !language_picker.IsVisible() &&
+                                             panel_selection == PanelSelectionTarget::Keyboard;
         kb_params.allow_nav_input = allow_osk_shortcuts && !menu_modal && !text_select_mode &&
                                     (panel_selection == PanelSelectionTarget::Keyboard) &&
                                     !entered_keyboard_from_top;
-        kb_params.use_imgui_lstick_nav = false;
         kb_params.allow_activate_input = allow_osk_shortcuts && accept_armed && !menu_modal &&
-                                         !text_select_mode &&
+                                         !text_select_mode && !aiming_above_keys &&
                                          (panel_selection == PanelSelectionTarget::Keyboard);
         kb_params.allow_pointer_input = !menu_modal;
         ApplyOskPanelNavToKeyboardParams(kb_params, allow_osk_shortcuts, panel_input);
@@ -1717,15 +1732,26 @@ void ImeUi::Draw() {
                 menu_activate_armed = true;
             }
             break;
-        case Libraries::Ime::ImeKbKeyAction::Settings:
-            pointer_navigation_active = !pointer_navigation_active;
-            if (!pointer_navigation_active) {
-                if (native_input_active) {
-                    native_input_active = false;
-                    ImGui::ClearActiveID();
-                }
-                panel_selection = PanelSelectionTarget::Keyboard;
+        case Libraries::Ime::ImeKbKeyAction::Gyro:
+            if (True(kb_layout_selection.ext_options & OrbisImeExtOption::DISABLE_POINTER)) {
+                break;
             }
+            if (gyro_pointer.active && !keyboard_action_from_hotkey) {
+                gyro_pointer.active = false;
+                break;
+            }
+            if (!gyro_pointer.active) {
+                InitializeDefaultOskSelectionAnchor(
+                    kb_layout_selection, kb_layout_selection.ext_options, pending_keyboard_row,
+                    pending_keyboard_col, last_keyboard_selected_row, last_keyboard_selected_col);
+            }
+            gyro_pointer = {.active = true};
+            pointer_navigation_active = false;
+            if (native_input_active) {
+                native_input_active = false;
+                ImGui::ClearActiveID();
+            }
+            panel_selection = PanelSelectionTarget::Keyboard;
             break;
         case Libraries::Ime::ImeKbKeyAction::Done:
             accept_pressed = true;
@@ -1812,9 +1838,11 @@ void ImeUi::Draw() {
         if (state->composition.Active() &&
             !(native_input_active && extended_param &&
               True(extended_param->option & OrbisImeExtOption::DISABLE_LIST_FOR_EXT_KEYBOARD))) {
-            const int chosen =
-                DrawImeCandidates(state->composition, metrics.predict_pos, metrics.predict_size,
-                                  pointer_navigation_active && !menu_modal, style_config);
+            const int chosen = DrawImeCandidates(
+                state->composition, metrics.predict_pos, metrics.predict_size,
+                (pointer_navigation_active || gyro_input) && !menu_modal,
+                aiming_above_keys ? kb_params.gyro_pointer : std::nullopt,
+                allow_osk_shortcuts && accept_armed && panel_activate_pressed_raw, style_config);
             if (chosen >= 0) {
                 ConfirmComposition(chosen);
             }
@@ -1828,6 +1856,9 @@ void ImeUi::Draw() {
                 }
             }
         }
+        if (kb_params.gyro_pointer && gyro_pointer.active) {
+            DrawImeGyroReticle(*kb_params.gyro_pointer, kb_layout.key_h, kb_params.key_text);
+        }
         cancel_pressed |= cancel_composition_key;
         accept_pressed |= std::exchange(native_accept_pressed, false);
         if (state->composition.Active() && accept_pressed) {
@@ -1837,6 +1868,10 @@ void ImeUi::Draw() {
         if (state->composition.Active() && cancel_pressed) {
             CancelComposition();
             cancel_pressed = false;
+        }
+        if (accept_pressed || cancel_pressed) {
+            ConsumeOskFinishButtonsForGuest(virtual_pad,
+                                            !accept_pressed && cancel_shortcut_pressed);
         }
         if (accept_pressed) {
             state->SendFinishEvent(OrbisImeEventId::PressEnter);

@@ -20,7 +20,6 @@ static constexpr ImVec2 BUTTON_SIZE{100.0f, 30.0f};
 namespace Libraries::ErrorDialog {
 
 using CommonDialog::Error;
-using CommonDialog::Result;
 using CommonDialog::Status;
 
 class ErrorDialogUi final : public ImGui::Layer {

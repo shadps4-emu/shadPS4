@@ -151,32 +151,37 @@ bool DrawImeCloseButton(const char* label, const ImePanelMetrics& metrics,
 }
 
 int DrawImeCandidates(const ImeComposition& composition, ImVec2 position, ImVec2 size,
-                      bool pointer_enabled, const ImeStyleConfig& style) {
+                      bool pointer_enabled, std::optional<ImVec2> aim, bool aim_pressed,
+                      const ImeStyleConfig& style) {
     const auto& candidates = composition.Candidates();
     if (candidates.empty()) {
         return -1;
     }
     auto* draw = ImGui::GetWindowDrawList();
     draw->PushClipRect(position, {position.x + size.x, position.y + size.y}, true);
-    const int selected = std::max(0, composition.Selected());
+    const int selected = composition.Selected();
     constexpr int visible = 5;
-    const int page = selected / visible;
+    const int page = std::max(0, selected) / visible;
     const float cell = size.x / visible;
+    const bool mouse_clicked = pointer_enabled && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    const float text_y = position.y + (size.y - ImGui::GetFontSize()) * 0.5f;
+    const ImU32 text_color = ImeColorToImU32(style.color_text);
+    const ImU32 highlight_color = ImeColorToImU32(style.color_special);
     int chosen = -1;
     for (int i = page * visible;
          i < std::min(static_cast<int>(candidates.size()), (page + 1) * visible); ++i) {
         const ImVec2 minimum{position.x + (i % visible) * cell, position.y};
         const ImVec2 maximum{minimum.x + cell, minimum.y + size.y};
-        if (i == composition.Selected()) {
-            draw->AddRectFilled(minimum, maximum, ImeColorToImU32(style.color_special));
+        const bool aimed = aim && ImRect(minimum, maximum).Contains(*aim);
+        if (aimed || (!aim && i == selected)) {
+            draw->AddRectFilled(minimum, maximum, highlight_color);
         }
         const auto label = std::to_string(i + 1) + " " + candidates[i];
         draw->PushClipRect(minimum, maximum, true);
-        draw->AddText({minimum.x + 4, minimum.y + (size.y - ImGui::GetFontSize()) * 0.5f},
-                      ImeColorToImU32(style.color_text), label.c_str());
+        draw->AddText({minimum.x + 4, text_y}, text_color, label.c_str());
         draw->PopClipRect();
-        if (pointer_enabled && ImGui::IsMouseHoveringRect(minimum, maximum) &&
-            ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if ((aimed && aim_pressed) ||
+            (mouse_clicked && ImGui::IsMouseHoveringRect(minimum, maximum))) {
             chosen = i;
         }
     }
@@ -301,36 +306,20 @@ float ToAxisUnit(const s32 axis) {
     return std::clamp(centered, -1.0f, 1.0f);
 }
 
-bool ReadControllerState(Libraries::UserService::OrbisUserServiceUserId user_id,
-                         Input::State* out_state) {
-    if (!out_state) {
-        return false;
-    }
+Input::GameController* ReadControllerState(Libraries::UserService::OrbisUserServiceUserId user_id,
+                                           Input::State& out_state) {
     auto* controllers = Common::Singleton<Input::GameControllers>::Instance();
-    if (!controllers) {
-        return false;
-    }
 
-    const auto read_state = [&](u8 index, bool* has_state) {
-        if (has_state) {
-            *has_state = false;
-        }
-        Input::State pad_state = (*controllers)[index]->ReadState();
-        if (!pad_state.connected) {
-            return false;
-        }
-        if (has_state) {
-            *has_state = true;
-        }
-        *out_state = pad_state;
-        return true;
+    const auto read_state = [&](u8 index) -> Input::GameController* {
+        auto* controller = (*controllers)[index];
+        out_state = controller->ReadState();
+        return out_state.connected ? controller : nullptr;
     };
 
     const auto mapped = Input::GameControllers::GetControllerIndexFromUserID(user_id);
     if (mapped.has_value() && *mapped < 5) {
-        bool has_state = false;
-        if (read_state(*mapped, &has_state) && has_state) {
-            return true;
+        if (auto* controller = read_state(*mapped)) {
+            return controller;
         }
     }
 
@@ -338,12 +327,11 @@ bool ReadControllerState(Libraries::UserService::OrbisUserServiceUserId user_id,
         if (mapped.has_value() && index == *mapped) {
             continue;
         }
-        bool has_state = false;
-        if (read_state(index, &has_state) && has_state) {
-            return true;
+        if (auto* controller = read_state(index)) {
+            return controller;
         }
     }
-    return false;
+    return nullptr;
 }
 
 } // namespace UiShared
@@ -1387,6 +1375,32 @@ static float ApplyAxisDeadzone(float v) {
     return std::copysign(std::clamp(scaled, 0.0f, 1.0f), v);
 }
 
+void ImeGyroPointer::Update(ImVec2 angular_velocity, float delta_time, ImVec2 minimum,
+                            ImVec2 maximum) {
+    if (!active || !std::isfinite(delta_time) || delta_time <= 0.0f) {
+        return;
+    }
+    const float elapsed = std::min(delta_time, 0.05f);
+    const auto integrate = [elapsed](float position, float velocity, float min, float max) {
+        if (std::isfinite(velocity) && std::abs(velocity) > 0.01f) {
+            position += velocity * elapsed * 1.5f;
+        }
+        return std::clamp(position, min, max);
+    };
+    position = {integrate(position.x, angular_velocity.x, minimum.x, maximum.x),
+                integrate(position.y, angular_velocity.y, minimum.y, maximum.y)};
+}
+
+static u32 RemapOskFaceButtons(u32 buttons, bool circle_enter) {
+    using Button = Libraries::Pad::OrbisPadButtonDataOffset;
+    constexpr u32 cross = static_cast<u32>(Button::Cross);
+    constexpr u32 circle = static_cast<u32>(Button::Circle);
+    if (circle_enter && ((buttons & cross) != 0) != ((buttons & circle) != 0)) {
+        buttons ^= cross | circle;
+    }
+    return buttons;
+}
+
 VirtualPadSnapshot ReadVirtualPadSnapshot(Libraries::UserService::OrbisUserServiceUserId user_id,
                                           float delta_time, bool include_imgui_fallback) {
     VirtualPadSnapshot snapshot{};
@@ -1415,13 +1429,10 @@ VirtualPadSnapshot ReadVirtualPadSnapshot(Libraries::UserService::OrbisUserServi
     float r2_analog = 0.0f;
     u32 buttons = 0;
     Input::State state{};
-    if (UiShared::ReadControllerState(user_id, &state)) {
+    snapshot.controller = UiShared::ReadControllerState(user_id, state);
+    if (snapshot.controller) {
+        snapshot.angular_velocity = {-state.angularVelocity.y, -state.angularVelocity.x};
         buttons = static_cast<u32>(state.buttonsState);
-        const bool cross_down = (buttons & kMaskCross) != 0;
-        const bool circle_down = (buttons & kMaskCircle) != 0;
-        if (EmulatorSettings.IsCircleEnter() && cross_down != circle_down) {
-            buttons ^= kMaskCross | kMaskCircle;
-        }
         lx = ApplyAxisDeadzone(
             UiShared::ToAxisUnit(state.axes[static_cast<std::size_t>(Input::Axis::LeftX)]));
         ly = ApplyAxisDeadzone(
@@ -1498,7 +1509,8 @@ VirtualPadSnapshot ReadVirtualPadSnapshot(Libraries::UserService::OrbisUserServi
         }
     }
 
-    snapshot.buttons = buttons;
+    snapshot.circle_enter = EmulatorSettings.IsCircleEnter();
+    snapshot.buttons = RemapOskFaceButtons(buttons, snapshot.circle_enter);
     snapshot.left_stick = {lx, ly};
     snapshot.l2_analog = l2_analog;
 
@@ -1507,6 +1519,17 @@ VirtualPadSnapshot ReadVirtualPadSnapshot(Libraries::UserService::OrbisUserServi
                                 ry * UiShared::kPanelMoveSpeed * delta_time};
     }
     return snapshot;
+}
+
+void ConsumeOskFinishButtonsForGuest(const VirtualPadSnapshot& snapshot, bool cancel_shortcut) {
+    using Button = Libraries::Pad::OrbisPadButtonDataOffset;
+    const u32 button_mask =
+        static_cast<u32>(cancel_shortcut ? Button::Cross | Button::Circle : Button::Cross);
+    const u32 buttons = snapshot.buttons & button_mask;
+    if (snapshot.controller && buttons != 0) {
+        snapshot.controller->ConsumeButtonsForGuest(
+            static_cast<Button>(RemapOskFaceButtons(buttons, snapshot.circle_enter)));
+    }
 }
 
 static StickNavDirection ResolveStickNavDirection(float lx, float ly, float* strength) {
@@ -1783,9 +1806,9 @@ OskShortcutActionResult EvaluateOskShortcutAction(bool allow_osk_shortcuts, bool
     } else if (r1_repeat_pressed) {
         result.action = ImeKbKeyAction::ArrowRight;
         result.repeat = !virtual_pad_input.Pressed(Libraries::Pad::OrbisPadButtonDataOffset::R1);
-    } else if (!numeric &&
+    } else if (!numeric && !True(selection.ext_options & OrbisImeExtOption::DISABLE_POINTER) &&
                virtual_pad_input.Pressed(Libraries::Pad::OrbisPadButtonDataOffset::R3)) {
-        result.action = ImeKbKeyAction::Settings;
+        result.action = ImeKbKeyAction::Gyro;
     } else if (!numeric && selection.family != ImeKbLayoutFamily::Symbols && l2_pressed) {
         result.action = ImeKbKeyAction::Shift;
     }

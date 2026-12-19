@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <imgui.h>
 
 #include "core/libraries/ime/ime_common.h"
@@ -151,7 +152,7 @@ enum class ImeKbKeyAction : u8 {
     ArrowDown = 10,
     Keyboard = 11,
     Menu = 12,
-    Settings = 13,
+    Gyro = 13,
     NewLine = 14,
     Done = 15,
     PageNext = 17,
@@ -370,15 +371,29 @@ inline bool DoesImeKeyboardNavigationWrap(const ImeKbLayoutModel& layout, int fr
     return false;
 }
 
+struct ImePanelMetrics;
+
+struct ImeGyroPointer {
+    bool active = false;
+    ImVec2 position{0.5f, 0.5f};
+
+    void Update(ImVec2 angular_velocity, float delta_time, ImVec2 minimum = {},
+                ImVec2 maximum = {1.0f, 1.0f});
+    ImVec2 Aim(const ImeKbGridLayout& grid, const ImePanelMetrics& metrics, const ImGuiIO& io,
+               ImVec2 angular_velocity);
+};
+
+void DrawImeGyroReticle(ImVec2 center, float key_height, ImU32 color);
+
 struct ImeKbDrawParams {
     ImeKbLayoutSelection selection{};
     const ImeKbLayoutModel* layout_model = nullptr;
     OrbisImeEnterLabel enter_label = OrbisImeEnterLabel::Default;
     bool show_selection_highlight = true;
     bool allow_nav_input = true;
-    bool use_imgui_lstick_nav = true;
     bool allow_activate_input = true;
     bool allow_pointer_input = true;
+    std::optional<ImVec2> gyro_pointer;
     bool external_nav_left = false;
     bool external_nav_right = false;
     bool external_nav_up = false;
@@ -406,12 +421,9 @@ struct ImeKbDrawState {
     bool pressed_repeat = false;
     ImeKbKeyAction pressed_action = ImeKbKeyAction::None;
     const char* pressed_text = nullptr;
-    // Logical grid cursor. If the cursor cell is disabled, selected_center points to the
-    // visible nearest enabled fallback key used for drawing and activation.
+    // Logical grid cursor, which can differ from the visible fallback key.
     int selected_row = -1;
     int selected_col = -1;
-    ImVec2 selected_center{};
-    bool hovered = false;
     bool clicked = false;
 };
 

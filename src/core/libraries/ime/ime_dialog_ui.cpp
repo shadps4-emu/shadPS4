@@ -78,7 +78,7 @@ ImeDialogState::ImeDialogState()
     : input_changed(false), user_id(-1), is_multi_line(false), is_numeric(false),
       fixed_position(false), type(OrbisImeType::Default),
       supported_languages(static_cast<OrbisImeLanguage>(0)),
-      enter_label(OrbisImeEnterLabel::Default), text_filter(nullptr), keyboard_filter(nullptr),
+      enter_label(OrbisImeEnterLabel::Default), text_filter(nullptr),
       max_text_length(ORBIS_IME_DIALOG_MAX_TEXT_LENGTH), text_buffer(nullptr), original_text(),
       title(), placeholder(), current_text() {}
 
@@ -102,9 +102,7 @@ ImeDialogState::ImeDialogState(const OrbisImeDialogParam* param,
     input_languages = Libraries::Ime::GetImeInputLanguages(supported_languages, option, user_id);
     enter_label = param->enter_label;
     text_filter = param->filter;
-    keyboard_filter = extended ? extended->ext_keyboard_filter : nullptr;
     application_dictionary = Libraries::Ime::LoadImeApplicationDictionary(extended);
-    ext_keyboard_mode = extended ? extended->ext_keyboard_mode : 0;
     ext_option = extended ? extended->option : OrbisImeExtOption::DEFAULT;
     disable_device = extended ? extended->disable_device : OrbisImeDisableDevice::DEFAULT;
     panel_priority = extended ? extended->priority : OrbisImePanelPriority::Default;
@@ -125,7 +123,7 @@ ImeDialogState::ImeDialogState(const OrbisImeDialogParam* param,
               "max_len={}, text_filter={}, keyboard_filter={}",
               static_cast<u32>(user_id), static_cast<u32>(type), static_cast<u32>(enter_label),
               is_multi_line, is_numeric, max_text_length, (void*)text_filter,
-              (void*)keyboard_filter);
+              reinterpret_cast<void*>(extended ? extended->ext_keyboard_filter : nullptr));
 
     if (param->title) {
         std::size_t title_len = std::char_traits<char16_t>::length(param->title);
@@ -205,7 +203,6 @@ ImeDialogState& ImeDialogState::operator=(ImeDialogState&& other) {
         panel_req_height = other.panel_req_height;
         panel_full_height = other.panel_full_height;
         ext_option = other.ext_option;
-        ext_keyboard_mode = other.ext_keyboard_mode;
         disable_device = other.disable_device;
         panel_priority = other.panel_priority;
         style_config = other.style_config;
@@ -220,7 +217,6 @@ ImeDialogState& ImeDialogState::operator=(ImeDialogState&& other) {
         application_dictionary = std::move(other.application_dictionary);
         enter_label = other.enter_label;
         text_filter = other.text_filter;
-        keyboard_filter = other.keyboard_filter;
         max_text_length = other.max_text_length;
         text_buffer = other.text_buffer;
         original_text = std::move(other.original_text);
@@ -440,6 +436,7 @@ ImeDialogUi& ImeDialogUi::operator=(ImeDialogUi&& other) {
     input_context = other.input_context;
     preferred_caret_column = other.preferred_caret_column;
     pointer_navigation_active = other.pointer_navigation_active;
+    gyro_pointer = other.gyro_pointer;
     edit_menu_popup = other.edit_menu_popup;
     menu_activate_armed = other.menu_activate_armed;
     l2_shortcut_armed = other.l2_shortcut_armed;
@@ -866,10 +863,14 @@ void ImeDialogUi::Draw() {
                                    IsMouseClicked(ImGuiMouseButton_Right, false) ||
                                    IsMouseClicked(ImGuiMouseButton_Middle, false) ||
                                    (mouse_delta.x != 0.0f || mouse_delta.y != 0.0f);
-        if (pointer_input) {
+        if (pointer_input && !gyro_pointer.active) {
             pointer_navigation_active = true;
         }
-        if (osk_control_input) {
+        if (nav_left || nav_right || nav_up || nav_down || !allow_osk_shortcuts ||
+            True(kb_layout_selection.ext_options & OrbisImeExtOption::DISABLE_POINTER)) {
+            gyro_pointer.active = false;
+        }
+        if (osk_control_input || gyro_pointer.active) {
             pointer_navigation_active = false;
         }
         if (native_input_active && virtual_control_input && !request_input_focus &&
@@ -1049,7 +1050,7 @@ void ImeDialogUi::Draw() {
         const int keyboard_col_before_panel_nav =
             std::clamp(keyboard_col_before_panel_nav_raw, keyboard_min_col, keyboard_max_col);
         bool entered_top_from_keyboard = false;
-        const auto move_keyboard_edge_to_top = [&](int wrap_dir_y, int keyboard_col) {
+        const auto move_keyboard_edge_to_top = [&](int keyboard_col) {
             const int top_col = keyboard_to_top_col(keyboard_col);
             const int element_idx = element_index_for_col(top_col);
             if (element_idx >= 0) {
@@ -1079,7 +1080,7 @@ void ImeDialogUi::Draw() {
                     !Libraries::Ime::ShouldDelayImeEdgeWrap(panel_vertical_nav_state, wrap_dir_y, 0,
                                                             wrap_repeat, true, nav_now,
                                                             kPanelEdgeWrapHoldDelaySec)) {
-                    move_keyboard_edge_to_top(wrap_dir_y, keyboard_col_before_panel_nav);
+                    move_keyboard_edge_to_top(keyboard_col_before_panel_nav);
                 }
             }
         }
@@ -1170,23 +1171,15 @@ void ImeDialogUi::Draw() {
                       panel_selection == PanelSelectionTarget::Prediction,
                       prediction_clicked || (panel_selection == PanelSelectionTarget::Prediction &&
                                              panel_activate_pressed_raw));
-        bool cancel_pressed = Libraries::Ime::DrawImeCloseButton(
+        const bool close_pressed = Libraries::Ime::DrawImeCloseButton(
             "##ImeDialogClose", metrics, state->style_config, native_input_active);
-        cancel_pressed = cancel_pressed || cancel_shortcut_pressed;
         const bool close_clicked = IsMouseClicked(ImGuiMouseButton_Left, false) && IsItemHovered();
         const int close_element_idx = element_index_for_target(PanelSelectionTarget::Close);
         if (pointer_navigation_active && close_clicked && close_element_idx >= 0) {
             const auto& close_element = top_elements[static_cast<std::size_t>(close_element_idx)];
             set_top_selection(PanelSelectionTarget::Close, close_element.min_col);
         }
-        draw_selector(PanelSelectionTarget::Close, metrics.close_pos, metrics.close_size,
-                      panel_selection == PanelSelectionTarget::Close,
-                      close_clicked || (panel_selection == PanelSelectionTarget::Close &&
-                                        panel_activate_pressed_raw));
-        if (!menu_modal && !cancel_pressed && panel_selection == PanelSelectionTarget::Close &&
-            panel_activate_pressed) {
-            cancel_pressed = true;
-        }
+        const bool close_nav_selected = panel_selection == PanelSelectionTarget::Close;
 
         SetCursorScreenPos(metrics.kb_pos);
 
@@ -1433,18 +1426,37 @@ void ImeDialogUi::Draw() {
         }
         kb_layout.corner_radius = metrics.corner_radius;
 
+        const bool gyro_input = gyro_pointer.active && !hide_keypanel && !menu_modal &&
+                                !text_select_mode && !language_picker.IsVisible();
         Libraries::Ime::ImeKbDrawParams kb_params{};
+        if (gyro_input) {
+            kb_params.gyro_pointer =
+                gyro_pointer.Aim(kb_layout, metrics, io, virtual_pad.angular_velocity);
+            panel_selection = PanelSelectionTarget::Keyboard;
+        }
+        const bool aiming_above_keys =
+            kb_params.gyro_pointer && kb_params.gyro_pointer->y < kb_layout.pos.y;
+        const bool close_selected =
+            gyro_input ? aiming_above_keys &&
+                             ImRect(metrics.close_pos, metrics.close_pos + metrics.close_size)
+                                 .Contains(*kb_params.gyro_pointer)
+                       : close_nav_selected;
+        const bool close_activated =
+            !menu_modal && close_selected && panel_activate_pressed && panel_activate_pressed_raw;
+        draw_selector(PanelSelectionTarget::Close, metrics.close_pos, metrics.close_size,
+                      close_selected, close_clicked || close_activated);
+        bool cancel_pressed = close_pressed || cancel_shortcut_pressed || close_activated;
+
         kb_params.selection = display_selection;
         kb_params.layout_model = &selected_kb_layout;
         kb_params.enter_label = state->enter_label;
-        kb_params.show_selection_highlight =
-            !language_picker.IsVisible() && panel_selection == PanelSelectionTarget::Keyboard;
+        kb_params.show_selection_highlight = !aiming_above_keys && !language_picker.IsVisible() &&
+                                             panel_selection == PanelSelectionTarget::Keyboard;
         kb_params.allow_nav_input = allow_osk_shortcuts && !menu_modal && !text_select_mode &&
                                     (panel_selection == PanelSelectionTarget::Keyboard) &&
                                     !entered_keyboard_from_top;
-        kb_params.use_imgui_lstick_nav = false;
         kb_params.allow_activate_input = allow_osk_shortcuts && accept_armed && !menu_modal &&
-                                         !text_select_mode &&
+                                         !text_select_mode && !aiming_above_keys &&
                                          (panel_selection == PanelSelectionTarget::Keyboard);
         kb_params.allow_pointer_input = !menu_modal;
         ApplyOskPanelNavToKeyboardParams(kb_params, allow_osk_shortcuts, panel_input);
@@ -1929,15 +1941,26 @@ void ImeDialogUi::Draw() {
                 menu_activate_armed = true;
             }
             break;
-        case Libraries::Ime::ImeKbKeyAction::Settings:
-            pointer_navigation_active = !pointer_navigation_active;
-            if (!pointer_navigation_active) {
-                if (native_input_active) {
-                    native_input_active = false;
-                    ImGui::ClearActiveID();
-                }
-                panel_selection = PanelSelectionTarget::Keyboard;
+        case Libraries::Ime::ImeKbKeyAction::Gyro:
+            if (True(kb_layout_selection.ext_options & OrbisImeExtOption::DISABLE_POINTER)) {
+                break;
             }
+            if (gyro_pointer.active && !keyboard_action_from_hotkey) {
+                gyro_pointer.active = false;
+                break;
+            }
+            if (!gyro_pointer.active) {
+                Libraries::Ime::InitializeDefaultOskSelectionAnchor(
+                    kb_layout_selection, kb_layout_selection.ext_options, pending_keyboard_row,
+                    pending_keyboard_col, last_keyboard_selected_row, last_keyboard_selected_col);
+            }
+            gyro_pointer = {.active = true};
+            pointer_navigation_active = false;
+            if (native_input_active) {
+                native_input_active = false;
+                ImGui::ClearActiveID();
+            }
+            panel_selection = PanelSelectionTarget::Keyboard;
             break;
         case Libraries::Ime::ImeKbKeyAction::Done:
             accept_pressed = true;
@@ -2026,7 +2049,10 @@ void ImeDialogUi::Draw() {
         if (state->composition.Active()) {
             const int chosen = Libraries::Ime::DrawImeCandidates(
                 state->composition, metrics.predict_pos, metrics.predict_size,
-                pointer_navigation_active && !menu_modal, state->style_config);
+                (pointer_navigation_active || gyro_input) && !menu_modal,
+                aiming_above_keys ? kb_params.gyro_pointer : std::nullopt,
+                allow_osk_shortcuts && accept_armed && panel_activate_pressed_raw,
+                state->style_config);
             if (chosen >= 0) {
                 ConfirmComposition(chosen);
             }
@@ -2040,6 +2066,10 @@ void ImeDialogUi::Draw() {
                 }
             }
         }
+        if (kb_params.gyro_pointer && gyro_pointer.active) {
+            Libraries::Ime::DrawImeGyroReticle(*kb_params.gyro_pointer, kb_layout.key_h,
+                                               kb_params.key_text);
+        }
         cancel_pressed |= cancel_composition_key;
         accept_pressed |= std::exchange(native_accept_pressed, false);
         if (state->composition.Active() && accept_pressed) {
@@ -2049,6 +2079,10 @@ void ImeDialogUi::Draw() {
         if (state->composition.Active() && cancel_pressed) {
             CancelComposition();
             cancel_pressed = false;
+        }
+        if (accept_pressed || cancel_pressed) {
+            Libraries::Ime::ConsumeOskFinishButtonsForGuest(
+                virtual_pad, !accept_pressed && cancel_shortcut_pressed);
         }
         if (accept_pressed) {
             LOG_INFO(Lib_ImeDialog, "ImeDialog OK (length={})", state->current_text.size());
