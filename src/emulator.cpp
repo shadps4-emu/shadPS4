@@ -2106,6 +2106,11 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     }
     VideoCore::SetOutputDir(mount_captures_dir, id);
 
+    auto has_non_empty_dir = [](const std::filesystem::path& path) {
+        std::error_code ec;
+        return std::filesystem::is_directory(path, ec) && !std::filesystem::is_empty(path, ec);
+    };
+
     // Mount system fonts
     const auto& fonts_dir = EmulatorSettings.GetFontsDir();
     if (!std::filesystem::exists(fonts_dir)) {
@@ -2120,7 +2125,11 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     if (!std::filesystem::exists(host_font_dir)) {
         std::filesystem::create_directory(host_font_dir);
     }
-    mnt->Mount(host_font_dir, guest_font_dir);
+    const auto system_font_dir = host_system_dir / "common" / "font";
+    const auto active_font_dir =
+        has_non_empty_dir(host_font_dir) || !has_non_empty_dir(system_font_dir) ? host_font_dir
+                                                                                : system_font_dir;
+    mnt->Mount(active_font_dir, guest_font_dir);
 
     // There is a second font directory, mount that too.
     guest_font_dir.append("2");
@@ -2128,7 +2137,12 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     if (!std::filesystem::exists(host_font2_dir)) {
         std::filesystem::create_directory(host_font2_dir);
     }
-    mnt->Mount(host_font2_dir, guest_font_dir);
+    const auto system_font2_dir = host_system_dir / "common" / "font2";
+    const auto active_font2_dir =
+        has_non_empty_dir(host_font2_dir) || !has_non_empty_dir(system_font2_dir)
+            ? host_font2_dir
+            : system_font2_dir;
+    mnt->Mount(active_font2_dir, guest_font_dir);
 
     const auto dictionaries_dir = EmulatorSettings.GetImeDictionaryDir();
     std::error_code dictionary_error;
@@ -2169,8 +2183,8 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
 
     if (std::filesystem::exists(host_system_dir)) {
         mnt->Mount(host_system_dir, "/system", true);
-        mnt->Mount(host_font_dir, "/system/common/font", true);
-        mnt->Mount(host_font2_dir, "/system/common/font2", true);
+        mnt->Mount(active_font_dir, "/system/common/font", true);
+        mnt->Mount(active_font2_dir, "/system/common/font2", true);
         if (const auto system_common = host_system_dir / "common";
             std::filesystem::exists(system_common)) {
             mnt->Mount(system_common, fmt::format("/{}/common", sandbox_root), true);
@@ -2179,6 +2193,12 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
 
     const auto host_system_ex_dir = user_dir / "system_ex";
     if (std::filesystem::exists(host_system_ex_dir)) {
+        if (is_system_elf) {
+            std::error_code ec_sys_ex;
+            std::filesystem::create_directories(host_system_ex_dir / "common_ex" / "lib",
+                                                ec_sys_ex);
+            std::filesystem::create_directories(user_dir / "appmeta", ec_sys_ex);
+        }
         mnt->Mount(host_system_ex_dir, "/system_ex", true);
         if (const auto common_ex = host_system_ex_dir / "common_ex";
             std::filesystem::exists(common_ex)) {
@@ -2269,12 +2289,22 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     }
 
     const auto& sys_modules_dir = EmulatorSettings.GetSysModulesDir();
-    if (std::filesystem::exists(sys_modules_dir)) {
-        mnt->Mount(sys_modules_dir, fmt::format("/{}/common/lib", sandbox_root), true);
-        mnt->Mount(sys_modules_dir, fmt::format("/{}/priv/lib", sandbox_root), true);
-        mnt->Mount(sys_modules_dir, "/system/common/lib", true);
+    const auto system_priv_lib = host_system_dir / "priv" / "lib";
+    const auto system_common_lib = host_system_dir / "common" / "lib";
+    const bool use_sys_modules =
+        has_non_empty_dir(sys_modules_dir) || !has_non_empty_dir(system_priv_lib);
+    const auto active_priv_lib = use_sys_modules ? sys_modules_dir : system_priv_lib;
+    const auto active_common_lib = use_sys_modules || !has_non_empty_dir(system_common_lib)
+                                       ? active_priv_lib
+                                       : system_common_lib;
+    if (std::filesystem::exists(active_common_lib)) {
+        mnt->Mount(active_common_lib, fmt::format("/{}/common/lib", sandbox_root), true);
+        mnt->Mount(active_common_lib, "/system/common/lib", true);
+    }
+    if (std::filesystem::exists(active_priv_lib)) {
+        mnt->Mount(active_priv_lib, fmt::format("/{}/priv/lib", sandbox_root), true);
         if (std::filesystem::exists(host_system_dir)) {
-            mnt->Mount(sys_modules_dir, "/system/priv/lib", true);
+            mnt->Mount(active_priv_lib, "/system/priv/lib", true);
         }
     }
 
@@ -2301,7 +2331,7 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         mnt->Mount(mount_pair.first, mount_pair.second);
     }
 
-    if (std::filesystem::is_empty(host_font_dir) || std::filesystem::is_empty(host_font2_dir)) {
+    if (std::filesystem::is_empty(active_font_dir) || std::filesystem::is_empty(active_font2_dir)) {
         LOG_WARNING(Loader, "No dumped system fonts, expect missing text or instability");
     }
 
