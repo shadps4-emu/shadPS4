@@ -109,24 +109,33 @@ bool HostFile::Map(VAddr addr, u64 size, u64 offset, MemoryMapFlags flags, Memor
     m_file.Flush();
     const u64 file_size = m_file.GetSize();
 #ifdef _WIN32
-    if (False(flags & MemoryMapFlags::Shared) ||
-        m_file.GetAccessMode() != Common::FS::FileAccessMode::ReadWrite) {
-        // Windows limits what's possible with read-only files,
-        // so copy them into memory instead of mapping them.
-        address_space.Map(addr, size);
-        if (offset < file_size) {
-            const s64 position = m_file.Tell();
-            m_file.Seek(offset);
-            m_file.ReadRaw<u8>(reinterpret_cast<void*>(addr), std::min(size, file_size - offset));
-            m_file.Seek(position);
+    const bool can_map_view = True(flags & MemoryMapFlags::Shared) &&
+                              m_file.GetAccessMode() == Common::FS::FileAccessMode::ReadWrite &&
+                              (offset & 0xffffULL) == 0 && offset < file_size;
+    if (can_map_view) {
+        if (const uintptr_t mapping = m_file.GetFileMapping();
+            mapping != 0 &&
+            address_space.MapFile(addr, size, offset, flags, static_cast<u32>(raw_prot), mapping,
+                                  file_size) != nullptr) {
+            return true;
         }
-        address_space.Protect(addr, size, Core::ToHostPerm(raw_prot));
-        return true;
     }
-#endif
+    // Fall back to copying into anonymous memory when Windows cannot back the view directly
+    // (read-only/private mappings, sub-64KB file offsets, or restricted file handles).
+    address_space.Map(addr, size);
+    if (offset < file_size) {
+        const s64 position = m_file.Tell();
+        m_file.Seek(offset);
+        m_file.ReadRaw<u8>(reinterpret_cast<void*>(addr), std::min(size, file_size - offset));
+        m_file.Seek(position);
+    }
+    address_space.Protect(addr, size, Core::ToHostPerm(raw_prot));
+    return true;
+#else
     address_space.MapFile(addr, size, offset, flags, static_cast<u32>(raw_prot),
                           m_file.GetFileMapping(), file_size);
     return true;
+#endif
 }
 
 HostDirectory::HostDirectory(const std::filesystem::path& root) : m_root(root) {
