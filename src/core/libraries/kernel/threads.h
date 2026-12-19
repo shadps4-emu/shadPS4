@@ -23,6 +23,8 @@ int PS4_SYSV_ABI posix_pthread_attr_setaffinity_np(PthreadAttrT* pattr, size_t c
                                                    const Cpuset* cpusetp);
 
 int PS4_SYSV_ABI posix_pthread_attr_setstack(PthreadAttrT* attr, void* stackaddr, size_t stacksize);
+int PS4_SYSV_ABI posix_pthread_attr_setdetachstate(PthreadAttrT* attr, int detachstate);
+void PS4_SYSV_ABI posix_pthread_exit(void* status);
 
 void* AllocateSystemStack(size_t size);
 
@@ -60,6 +62,8 @@ int PS4_SYSV_ABI posix_pthread_attr_setinheritsched(PthreadAttrT* attr, int sche
 int PS4_SYSV_ABI posix_pthread_attr_setschedpolicy(PthreadAttrT* attr, SchedPolicy policy);
 int PS4_SYSV_ABI posix_pthread_attr_setschedparam(PthreadAttrT* attr, SchedParam* param);
 int PS4_SYSV_ABI scePthreadAttrSetaffinity(PthreadAttrT* attr, const u64 mask);
+int CreatePthread(PthreadT* thread, const PthreadAttrT* attr, PthreadEntryFunc start_routine,
+                  void* arg, const char* name);
 int PS4_SYSV_ABI posix_pthread_create_name_np(PthreadT* thread, const PthreadAttrT* attr,
                                               PthreadEntryFunc start_routine, void* arg,
                                               const char* name);

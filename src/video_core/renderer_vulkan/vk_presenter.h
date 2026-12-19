@@ -94,15 +94,31 @@ public:
     bool IsVideoOutSurface(const AmdGpu::ColorBuffer& color_buffer) const;
 
     Frame* PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& attribute,
-                        VAddr cpu_address);
+                        VAddr cpu_address, bool preserve_alpha = false);
+
+    Frame* PrepareOverlayFrame(const Libraries::VideoOut::BufferAttributeGroup& attribute,
+                               VAddr cpu_address);
+
+    void SetOverlayFrame(Frame* frame);
+    void ClearOverlayFrame();
+    bool HasOverlayFrame() const {
+        return active_overlay_frame != nullptr;
+    }
 
     Frame* PrepareBlankFrame(bool present_thread);
 
     void Present(Frame* frame, bool is_reusing_frame = false, bool is_game_frame = true);
+    void DiscardFrame(Frame* frame);
     Frame* PrepareLastFrame();
 
 private:
+    Frame* PrepareFrameInto(Frame* frame,
+                            const Libraries::VideoOut::BufferAttributeGroup& attribute,
+                            VAddr cpu_address, bool preserve_alpha);
     Frame* GetRenderFrame();
+    Frame* GetOverlayFrame();
+    void ReturnOverlayFrame(Frame* frame);
+    bool IsOverlayFrame(const Frame* frame) const;
 
     void RecreateFrame(Frame* frame, u32 width, u32 height);
 
@@ -130,9 +146,16 @@ private:
     vk::UniqueCommandPool command_pool;
     std::vector<Frame> present_frames;
     std::queue<Frame*> free_queue;
+    std::vector<Frame> overlay_frames;
+    std::vector<u64> overlay_present_ticks;
+    std::queue<Frame*> overlay_free_queue;
+    Frame* active_overlay_frame{nullptr};
+    bool overlay_image_shader_read{false};
     Frame* last_submit_frame;
     std::mutex free_mutex;
     std::condition_variable free_cv;
+    std::mutex overlay_free_mutex;
+    std::condition_variable overlay_free_cv;
     std::condition_variable_any frame_cv;
     std::optional<ImGui::RefCountedTexture> splash_img;
     std::vector<VAddr> vo_buffers_addr;

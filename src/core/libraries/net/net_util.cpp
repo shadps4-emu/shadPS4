@@ -25,10 +25,12 @@ typedef int net_socket;
 #include <net/if_dl.h>
 #include <net/route.h>
 #endif
-#if defined(__linux__) || defined(__FreeBSD__)
+#ifndef _WIN32
 #include <fstream>
-#include <iostream>
 #include <sstream>
+#endif
+#if defined(__linux__) || defined(__FreeBSD__)
+#include <iostream>
 #endif
 
 #include <map>
@@ -44,6 +46,44 @@ typedef int net_socket;
 #include "net_util.h"
 
 namespace NetUtil {
+
+std::array<u32, 2> NetUtilInternal::GetHostDnsServers() {
+    std::array<u32, 2> servers{};
+    size_t count = 0;
+    const auto add_server = [&](const char* address) {
+        in_addr ipv4{};
+        if (inet_pton(AF_INET, address, &ipv4) == 1 && ipv4.s_addr != 0 &&
+            (count == 0 || ipv4.s_addr != servers[0])) {
+            servers[count++] = ipv4.s_addr;
+        }
+    };
+#ifdef _WIN32
+    ULONG size = 0;
+    if (GetNetworkParams(nullptr, &size) != ERROR_BUFFER_OVERFLOW) {
+        return servers;
+    }
+    std::vector<u8> storage(size);
+    auto* params = reinterpret_cast<FIXED_INFO*>(storage.data());
+    if (GetNetworkParams(params, &size) != ERROR_SUCCESS) {
+        return servers;
+    }
+    for (auto* entry = &params->DnsServerList; entry != nullptr && count < servers.size();
+         entry = entry->Next) {
+        add_server(entry->IpAddress.String);
+    }
+#else
+    std::ifstream config("/etc/resolv.conf");
+    for (std::string line; count < servers.size() && std::getline(config, line);) {
+        std::istringstream fields(line.substr(0, line.find_first_of("#;")));
+        std::string directive;
+        std::string address;
+        if (fields >> directive >> address && directive == "nameserver") {
+            add_server(address.c_str());
+        }
+    }
+#endif
+    return servers;
+}
 
 const std::array<u8, 6>& NetUtilInternal::GetEthernetAddr() const {
     return ether_address;
@@ -330,7 +370,8 @@ bool NetUtilInternal::RetrieveNetmask() {
     return success;
 }
 
-const std::string& NetUtilInternal::GetIp() const {
+std::string NetUtilInternal::GetIp() {
+    std::scoped_lock lock{m_mutex};
     return ip;
 }
 
@@ -347,44 +388,41 @@ u32 NetUtilInternal::GetNatType() const {
 }
 
 bool NetUtilInternal::RetrieveIp() {
-    std::scoped_lock lock{m_mutex};
-
-    auto sockfd = socket(AF_INET, SOCK_STREAM, 0);
-    if (sockfd == -1) {
+    // A UDP connect selects the source address without sending a packet.
+    const auto sockfd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+#ifdef _WIN32
+    if (sockfd == INVALID_SOCKET) {
+#else
+    if (sockfd < 0) {
+#endif
         return false;
     }
 
-    sockaddr_in sa{};
-    socklen_t sa_len{sizeof(sa)};
-    sa.sin_family = AF_INET;
-    sa.sin_addr.s_addr = inet_addr("1.1.1.1");
-    sa.sin_port = htons(80);
+    sockaddr_in address{};
+    socklen_t address_size{sizeof(address)};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = inet_addr("1.1.1.1");
+    address.sin_port = htons(80);
+
+    char source[INET_ADDRSTRLEN]{};
+    const bool found =
+        connect(sockfd, reinterpret_cast<const sockaddr*>(&address), address_size) == 0 &&
+        getsockname(sockfd, reinterpret_cast<sockaddr*>(&address), &address_size) == 0 &&
+        address.sin_addr.s_addr != htonl(INADDR_ANY) &&
+        (ntohl(address.sin_addr.s_addr) >> 24) != 127 &&
+        inet_ntop(AF_INET, &address.sin_addr, source, sizeof(source)) != nullptr;
 
 #ifdef _WIN32
-#define close closesocket
-#endif
-
-    if (connect(sockfd, (sockaddr*)&sa, sa_len) == -1) {
-        close(sockfd);
-        return false;
-    }
-
-    if (getsockname(sockfd, (struct sockaddr*)&sa, &sa_len) == -1) {
-        close(sockfd);
-        return false;
-    }
-
-    char netmaskStr[INET_ADDRSTRLEN];
-    inet_ntop(AF_INET, &sa.sin_addr, netmaskStr, INET_ADDRSTRLEN);
-    ip = netmaskStr;
-
+    closesocket(sockfd);
+#else
     close(sockfd);
-
-#ifdef _WIN32
-#undef close
 #endif
 
-    return true;
+    if (found) {
+        std::scoped_lock lock{m_mutex};
+        ip = source;
+    }
+    return found;
 }
 
 int NetUtilInternal::ResolveHostname(const char* hostname, Libraries::Net::OrbisNetInAddr* addr) {

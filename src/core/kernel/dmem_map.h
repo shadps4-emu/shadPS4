@@ -87,8 +87,10 @@ struct DmemEntry : SplayTreeNode {
     PAddr start{};
     PAddr end{};
     DmemMemoryType mtype{-1};
+    s32 owner_pid{0};
     u8 budget_id{0xFF};
     u8 control_count{};
+    u32 allowed_prot{0x37};
     bool is_free{true};
 
     u64 Size() const {
@@ -126,6 +128,8 @@ class AddressSpace;
 class DmemManager {
 public:
     static constexpr PAddr DMEM_MAX_ADDRESS = 0x5000000000ULL;
+    static constexpr PAddr VSH_DMEM_BASE = 0x200000000ULL;
+    static constexpr u64 VSH_DMEM_SIZE = 0x20000000ULL;
     static constexpr u64 PAGE_SIZE = 0x4000;
     static constexpr u32 PAGE_SHIFT = 14;
 
@@ -166,12 +170,14 @@ public:
         return m_dmem_object;
     }
 
-    void Init(u64 dmem_size);
+    void Init(u64 dmem_size, bool enable_vsh_partition = false);
 
     KernelError Allocate(PAddr search_start, PAddr search_end, u64 size, u64 alignment, u32 mtype,
                          PAddr* out_addr);
 
     KernelError Free(PAddr start, u64 size, bool is_checked);
+
+    void FreeByPid(s32 pid);
 
     KernelError MapDirectMemory(VmMap& map, VAddr* out_addr, u64 size, DmemMemoryType mtype,
                                 MemoryProt prot, MemoryMapFlags flags, PAddr phys_addr,
@@ -192,6 +198,8 @@ public:
 
     KernelError SetDirectMemoryType(PAddr addr, u64 size, s32 mtype);
 
+    KernelError Protect(PAddr start, u64 size, s32 pid, u32 prot);
+
     bool IsDmemBackingValid(PAddr addr, u64 size, DmemMemoryType mtype_override, MemoryProt prot,
                             MemoryMapFlags flags, MemoryProt* max_prot);
 
@@ -203,6 +211,8 @@ public:
 
 private:
     void Split(Tree::iterator entry, PAddr addr);
+
+    PAddr PartitionEnd(PAddr search_start) const;
 
     void SimplifyDmemEntry(Tree::iterator entry);
 
@@ -222,6 +232,7 @@ private:
 
     Tree m_tree;
     DmemEntry m_header;
+    DmemEntry m_vsh_barrier;
     DmemEntry m_sentinel;
 
     std::mutex m_mutex;
@@ -231,6 +242,7 @@ private:
     std::shared_ptr<VmObject> m_dmem_object;
 
     u64 m_total_size{};
+    bool m_has_vsh_partition{};
     DmemAliasingMode m_aliasing_mode{};
     u32 m_entry_count{};
 };

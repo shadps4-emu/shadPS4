@@ -5,6 +5,7 @@
 
 #include <bit>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -36,6 +37,8 @@ namespace Core {
 constexpr u64 DEFAULT_MAPPING_BASE = 0x200000000;
 constexpr u64 GUEST_PAGE_BITS = 14;
 constexpr u64 GUEST_PAGE_SIZE = 1ULL << GUEST_PAGE_BITS;
+
+struct Proc;
 
 class MemoryManager {
     static constexpr u64 PAGE_SIZE = 0x4000;
@@ -81,9 +84,7 @@ public:
         return budget;
     }
 
-    u64 GetTotalDirectSize() const {
-        return total_direct_size;
-    }
+    u64 GetTotalDirectSize() const;
 
     u64 GetTotalFlexibleSize() const {
         return total_flexible_size;
@@ -126,7 +127,7 @@ public:
 
     void CopySparseMemory(VAddr source, u8* dest, u64 size);
 
-    KernelError SetupMemoryRegions(u64 flexible_size, bool use_extended_mem1,
+    KernelError SetupMemoryRegions(Proc& process, u64 flexible_size, bool use_extended_mem1,
                                    bool use_extended_mem2);
 
     KernelError MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryMapFlags flags, s32 fd,
@@ -140,6 +141,12 @@ public:
     KernelError PoolMap(VAddr virtual_addr, u64 size, MemoryProt prot, s32 mtype);
 
     KernelError PoolUnmap(VAddr virtual_addr, u64 size);
+
+    KernelError PoolMove(VAddr dest_addr, VAddr src_addr, u64 size);
+
+    KernelError Mincore(VAddr addr, u64 len, u8* vec);
+
+    KernelError SyncMemory(VAddr addr, u64 len, s32 flags);
 
     KernelError QueryProtection(VAddr addr, VAddr* start, VAddr* end, u32* prot,
                                 VmEntryFlags* eflags = nullptr);
@@ -155,7 +162,11 @@ public:
 
     void InvalidateMemory(VAddr addr, u64 size) const;
 
+    void ReleaseProcessMemory(s32 pid);
+
 private:
+    VAddr DefaultMappingBase();
+
     AddressSpace impl;
     BudgetState budget;
     Blockpool blockpool;

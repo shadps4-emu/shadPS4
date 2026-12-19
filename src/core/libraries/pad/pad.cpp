@@ -5,8 +5,11 @@
 #include "common/logging/log.h"
 #include "common/singleton.h"
 #include "core/emulator_settings.h"
+#include "core/kernel/dynlib.h"
+#include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/pad/pad_errors.h"
+#include "core/libraries/system/systemservice.h"
 #include "core/user_settings.h"
 #include "imgui/renderer/imgui_core.h"
 #include "input/controller.h"
@@ -14,7 +17,9 @@
 
 #include <algorithm>
 #include <array>
+#include <mutex>
 #include <optional>
+#include <unordered_set>
 
 namespace Libraries::Pad {
 
@@ -26,6 +31,7 @@ struct HandleKey {
     OrbisUserServiceUserId id;
     s32 device_class;
     s32 index;
+    s32 pid;
 
     bool operator==(const HandleKey&) const = default;
 };
@@ -34,23 +40,44 @@ struct HandleKeyHash {
         std::size_t h1 = std::hash<OrbisUserServiceUserId>{}(k.id);
         std::size_t h2 = std::hash<s32>{}(k.device_class);
         std::size_t h3 = std::hash<s32>{}(k.index);
-        return h1 ^ (h2 << 1) ^ (h3 << 2);
+        std::size_t h4 = std::hash<s32>{}(k.pid);
+        return h1 ^ (h2 << 1) ^ (h3 << 2) ^ (h4 << 3);
     }
 };
 
-static bool g_initialized = false;
+struct PadHandleEntry {
+    s32 pid;
+    GameController* controller;
+};
+
+static std::mutex g_pad_mutex;
 static u64 pad_handle_counter = 1;
+static std::unordered_set<s32> g_initialized_pids{};
+static std::unordered_set<s32> g_privileged_pids{};
+static std::atomic<bool> g_force_intercepted{false};
 static std::unordered_map<HandleKey, s32, HandleKeyHash> pad_handle_map{};
-static std::unordered_map<s32, GameController*> handle_to_controller_map{};
+static std::unordered_map<s32, PadHandleEntry> handle_to_controller_map{};
+
+static s32 CurrentPadPid() {
+    const auto* proc = Core::TryCurProc();
+    return proc ? proc->pid : 0;
+}
+
+static GameController* FindControllerByHandle(s32 handle) {
+    std::scoped_lock lock{g_pad_mutex};
+    const auto it = handle_to_controller_map.find(handle);
+    return it != handle_to_controller_map.end() ? it->second.controller : nullptr;
+}
 
 int PS4_SYSV_ABI scePadClose(s32 handle) {
     LOG_WARNING(Lib_Pad, "called, handle: {}", handle);
+    std::scoped_lock lock{g_pad_mutex};
     if (handle_to_controller_map.erase(handle) == 0) {
         return ORBIS_PAD_ERROR_INVALID_HANDLE;
     }
-    for (auto& it : pad_handle_map) {
-        if (it.second == handle) {
-            pad_handle_map.erase(it.first);
+    for (auto it = pad_handle_map.begin(); it != pad_handle_map.end(); ++it) {
+        if (it->second == handle) {
+            pad_handle_map.erase(it);
             break;
         }
     }
@@ -64,8 +91,7 @@ int PS4_SYSV_ABI scePadConnectPort() {
 
 int PS4_SYSV_ABI scePadDeviceClassGetExtendedInformation(
     s32 handle, OrbisPadDeviceClassExtendedInformation* pExtInfo) {
-    auto it = handle_to_controller_map.find(handle);
-    if (it == handle_to_controller_map.end()) {
+    if (FindControllerByHandle(handle) == nullptr) {
         return ORBIS_PAD_ERROR_INVALID_HANDLE;
     }
     LOG_ERROR(Lib_Pad, "(STUBBED) called");
@@ -82,9 +108,30 @@ int PS4_SYSV_ABI scePadDeviceClassParseData(s32 handle, const OrbisPadData* pDat
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI scePadDeviceOpen() {
-    LOG_ERROR(Lib_Pad, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI scePadDeviceOpen(u64 deviceId, s32 type, s32 index) {
+    LOG_DEBUG(Lib_Pad, "deviceId={:#x}, type={}, index={}", deviceId, type, index);
+    const s32 pid = CurrentPadPid();
+    if (deviceId < ORBIS_PAD_DEVICE_ID_BASE || deviceId >= ORBIS_PAD_DEVICE_ID_BASE + 4) {
+        return ORBIS_PAD_ERROR_INVALID_ARG;
+    }
+    const size_t slot = static_cast<size_t>(deviceId - ORBIS_PAD_DEVICE_ID_BASE);
+    auto& controllers = *Common::Singleton<GameControllers>::Instance();
+    auto* controller = controllers[slot];
+    std::scoped_lock lock{g_pad_mutex};
+    if (!g_initialized_pids.contains(pid)) {
+        return ORBIS_PAD_ERROR_NOT_INITIALIZED;
+    }
+    for (const auto& [existing_handle, existing_entry] : handle_to_controller_map) {
+        if (existing_entry.pid == pid && existing_entry.controller == controller) {
+            return existing_handle;
+        }
+    }
+    const s32 new_handle = static_cast<s32>(pad_handle_counter++);
+    handle_to_controller_map[new_handle] = {pid, controller};
+    if (controller->user_id != Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID) {
+        pad_handle_map[{controller->user_id, type, index, pid}] = new_handle;
+    }
+    return new_handle;
 }
 
 int PS4_SYSV_ABI scePadDisableVibration() {
@@ -127,18 +174,29 @@ int PS4_SYSV_ABI scePadGetBluetoothAddress() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI scePadGetCapability() {
-    LOG_ERROR(Lib_Pad, "(STUBBED) called");
+int PS4_SYSV_ABI scePadGetCapability(u32 handle, u32* pCapability) {
+    LOG_DEBUG(Lib_Pad, "handle={:#x}", handle);
+    const s32 pid = CurrentPadPid();
+    {
+        std::scoped_lock lock{g_pad_mutex};
+        if (!g_initialized_pids.contains(pid)) {
+            return ORBIS_PAD_ERROR_NOT_INITIALIZED;
+        }
+    }
+    if (pCapability == nullptr) {
+        return ORBIS_PAD_ERROR_INVALID_ARG;
+    }
+    *pCapability = 0;
     return ORBIS_OK;
 }
 
 int PS4_SYSV_ABI scePadGetControllerInformation(s32 handle, OrbisPadControllerInformation* pInfo) {
     LOG_DEBUG(Lib_Pad, "called handle = {}", handle);
-    auto it = handle_to_controller_map.find(handle);
-    if (it == handle_to_controller_map.end()) {
+    auto* controller = FindControllerByHandle(handle);
+    if (controller == nullptr) {
         return ORBIS_PAD_ERROR_INVALID_HANDLE;
     }
-    const Input::State state = it->second->ReadState();
+    const Input::State state = controller->ReadState();
 
     std::memset(pInfo, 0, sizeof(OrbisPadControllerInformation));
     pInfo->touchPadInfo.pixelDensity = 1;
@@ -194,17 +252,22 @@ int PS4_SYSV_ABI scePadGetFeatureReport() {
 
 int PS4_SYSV_ABI scePadGetHandle(Libraries::UserService::OrbisUserServiceUserId userId, s32 type,
                                  s32 index) {
-    if (!g_initialized) {
-        return ORBIS_PAD_ERROR_NOT_INITIALIZED;
+    const s32 pid = CurrentPadPid();
+    s32 pad_handle = ORBIS_PAD_ERROR_NO_HANDLE;
+    {
+        std::scoped_lock lock{g_pad_mutex};
+        if (!g_initialized_pids.contains(pid)) {
+            return ORBIS_PAD_ERROR_NOT_INITIALIZED;
+        }
+        if (userId == -1) {
+            return ORBIS_PAD_ERROR_NO_HANDLE;
+        }
+        auto it = pad_handle_map.find({userId, type, index, pid});
+        if (it == pad_handle_map.end()) {
+            return ORBIS_PAD_ERROR_NO_HANDLE;
+        }
+        pad_handle = it->second;
     }
-    if (userId == -1) {
-        return ORBIS_PAD_ERROR_NO_HANDLE;
-    }
-    auto it = pad_handle_map.find({userId, type, index});
-    if (it == pad_handle_map.end()) {
-        return ORBIS_PAD_ERROR_NO_HANDLE;
-    }
-    s32 pad_handle = it->second;
     LOG_DEBUG(Lib_Pad, "called, userid: {}, out pad handle: {}", userId, pad_handle);
     return pad_handle;
 }
@@ -260,8 +323,9 @@ int PS4_SYSV_ABI scePadGetVersionInfo() {
 }
 
 int PS4_SYSV_ABI scePadInit() {
-    LOG_ERROR(Lib_Pad, "(STUBBED) called");
-    g_initialized = true;
+    LOG_DEBUG(Lib_Pad, "called pid={}", CurrentPadPid());
+    std::scoped_lock lock{g_pad_mutex};
+    g_initialized_pids.insert(CurrentPadPid());
     return ORBIS_OK;
 }
 
@@ -296,7 +360,11 @@ int PS4_SYSV_ABI scePadIsValidHandle() {
 }
 
 int PS4_SYSV_ABI scePadMbusInit() {
-    LOG_ERROR(Lib_Pad, "(STUBBED) called");
+    {
+        std::scoped_lock lock{g_pad_mutex};
+        g_initialized_pids.insert(CurrentPadPid());
+    }
+    Common::Singleton<GameControllers>::Instance()->TryOpenSDLControllers();
     return ORBIS_OK;
 }
 
@@ -307,43 +375,72 @@ int PS4_SYSV_ABI scePadMbusTerm() {
 
 int PS4_SYSV_ABI scePadOpen(Libraries::UserService::OrbisUserServiceUserId userId, s32 type,
                             s32 index, const OrbisPadOpenParam* pParam) {
-    if (!g_initialized) {
-        return ORBIS_PAD_ERROR_NOT_INITIALIZED;
-    }
+    const s32 pid = CurrentPadPid();
     if (userId < 0) {
+        LOG_ERROR(Lib_Pad, "Invalid userId={} for pid={}", userId, pid);
         return ORBIS_DEVICE_SERVICE_ERROR_INVALID_USER;
-    }
-    if (pad_handle_map.find({userId, type, index}) != pad_handle_map.end()) {
-        return ORBIS_PAD_ERROR_ALREADY_OPENED;
     }
     auto& controllers = *Common::Singleton<GameControllers>::Instance();
+    s32 new_handle = 0;
+    s32 controller_slot = -1;
     if (userId == ORBIS_USER_SERVICE_USER_ID_SYSTEM) {
-        if (type == ORBIS_PAD_PORT_TYPE_REMOTE_CONTROL) {
-            s32 new_handle = pad_handle_counter++;
-            pad_handle_map[{userId, type, index}] = new_handle;
-            handle_to_controller_map[new_handle] = controllers[4];
-            LOG_INFO(Lib_Pad, "Opened a TV remote device, out handle: {}", new_handle);
-            return new_handle;
+        if (type != ORBIS_PAD_PORT_TYPE_REMOTE_CONTROL) {
+            LOG_ERROR(Lib_Pad, "Invalid port type={} for system user pid={}", type, pid);
+            return ORBIS_DEVICE_SERVICE_ERROR_INVALID_USER;
         }
-        return ORBIS_DEVICE_SERVICE_ERROR_INVALID_USER;
+        std::scoped_lock lock{g_pad_mutex};
+        if (!g_initialized_pids.contains(pid)) {
+            return ORBIS_PAD_ERROR_NOT_INITIALIZED;
+        }
+        if (pad_handle_map.find({userId, type, index, pid}) != pad_handle_map.end()) {
+            return ORBIS_PAD_ERROR_ALREADY_OPENED;
+        }
+        new_handle = static_cast<s32>(pad_handle_counter++);
+        pad_handle_map[{userId, type, index, pid}] = new_handle;
+        handle_to_controller_map[new_handle] = {pid, controllers[4]};
+        LOG_INFO(Lib_Pad, "Opened a TV remote device, out handle: {}", new_handle);
+        return new_handle;
     }
     if (type == ORBIS_PAD_PORT_TYPE_REMOTE_CONTROL) {
         return ORBIS_PAD_ERROR_INVALID_ARG;
     }
     auto u = UserManagement.GetUserByID(userId);
-    if (!u) {
+    if (u) {
+        controller_slot = u->player_index - 1;
+    } else {
+        for (s32 i = 0; i < 4; ++i) {
+            if (controllers[i] != nullptr && controllers[i]->user_id == userId) {
+                controller_slot = i;
+                break;
+            }
+        }
+    }
+    if (controller_slot < 0) {
+        LOG_ERROR(Lib_Pad, "User not logged in: userId={:#x}, pid={}", userId, pid);
         return ORBIS_DEVICE_SERVICE_ERROR_USER_NOT_LOGIN;
     }
-    s32 new_handle = pad_handle_counter++;
-    pad_handle_map[{userId, type, index}] = new_handle;
-
-    handle_to_controller_map[new_handle] =
-        controllers[type == (EmulatorSettings.IsUsingSpecialPad() ? 2 : 0)
-                        ? UserManagement.GetUserByID(userId)->player_index - 1
-                        : 4];
-    LOG_INFO(Lib_Pad,
-             "called user_id = {}, type = {}, index = {}, player index = {}, out handle = {}",
-             userId, type, index, u->player_index, new_handle);
+    {
+        std::scoped_lock lock{g_pad_mutex};
+        if (!g_initialized_pids.contains(pid)) {
+            LOG_ERROR(Lib_Pad, "Pad not initialized for pid={}", pid);
+            return ORBIS_PAD_ERROR_NOT_INITIALIZED;
+        }
+        if (pad_handle_map.find({userId, type, index, pid}) != pad_handle_map.end()) {
+            LOG_ERROR(Lib_Pad, "Already opened userId={:#x}, type={}, index={}, pid={}", userId,
+                      type, index, pid);
+            return ORBIS_PAD_ERROR_ALREADY_OPENED;
+        }
+        new_handle = static_cast<s32>(pad_handle_counter++);
+        pad_handle_map[{userId, type, index, pid}] = new_handle;
+        handle_to_controller_map[new_handle] = {
+            pid,
+            controllers[type == (EmulatorSettings.IsUsingSpecialPad() ? 2 : 0) ? controller_slot
+                                                                               : 4]};
+    }
+    LOG_INFO(
+        Lib_Pad,
+        "called pid = {}, user_id = {}, type = {}, index = {}, player index = {}, out handle = {}",
+        pid, userId, type, index, controller_slot + 1, new_handle);
     scePadResetLightBar(new_handle);
     scePadResetOrientation(new_handle);
     return new_handle;
@@ -373,11 +470,29 @@ int ProcessStates(OrbisPadData* pData, const Input::State* states, s32 num) {
         return 1;
     }
 
-    const bool gamepad_input_intercepted = ImGui::Core::IsGamepadInputCaptured();
+    const auto* proc = Core::TryCurProc();
+    const s32 controller_focus = Libraries::Kernel::GetControllerFocusAppId();
+    bool proc_privileged = false;
+    if (proc != nullptr) {
+        std::scoped_lock lock{g_pad_mutex};
+        proc_privileged = g_privileged_pids.contains(proc->pid);
+    }
+    const bool impose_overlaid = Libraries::SystemService::IsImposeScreenOverlaid();
+    const bool unfocused_controller = controller_focus != 0 && proc != nullptr &&
+                                      proc->app_id != controller_focus &&
+                                      !(impose_overlaid && proc_privileged);
+    const bool gamepad_input_intercepted =
+        ImGui::Core::IsGamepadInputCaptured() ||
+        (!proc_privileged &&
+         (g_force_intercepted.load(std::memory_order_relaxed) || impose_overlaid)) ||
+        unfocused_controller;
     for (int i = 0; i < num; i++) {
         pData[i] = {};
         if (gamepad_input_intercepted) {
             pData[i].buttons = OrbisPadButtonDataOffset::Intercepted;
+            if (proc_privileged && !ImGui::Core::IsGamepadInputCaptured()) {
+                pData[i].buttons |= (states[i].buttonsState & OrbisPadButtonDataOffset::PS);
+            }
             pData[i].leftStick = {128, 128};
             pData[i].rightStick = {128, 128};
             pData[i].orientation = {0.0f, 0.0f, 0.0f, 1.0f};
@@ -434,13 +549,12 @@ int PS4_SYSV_ABI scePadRead(s32 handle, OrbisPadData* pData, s32 num) {
     if (pData == nullptr || num < 1 || num > ORBIS_PAD_MAX_DATA_NUM) {
         return ORBIS_PAD_ERROR_INVALID_ARG;
     }
-    auto it = handle_to_controller_map.find(handle);
-    if (it == handle_to_controller_map.end()) {
+    auto* controller = FindControllerByHandle(handle);
+    if (controller == nullptr) {
         return ORBIS_PAD_ERROR_INVALID_HANDLE;
     }
-    auto& controller = *it->second;
     std::array<Input::State, ORBIS_PAD_MAX_DATA_NUM> states;
-    const int ret_num = controller.ReadStates(states.data(), num);
+    const int ret_num = controller->ReadStates(states.data(), num);
     return ProcessStates(pData, states.data(), ret_num);
 }
 
@@ -479,11 +593,11 @@ int PS4_SYSV_ABI scePadReadStateExt(s32 handle, OrbisPadData* pData) {
 
 int PS4_SYSV_ABI scePadResetLightBar(s32 handle) {
     LOG_DEBUG(Lib_Pad, "called, handle: {}", handle);
-    auto it = handle_to_controller_map.find(handle);
-    if (it == handle_to_controller_map.end()) {
+    auto* controller_ptr = FindControllerByHandle(handle);
+    if (controller_ptr == nullptr) {
         return ORBIS_PAD_ERROR_INVALID_HANDLE;
     }
-    auto& controller = *it->second;
+    auto& controller = *controller_ptr;
     auto u = UserManagement.GetUserByPlayerIndex(controller.user_id);
     s32 colour_index = u ? u->user_color - 1 : 0;
     Input::Colour colour{255, 0, 0};
@@ -510,12 +624,11 @@ int PS4_SYSV_ABI scePadResetLightBarAllByPortType() {
 int PS4_SYSV_ABI scePadResetOrientation(s32 handle) {
     LOG_INFO(Lib_Pad, "scePadResetOrientation called handle = {}", handle);
 
-    auto it = handle_to_controller_map.find(handle);
-    if (it == handle_to_controller_map.end()) {
+    auto* controller = FindControllerByHandle(handle);
+    if (controller == nullptr) {
         return ORBIS_PAD_ERROR_INVALID_HANDLE;
     }
-    auto& controller = *it->second;
-    controller.ResetOrientation();
+    controller->ResetOrientation();
 
     return ORBIS_OK;
 }
@@ -560,17 +673,24 @@ int PS4_SYSV_ABI scePadSetFeatureReport() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI scePadSetForceIntercepted() {
-    LOG_ERROR(Lib_Pad, "(STUBBED) called");
+int PS4_SYSV_ABI scePadSetForceIntercepted(bool intercepted) {
+    const s32 pid = CurrentPadPid();
+    {
+        std::scoped_lock lock{g_pad_mutex};
+        if (!g_initialized_pids.contains(pid)) {
+            return ORBIS_PAD_ERROR_NOT_INITIALIZED;
+        }
+    }
+    g_force_intercepted.store(intercepted, std::memory_order_relaxed);
+    LOG_INFO(Lib_Pad, "called pid={}, intercepted={}", pid, intercepted);
     return ORBIS_OK;
 }
 
 int PS4_SYSV_ABI scePadSetLightBar(s32 handle, const OrbisPadLightBarParam* pParam) {
-    auto it = handle_to_controller_map.find(handle);
-    if (it == handle_to_controller_map.end()) {
+    auto* controller = FindControllerByHandle(handle);
+    if (controller == nullptr) {
         return ORBIS_PAD_ERROR_INVALID_HANDLE;
     }
-    auto& controller = *it->second;
     if (pParam != nullptr) {
         LOG_DEBUG(Lib_Pad, "called handle = {} rgb = {} {} {}", handle, pParam->r, pParam->g,
                   pParam->b);
@@ -580,8 +700,7 @@ int PS4_SYSV_ABI scePadSetLightBar(s32 handle, const OrbisPadLightBarParam* pPar
             return ORBIS_PAD_ERROR_INVALID_LIGHTBAR_SETTING;
         }
 
-        auto& controllers = *Common::Singleton<GameControllers>::Instance();
-        controller.SetLightBarRGB(pParam->r, pParam->g, pParam->b);
+        controller->SetLightBarRGB(pParam->r, pParam->g, pParam->b);
         return ORBIS_OK;
     }
     return ORBIS_PAD_ERROR_INVALID_ARG;
@@ -599,12 +718,11 @@ int PS4_SYSV_ABI scePadSetLightBarBlinking() {
 
 int PS4_SYSV_ABI scePadSetLightBarForTracker(s32 handle, const OrbisPadLightBarParam* pParam) {
     LOG_INFO(Lib_Pad, "called, r: {} g: {} b: {}", pParam->r, pParam->g, pParam->b);
-    auto it = handle_to_controller_map.find(handle);
-    if (it == handle_to_controller_map.end()) {
+    auto* controller = FindControllerByHandle(handle);
+    if (controller == nullptr) {
         return ORBIS_PAD_ERROR_INVALID_HANDLE;
     }
-    auto& controller = *it->second;
-    controller.SetLightBarRGB(pParam->r, pParam->g, pParam->b);
+    controller->SetLightBarRGB(pParam->r, pParam->g, pParam->b);
     return ORBIS_OK;
 }
 
@@ -625,8 +743,18 @@ int PS4_SYSV_ABI scePadSetProcessFocus() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI scePadSetProcessPrivilege() {
-    LOG_ERROR(Lib_Pad, "(STUBBED) called");
+int PS4_SYSV_ABI scePadSetProcessPrivilege(bool privilege) {
+    const s32 pid = CurrentPadPid();
+    std::scoped_lock lock{g_pad_mutex};
+    if (!g_initialized_pids.contains(pid)) {
+        return ORBIS_PAD_ERROR_NOT_INITIALIZED;
+    }
+    if (privilege) {
+        g_privileged_pids.insert(pid);
+    } else {
+        g_privileged_pids.erase(pid);
+    }
+    LOG_INFO(Lib_Pad, "called pid={}, privilege={}", pid, privilege);
     return ORBIS_OK;
 }
 
@@ -651,15 +779,14 @@ int PS4_SYSV_ABI scePadSetUserColor() {
 }
 
 int PS4_SYSV_ABI scePadSetVibration(s32 handle, const OrbisPadVibrationParam* pParam) {
-    auto it = handle_to_controller_map.find(handle);
-    if (it == handle_to_controller_map.end()) {
+    auto* controller = FindControllerByHandle(handle);
+    if (controller == nullptr) {
         return ORBIS_PAD_ERROR_INVALID_HANDLE;
     }
-    auto& controller = *it->second;
     if (pParam != nullptr) {
         LOG_DEBUG(Lib_Pad, "scePadSetVibration called handle = {} data = {} , {}", handle,
                   pParam->smallMotor, pParam->largeMotor);
-        controller.SetVibration(pParam->smallMotor, pParam->largeMotor);
+        controller->SetVibration(pParam->smallMotor, pParam->largeMotor);
         return ORBIS_OK;
     }
     return ORBIS_PAD_ERROR_INVALID_ARG;
@@ -745,9 +872,18 @@ int PS4_SYSV_ABI Func_EF103E845B6F0420() {
     return ORBIS_OK;
 }
 
+void CleanupProcessPad(s32 pid) {
+    std::scoped_lock lock{g_pad_mutex};
+    g_initialized_pids.erase(pid);
+    g_privileged_pids.erase(pid);
+    std::erase_if(handle_to_controller_map, [pid](const auto& kv) { return kv.second.pid == pid; });
+    std::erase_if(pad_handle_map, [pid](const auto& kv) { return kv.first.pid == pid; });
+}
+
 void RegisterLib(HleModuleDefinition& module) {
-    module.AddLibrary("libScePad", 1, "libScePad");
-    Common::Singleton<GameControllers>::Instance()->TryOpenSDLControllers();
+    static std::once_flag controllers_once;
+    std::call_once(controllers_once,
+                   [] { Common::Singleton<GameControllers>::Instance()->TryOpenSDLControllers(); });
 
     auto& lib = module.AddLibrary("libScePad", 1, "libScePad");
     lib.Export<&scePadClose>("6ncge5+l5Qs");

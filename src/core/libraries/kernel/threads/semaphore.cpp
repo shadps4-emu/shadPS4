@@ -10,7 +10,8 @@
 #include "core/libraries/kernel/sync/semaphore.h"
 
 #include "common/logging/log.h"
-#include "common/slot_vector.h"
+#include "core/kernel/dynlib.h"
+#include "core/libraries/kernel/ipc.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/posix_error.h"
@@ -96,7 +97,7 @@ static s32 PthreadSemWait(PthreadSem* sem, const OrbisKernelTimespec* abstime, u
             // the predicate and publishing the waiter are serialized with sem_post.
             curthread->CancelPoint() = true;
             curthread->ClearWake();
-            if (curthread->ShouldCancel()) {
+            if (curthread->ShouldCancel() || IsCurrentProcessTerminating()) {
                 curthread->CancelPoint() = false;
                 cancel_before_wait = true;
             } else {
@@ -165,6 +166,9 @@ public:
         if (!can_block) {
             return ORBIS_KERNEL_ERROR_EBUSY;
         }
+        if (IsCurrentProcessTerminating()) {
+            return ORBIS_KERNEL_ERROR_ECANCELED;
+        }
 
         if (timeout && *timeout == 0) {
             return ORBIS_KERNEL_ERROR_ETIMEDOUT;
@@ -228,6 +232,20 @@ public:
         wait_list.clear();
     }
 
+    void CancelWaitersByPid(s32 pid) {
+        std::scoped_lock lk{mutex};
+        for (auto it = wait_list.begin(); it != wait_list.end();) {
+            WaitingThread* waiter = *it;
+            if (waiter->owner_pid == pid) {
+                waiter->was_canceled = true;
+                waiter->sem.release();
+                it = wait_list.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
 public:
     struct WaitingThread {
         BinarySemaphore sem;
@@ -237,6 +255,7 @@ public:
         bool was_signaled{};
         bool was_deleted{};
         bool was_canceled{};
+        s32 owner_pid{};
 
         explicit WaitingThread(s32 need_count, bool is_fifo)
             : sem{0}, priority{0}, need_count{need_count} {
@@ -246,6 +265,8 @@ public:
             }
 
             thr_name = g_curthread->GetName();
+            const auto* cur_proc = Core::TryCurProc();
+            owner_pid = cur_proc ? cur_proc->pid : 0;
         }
 
         [[nodiscard]] s32 GetResult() const {
@@ -265,12 +286,18 @@ public:
             lk.unlock();
             if (!timeout) {
                 // Wait indefinitely until we are woken up.
-                sem.acquire();
+                {
+                    ScopedSafeSuspend safe_suspend;
+                    sem.acquire();
+                }
                 lk.lock();
             } else {
                 // Wait until timeout runs out, recording how much remaining time there was.
                 const auto start = std::chrono::high_resolution_clock::now();
-                sem.try_acquire_for(std::chrono::microseconds(*timeout));
+                {
+                    ScopedSafeSuspend safe_suspend;
+                    sem.try_acquire_for(std::chrono::microseconds(*timeout));
+                }
                 const auto end = std::chrono::high_resolution_clock::now();
                 const auto time =
                     std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
@@ -310,107 +337,95 @@ public:
     bool is_fifo;
 };
 
-static constexpr u32 MAX_ORBIS_SEMAPHORES = std::numeric_limits<u16>::max();
+constexpr u32 ORBIS_KERNEL_SEMA_ATTR_OPEN = 0x100;
 
-using OrbisKernelSema = Common::SlotId;
+using OrbisKernelSema = u64;
 
-struct OrbisSemEntry {
-    std::shared_mutex mtx;
-    std::unique_ptr<OrbisSem> sem;
-
-    OrbisSemEntry(std::unique_ptr<OrbisSem> sem_) : sem{std::move(sem_)} {}
-};
-
-static Common::SlotVector<OrbisSemEntry> orbis_sems;
-static std::mutex orbis_sems_mtx;
-
-static OrbisSemEntry* LookupOrbisSem(OrbisKernelSema sem) {
-    std::unique_lock lock(orbis_sems_mtx);
-    if (!orbis_sems.IsAllocated(sem)) {
-        return nullptr;
-    }
-    OrbisSemEntry* entry = &orbis_sems[sem];
-    entry->mtx.lock_shared();
-    if (entry->sem == nullptr) {
-        entry->mtx.unlock_shared();
-        return nullptr;
-    }
-    return entry;
-}
+static NamedKernelRegistry<OrbisSem> g_orbis_sems{0x2001};
 
 s32 PS4_SYSV_ABI sceKernelCreateSema(OrbisKernelSema* sem, const char* pName, u32 attr,
                                      s32 initCount, s32 maxCount, const void* pOptParam) {
-    if (!pName || attr > 2 || initCount < 0 || maxCount <= 0 || initCount > maxCount) {
+    if (!sem || !pName || pOptParam != nullptr || (attr & ~0x103u) != 0 || (attr & 0x3u) > 2 ||
+        initCount < 0 || maxCount <= 0 || initCount > maxCount) {
         LOG_ERROR(Lib_Kernel, "Semaphore creation parameters are invalid!");
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
-
-    {
-        std::unique_lock lock(orbis_sems_mtx);
-        *sem = orbis_sems.Insert(std::make_unique<OrbisSem>(initCount, maxCount, pName, attr == 1));
+    if (std::strlen(pName) >= 32) {
+        return ORBIS_KERNEL_ERROR_ENAMETOOLONG;
     }
-
+    auto obj = std::make_shared<OrbisSem>(initCount, maxCount, pName, (attr & 0x3u) == 1);
+    const auto* cur_proc = Core::TryCurProc();
+    *sem = g_orbis_sems.Create(pName, (attr & ORBIS_KERNEL_SEMA_ATTR_OPEN) != 0, obj,
+                               cur_proc ? cur_proc->pid : 0);
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceKernelWaitSema(OrbisKernelSema sem, s32 needCount, u32* pTimeout) {
-    auto orbis_sem = LookupOrbisSem(sem);
-    if (orbis_sem == nullptr) {
+s32 PS4_SYSV_ABI sceKernelOpenSema(OrbisKernelSema* sem, const char* pName) {
+    if (!sem || !pName) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+    if (std::strlen(pName) >= 32) {
+        return ORBIS_KERNEL_ERROR_ENAMETOOLONG;
+    }
+    const auto* cur_proc = Core::TryCurProc();
+    const u64 handle = g_orbis_sems.Open(pName, cur_proc ? cur_proc->pid : 0);
+    if (handle == 0) {
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
-    const auto result = orbis_sem->sem->Wait(true, needCount, pTimeout);
-    orbis_sem->mtx.unlock_shared();
+    *sem = handle;
+    return ORBIS_OK;
+}
+
+s32 PS4_SYSV_ABI sceKernelCloseSema(OrbisKernelSema sem) {
+    return g_orbis_sems.Close(sem) ? ORBIS_OK : ORBIS_KERNEL_ERROR_ESRCH;
+}
+
+s32 PS4_SYSV_ABI sceKernelWaitSema(OrbisKernelSema sem, s32 needCount, u32* pTimeout) {
+    auto obj = g_orbis_sems.Get(sem);
+    if (!obj) {
+        return ORBIS_KERNEL_ERROR_ESRCH;
+    }
+    const s32 result = obj->Wait(true, needCount, pTimeout);
+    if (IsCurrentProcessTerminating()) {
+        obj.reset();
+        PthreadTestCancel();
+    }
     return result;
 }
 
 s32 PS4_SYSV_ABI sceKernelSignalSema(OrbisKernelSema sem, s32 signalCount) {
-    auto orbis_sem = LookupOrbisSem(sem);
-    if (orbis_sem == nullptr) {
+    auto obj = g_orbis_sems.Get(sem);
+    if (!obj) {
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
-    const auto result = orbis_sem->sem->Signal(signalCount);
-    orbis_sem->mtx.unlock_shared();
-    return result ? ORBIS_OK : ORBIS_KERNEL_ERROR_EINVAL;
+    if (!obj->Signal(signalCount)) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+    return ORBIS_OK;
 }
 
 s32 PS4_SYSV_ABI sceKernelPollSema(OrbisKernelSema sem, s32 needCount) {
-    auto orbis_sem = LookupOrbisSem(sem);
-    if (orbis_sem == nullptr) {
+    auto obj = g_orbis_sems.Get(sem);
+    if (!obj) {
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
-    const auto result = orbis_sem->sem->Wait(false, needCount, nullptr);
-    orbis_sem->mtx.unlock_shared();
-    return result;
+    return obj->Wait(false, needCount, nullptr);
 }
 
 s32 PS4_SYSV_ABI sceKernelCancelSema(OrbisKernelSema sem, s32 setCount, s32* pNumWaitThreads) {
-    auto orbis_sem = LookupOrbisSem(sem);
-    if (orbis_sem == nullptr) {
+    auto obj = g_orbis_sems.Get(sem);
+    if (!obj) {
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
-    const auto result = orbis_sem->sem->Cancel(setCount, pNumWaitThreads);
-    orbis_sem->mtx.unlock_shared();
-    return result;
+    return obj->Cancel(setCount, pNumWaitThreads);
 }
 
 s32 PS4_SYSV_ABI sceKernelDeleteSema(OrbisKernelSema sem) {
-    auto orbis_sem = LookupOrbisSem(sem);
-    if (orbis_sem == nullptr) {
+    auto obj = g_orbis_sems.Delete(sem);
+    if (!obj) {
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
-
-    orbis_sem->sem->Delete();
-    orbis_sem->mtx.unlock_shared();
-
-    std::unique_lock lock(orbis_sems_mtx);
-    if (orbis_sems.IsAllocated(sem)) {
-        {
-            std::unique_lock sem_lock(orbis_sems[sem].mtx);
-            orbis_sems[sem].sem.reset();
-        }
-        orbis_sems.Erase(sem);
-    }
-
+    obj->Delete();
     return ORBIS_OK;
 }
 
@@ -584,19 +599,29 @@ s32 PS4_SYSV_ABI scePthreadSemGetvalue(PthreadSem** sem, s32* sval) {
     return ORBIS_OK;
 }
 
-void RegisterSemaphore(HleModuleDefinition& module) {
-    module.AddLibrary("libkernel", 1, "libkernel");
-    module.AddLibrary("libScePosix", 1, "libkernel");
-    orbis_sems.ResizeDestructive(MAX_ORBIS_SEMAPHORES);
+void WakeProcessSemaphores(s32 pid) {
+    g_orbis_sems.ForEachObject([pid](OrbisSem& sem) { sem.CancelWaitersByPid(pid); });
+}
 
+void CleanupProcessSemaphores(s32 pid) {
+    WakeProcessSemaphores(pid);
+    g_orbis_sems.EraseByPid(pid);
+}
+
+void RegisterSemaphore(HleModuleDefinition& module) {
     // Orbis
     auto& lib = module.AddLibrary("libkernel", 1, "libkernel");
     lib.Export<&sceKernelCreateSema>("188x57JYp0g");
+    lib.Export<&sceKernelOpenSema>("MwhHNKdBXq8");
+    lib.Export<&sceKernelCloseSema>("HBkUky2PZPA");
     lib.Export<&sceKernelWaitSema>("Zxa0VhQVTsk");
     lib.Export<&sceKernelSignalSema>("4czppHBiriw");
     lib.Export<&sceKernelPollSema>("12wOHk8ywb0");
     lib.Export<&sceKernelCancelSema>("4DM06U2BNEY");
     lib.Export<&sceKernelDeleteSema>("R1Jvn8bSCW8");
+
+    auto& lib_psmkit = module.AddLibrary("libkernel_psmkit", 1, "libkernel");
+    lib_psmkit.Export<&sceKernelOpenSema>("MwhHNKdBXq8");
 
     // Posix
     lib.Export<&posix_sem_init>("pDuPEf3m4fI");

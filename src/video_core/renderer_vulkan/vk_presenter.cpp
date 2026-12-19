@@ -478,6 +478,15 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
         free_queue.push(&frame);
     }
 
+    const u32 num_overlay_images = std::max<u32>(num_images, 2);
+    overlay_frames.resize(num_overlay_images);
+    overlay_present_ticks.assign(num_overlay_images, 0);
+    for (u32 i = 0; i < num_overlay_images; i++) {
+        Frame& frame = overlay_frames[i];
+        frame.id = i;
+        overlay_free_queue.push(&frame);
+    }
+
     fsr_settings.enable = EmulatorSettings.IsFsrEnabled();
     fsr_settings.use_rcas = EmulatorSettings.IsRcasEnabled();
     fsr_settings.rcas_attenuation =
@@ -507,9 +516,21 @@ Presenter::~Presenter() {
 
     const vk::Device device = instance.GetDevice();
     for (auto& frame : present_frames) {
-        vmaDestroyImage(instance.GetAllocator(), frame.image, frame.allocation);
-        device.destroyImageView(frame.image_view);
+        if (frame.image) {
+            vmaDestroyImage(instance.GetAllocator(), frame.image, frame.allocation);
+        }
+        if (frame.image_view) {
+            device.destroyImageView(frame.image_view);
+        }
         device.destroyFence(frame.present_done);
+    }
+    for (auto& frame : overlay_frames) {
+        if (frame.image) {
+            vmaDestroyImage(instance.GetAllocator(), frame.image, frame.allocation);
+        }
+        if (frame.image_view) {
+            device.destroyImageView(frame.image_view);
+        }
     }
 }
 
@@ -658,12 +679,85 @@ static vk::Format GetFrameViewFormat(const Libraries::VideoOut::PixelFormat form
 }
 
 Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& attribute,
-                               VAddr cpu_address) {
+                               VAddr cpu_address, bool preserve_alpha) {
+    return PrepareFrameInto(GetRenderFrame(), attribute, cpu_address, preserve_alpha);
+}
+
+Frame* Presenter::PrepareOverlayFrame(const Libraries::VideoOut::BufferAttributeGroup& attribute,
+                                      VAddr cpu_address) {
+    return PrepareFrameInto(GetOverlayFrame(), attribute, cpu_address, true);
+}
+
+void Presenter::SetOverlayFrame(Frame* frame) {
+    if (active_overlay_frame != nullptr && active_overlay_frame != frame) {
+        ReturnOverlayFrame(active_overlay_frame);
+    }
+    active_overlay_frame = frame;
+    overlay_image_shader_read = false;
+}
+
+void Presenter::ClearOverlayFrame() {
+    if (active_overlay_frame != nullptr) {
+        ReturnOverlayFrame(active_overlay_frame);
+        active_overlay_frame = nullptr;
+        overlay_image_shader_read = false;
+    }
+}
+
+void Presenter::DiscardFrame(Frame* frame) {
+    if (frame == nullptr) {
+        return;
+    }
+    if (IsOverlayFrame(frame)) {
+        ReturnOverlayFrame(frame);
+        return;
+    }
+    std::scoped_lock fl{free_mutex};
+    free_queue.push(frame);
+    free_cv.notify_one();
+}
+
+bool Presenter::IsOverlayFrame(const Frame* frame) const {
+    return !overlay_frames.empty() && frame >= overlay_frames.data() &&
+           frame < overlay_frames.data() + overlay_frames.size();
+}
+
+void Presenter::ReturnOverlayFrame(Frame* frame) {
+    if (frame == nullptr) {
+        return;
+    }
+    std::scoped_lock fl{overlay_free_mutex};
+    overlay_free_queue.push(frame);
+    overlay_free_cv.notify_one();
+}
+
+Frame* Presenter::GetOverlayFrame() {
+    Frame* frame = nullptr;
+    u64 wait_tick = 0;
+    {
+        std::unique_lock lock{overlay_free_mutex};
+        overlay_free_cv.wait(lock, [this] { return !overlay_free_queue.empty(); });
+        frame = overlay_free_queue.front();
+        overlay_free_queue.pop();
+        wait_tick = overlay_present_ticks[frame->id];
+        overlay_present_ticks[frame->id] = 0;
+    }
+    if (wait_tick != 0) {
+        present_scheduler.GetWorkSemaphore()->Wait(wait_tick);
+    }
+    if (frame->width != expected_frame_width || frame->height != expected_frame_height ||
+        frame->is_hdr != swapchain.GetHDR()) {
+        RecreateFrame(frame, expected_frame_width, expected_frame_height);
+    }
+    return frame;
+}
+
+Frame* Presenter::PrepareFrameInto(Frame* frame,
+                                   const Libraries::VideoOut::BufferAttributeGroup& attribute,
+                                   VAddr cpu_address, bool preserve_alpha) {
     auto desc = VideoCore::TextureCache::ImageDesc{attribute, cpu_address};
     const auto image_id = texture_cache.FindImage(desc);
     texture_cache.UpdateImage(image_id);
-
-    Frame* frame = GetRenderFrame();
 
     const auto frame_subresources = vk::ImageSubresourceRange{
         .aspectMask = vk::ImageAspectFlagBits::eColor,
@@ -693,15 +787,18 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
 
     VideoCore::ImageViewInfo view_info{};
     view_info.format = GetFrameViewFormat(attribute.attrib.pixel_format);
-    // Exclude alpha from output frame to avoid blending with UI.
-    view_info.mapping.a = AmdGpu::CompSwizzle::One;
+    view_info.mapping.a = preserve_alpha ? AmdGpu::CompSwizzle::Alpha : AmdGpu::CompSwizzle::One;
 
     auto& image = texture_cache.GetImage(image_id);
     auto image_view = *image.FindView(view_info).image_view;
     const vk::Extent2D image_size = {image.info.size.width, image.info.size.height};
-    expected_ratio = static_cast<float>(image_size.width) / static_cast<float>(image_size.height);
+    if (!preserve_alpha) {
+        expected_ratio =
+            static_cast<float>(image_size.width) / static_cast<float>(image_size.height);
+    }
 
-    const u32 capture_game_only_count = VideoCore::ConsumeGameOnlyScreenshotRequests();
+    const u32 capture_game_only_count =
+        preserve_alpha ? 0U : VideoCore::ConsumeGameOnlyScreenshotRequests();
     std::optional<ScreenshotReadback> pending_screenshot;
 
     // Capture the guest output before any host-side scaling (FSR/PP) is applied.
@@ -734,8 +831,10 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
                     vk::PipelineStageFlagBits2::eFragmentShader, vk::AccessFlagBits2::eShaderRead);
     runtime.FlushBarriers();
 
-    image_view = fsr_pass.Render(cmdbuf, image_view, image_size, {frame->width, frame->height},
-                                 fsr_settings, frame->is_hdr);
+    if (!preserve_alpha) {
+        image_view = fsr_pass.Render(cmdbuf, image_view, image_size, {frame->width, frame->height},
+                                     fsr_settings, frame->is_hdr);
+    }
 
     // Vulkan has no sRGB variant of the 10-bit format, so an A2R10G10B10Srgb buffer reaches
     // the post process pass still sRGB encoded and has to be decoded there instead.
@@ -743,8 +842,10 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
         attribute.attrib.pixel_format == Libraries::VideoOut::PixelFormat::A2R10G10B10Srgb;
     pp_pass.Render(cmdbuf, image_view, image_size, *frame, pp_settings);
 
-    DebugState.game_resolution = {image_size.width, image_size.height};
-    DebugState.output_resolution = {frame->width, frame->height};
+    if (!preserve_alpha) {
+        DebugState.game_resolution = {image_size.width, image_size.height};
+        DebugState.output_resolution = {frame->width, frame->height};
+    }
 
     if (pending_screenshot) {
         draw_scheduler.DeferPriorityOperation(
@@ -883,6 +984,7 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
         });
     }
 
+    const bool transition_overlay = active_overlay_frame != nullptr && !overlay_image_shader_read;
     {
         auto* profiler_ctx = instance.GetProfilerContext();
         TracyVkNamedZoneC(profiler_ctx, renderer_gpu_zone, cmdbuf, "Host frame",
@@ -931,6 +1033,29 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
                                    vk::PipelineStageFlagBits::eFragmentShader,
                                {}, {}, {}, pre_barriers);
 
+        if (transition_overlay) {
+            const vk::ImageMemoryBarrier overlay_barrier{
+                .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+                .dstAccessMask = vk::AccessFlagBits::eShaderRead,
+                .oldLayout = vk::ImageLayout::eGeneral,
+                .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image = active_overlay_frame->image,
+                .subresourceRange{
+                    .aspectMask = vk::ImageAspectFlagBits::eColor,
+                    .baseMipLevel = 0,
+                    .levelCount = 1,
+                    .baseArrayLayer = 0,
+                    .layerCount = VK_REMAINING_ARRAY_LAYERS,
+                },
+            };
+            cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eColorAttachmentOutput,
+                                   vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {},
+                                   overlay_barrier);
+            overlay_image_shader_read = true;
+        }
+
         { // Draw the game
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{0.0f});
             ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
@@ -974,6 +1099,19 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
 
                 ImGui::SetCursorPos(ImGui::GetCursorStartPos() + offset);
                 ImGui::Image(game_texture, size);
+
+                if (active_overlay_frame != nullptr &&
+                    !Libraries::SystemService::IsSplashVisible()) {
+                    const auto overlay_rect =
+                        FitImage(active_overlay_frame->width, active_overlay_frame->height,
+                                 static_cast<s32>(contentArea.x), static_cast<s32>(contentArea.y));
+                    ImGui::SetCursorPos(ImGui::GetCursorStartPos() +
+                                        ImVec2{static_cast<float>(overlay_rect.offset.x),
+                                               static_cast<float>(overlay_rect.offset.y)});
+                    ImGui::Image(active_overlay_frame->imgui_texture,
+                                 ImVec2{static_cast<float>(overlay_rect.extent.width),
+                                        static_cast<float>(overlay_rect.extent.height)});
+                }
 
                 if (EmulatorSettings.IsNullGPU()) {
                     Core::Devtools::Layer::DrawNullGpuNotice();
@@ -1063,9 +1201,17 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
     SubmitInfo info{};
     info.AddWait(swapchain.GetImageAcquiredSemaphore());
     info.AddWait(frame->ready_semaphore, frame->ready_tick);
+    if (transition_overlay) {
+        info.AddWait(active_overlay_frame->ready_semaphore, active_overlay_frame->ready_tick);
+    }
     info.AddSignal(swapchain.GetPresentReadySemaphore());
     info.AddSignal(frame->present_done);
+    const u64 present_submit_tick = scheduler.CurrentTick();
     scheduler.Flush(info);
+    if (active_overlay_frame != nullptr) {
+        std::scoped_lock lk{overlay_free_mutex};
+        overlay_present_ticks[active_overlay_frame->id] = present_submit_tick;
+    }
 
     // Present to swapchain.
     {

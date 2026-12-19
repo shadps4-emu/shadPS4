@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <shared_mutex>
 #include <unordered_set>
 #include <vector>
 #include <Zydis/Zydis.h>
@@ -1082,7 +1083,7 @@ struct PatchModule {
         : start(module_ptr), end(module_ptr + module_size), patch_gen(module_size, module_ptr),
           trampoline_gen(trampoline_size, trampoline_ptr) {}
 };
-static std::mutex modules_mutex;
+static std::shared_mutex modules_mutex;
 static std::map<u64, std::shared_ptr<PatchModule>> modules;
 
 static bool HandleTrampolineError(PatchModule* module, const Xbyak::Error& error) {
@@ -1098,7 +1099,7 @@ static bool HandleTrampolineError(PatchModule* module, const Xbyak::Error& error
 }
 
 static std::shared_ptr<PatchModule> GetModule(const void* ptr) {
-    std::scoped_lock lock{modules_mutex};
+    std::shared_lock lock{modules_mutex};
     auto upper_bound = modules.upper_bound(reinterpret_cast<u64>(ptr));
     if (upper_bound == modules.begin()) {
         return nullptr;
@@ -1524,7 +1525,7 @@ static bool TryPatchJit(void* code_address) {
     }
 
     // Return early if already patched, in case multiple threads signaled at the same time.
-    if (std::ranges::find(module->patched, code) != module->patched.end()) {
+    if (module->patched.contains(code)) {
         return true;
     }
 
@@ -2286,6 +2287,46 @@ static void LogRdtscPatchSummary(u64 segment_addr, const RdtscPatchStats& stats)
              stats.skipped);
 }
 
+static bool HasStaticPatchCandidate(uintptr_t function_start, uintptr_t function_end,
+                                    bool rdtsc_only) {
+    const auto* bytes = reinterpret_cast<const u8*>(function_start);
+    const size_t size = function_end - function_start;
+    for (size_t i = 0; i < size; ++i) {
+        const u8 b = bytes[i];
+        if (b == 0x0F && i + 1 < size) {
+            const u8 next = bytes[i + 1];
+            if (next == 0x31 || (next == 0x01 && i + 2 < size && bytes[i + 2] == 0xF9)) {
+                return true;
+            }
+            if (!rdtsc_only &&
+                (next == 0x2B || next == 0x52 || next == 0x53 || next == 0x78 || next == 0x79)) {
+                return true;
+            }
+        }
+        if (rdtsc_only) {
+            continue;
+        }
+        if (b == 0xC5 && i + 2 < size) {
+            const u8 op = bytes[i + 2];
+            if (op == 0x52 || op == 0x53 || op == 0xC2) {
+                return true;
+            }
+        } else if (b == 0xC4 && i + 3 < size) {
+            const u8 op = bytes[i + 3];
+            if (op == 0x2C || op == 0x2D || op == 0x2E || op == 0x2F || op == 0x52 || op == 0x53 ||
+                op == 0xC2) {
+                return true;
+            }
+        }
+#if !defined(_WIN32) && !defined(__APPLE__)
+        if (b == 0x64) {
+            return true;
+        }
+#endif
+    }
+    return false;
+}
+
 /// Applies the CPU patches to every function of the segment. If red_zone_protection is true,
 /// the red-zone accesses of those functions are protected as well. If covered_ranges is not
 /// null, it receives the sorted address ranges of the decoded instructions.
@@ -2323,6 +2364,18 @@ static RedZonePatchResult PatchSegmentStatically(u64 segment_addr, u64 segment_s
         }
 
         ++result.function_count;
+        if (!red_zone_protection &&
+            !HasStaticPatchCandidate(function_start, function_end, rdtsc_only)) {
+            if (covered_ranges != nullptr) {
+                if (!covered_ranges->empty() && function_start <= covered_ranges->back().second) {
+                    covered_ranges->back().second =
+                        std::max(covered_ranges->back().second, function_end);
+                } else {
+                    covered_ranges->emplace_back(function_start, function_end);
+                }
+            }
+            continue;
+        }
         auto function = DecodeFunction(function_start, function_end, segment_addr, segment_end);
         if (red_zone_protection) {
             AnalyzeRedZoneLiveness(function);
@@ -2351,11 +2404,12 @@ static RedZonePatchResult PatchSegmentStatically(u64 segment_addr, u64 segment_s
                 continue;
             }
             const PatchInfo* matching_patch = FindMatchingPatch(decoded);
+            if (matching_patch == nullptr) {
+                continue;
+            }
             if (rdtsc_only) {
-                if (matching_patch != nullptr) {
-                    rewrite_sites.emplace(address, InstructionRewrite{.cpu_patch = matching_patch});
-                    ++result.cpu_patch_instruction_count;
-                }
+                rewrite_sites.emplace(address, InstructionRewrite{.cpu_patch = matching_patch});
+                ++result.cpu_patch_instruction_count;
                 continue;
             }
             const auto [patched, _] = TryPatch(reinterpret_cast<u8*>(address), module.get());
@@ -2965,6 +3019,19 @@ static void PatchUncoveredRdtsc(u64 segment_addr, u64 segment_size,
             return;
         }
         const u64 range_size = range_end - range_start;
+        const auto* bytes = reinterpret_cast<const u8*>(range_start);
+        bool has_rdtsc_bytes = false;
+        for (u64 i = 0; i + 1 < range_size; ++i) {
+            if (bytes[i] == 0x0F &&
+                (bytes[i + 1] == 0x31 ||
+                 (i + 2 < range_size && bytes[i + 1] == 0x01 && bytes[i + 2] == 0xF9))) {
+                has_rdtsc_bytes = true;
+                break;
+            }
+        }
+        if (!has_rdtsc_bytes) {
+            return;
+        }
         std::vector<u8> starts(range_size / 8 + 1);
         std::vector<u8> targets(range_size / 8 + 1);
         std::vector<uintptr_t> rdtscs;
@@ -3198,9 +3265,10 @@ static bool PatchesIllegalInstructionHandler(void* context) {
     }
 #if defined(_WIN32)
     // Windows static guest red-zone protection
-    const bool inspect_short_cpu_patch =
-        !WindowsGuestRedZoneProtection::IsStaticPatchingEnabled() ||
-        GetContainingModule(code_address) != nullptr;
+    bool inspect_short_cpu_patch = !WindowsGuestRedZoneProtection::IsStaticPatchingEnabled();
+    if (!inspect_short_cpu_patch) {
+        inspect_short_cpu_patch = GetContainingModule(code_address) != nullptr;
+    }
 #else
     constexpr bool inspect_short_cpu_patch = true;
 #endif
@@ -3247,7 +3315,7 @@ void RegisterPatchModule(void* module_ptr, u64 module_size, void* trampoline_are
     std::call_once(init_flag, PatchesInit);
 
     const auto module_addr = reinterpret_cast<u64>(module_ptr);
-    std::scoped_lock lock{modules_mutex};
+    std::unique_lock lock{modules_mutex};
     modules.emplace(module_addr, std::make_shared<PatchModule>(
                                      static_cast<u8*>(module_ptr), module_size,
                                      static_cast<u8*>(trampoline_area_ptr), trampoline_area_size));
@@ -3256,7 +3324,7 @@ void RegisterPatchModule(void* module_ptr, u64 module_size, void* trampoline_are
 void UnregisterPatchModule(void* module_ptr) {
     std::shared_ptr<PatchModule> module;
     {
-        std::scoped_lock lock{modules_mutex};
+        std::unique_lock lock{modules_mutex};
         const auto entry = modules.find(reinterpret_cast<u64>(module_ptr));
         if (entry == modules.end()) {
             return;

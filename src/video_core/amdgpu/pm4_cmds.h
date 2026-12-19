@@ -443,6 +443,7 @@ struct PM4CmdEventWriteEop {
         u32 event_control;
         BitField<0, 6, u32> event_type;  ///< Event type written to VGT_EVENT_INITIATOR
         BitField<8, 4, u32> event_index; ///< Event index
+        BitField<15, 1, u32> tc_wb_action_ena;
     };
     u32 address_lo;
     union {

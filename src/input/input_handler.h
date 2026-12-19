@@ -137,6 +137,7 @@ const std::map<std::string, u32> string_to_cbutton_map = {
     {"pad_left", SDL_GAMEPAD_BUTTON_DPAD_LEFT},
     {"pad_right", SDL_GAMEPAD_BUTTON_DPAD_RIGHT},
     {"options", SDL_GAMEPAD_BUTTON_START},
+    {"ps", SDL_GAMEPAD_BUTTON_GUIDE},
 
     // these are outputs only (touchpad can only be bound to itself)
     {"touchpad_left", SDL_GAMEPAD_BUTTON_TOUCHPAD_LEFT},
@@ -543,7 +544,7 @@ public:
 
 class ControllerAllOutputs {
 public:
-    static constexpr u64 output_count = 43;
+    static constexpr u64 output_count = 44;
     std::array<ControllerOutput, output_count> data = {
         // Important: these have to be the first, or else they will update in the wrong order
         ControllerOutput(LEFTJOYSTICK_HALFMODE),
@@ -561,6 +562,7 @@ public:
         ControllerOutput(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER),  // R1
         ControllerOutput(SDL_GAMEPAD_BUTTON_RIGHT_STICK),     // R3
         ControllerOutput(SDL_GAMEPAD_BUTTON_START),           // Options
+        ControllerOutput(SDL_GAMEPAD_BUTTON_GUIDE),           // PS
         ControllerOutput(SDL_GAMEPAD_BUTTON_TOUCHPAD_LEFT),   // TouchPad
         ControllerOutput(SDL_GAMEPAD_BUTTON_TOUCHPAD_CENTER), // TouchPad
         ControllerOutput(SDL_GAMEPAD_BUTTON_TOUCHPAD_RIGHT),  // TouchPad

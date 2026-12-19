@@ -30,7 +30,7 @@ public:
     const std::array<u8, 6>& GetEthernetAddr() const;
     const std::string& GetDefaultGateway() const;
     const std::string& GetNetmask() const;
-    const std::string& GetIp() const;
+    std::string GetIp();
     u32 GetExternalIp() const;
     void SetExternalIp(u32 addr);
     u32 GetNatType() const;
@@ -38,6 +38,7 @@ public:
     bool RetrieveDefaultGateway();
     bool RetrieveNetmask();
     bool RetrieveIp();
+    static std::array<u32, 2> GetHostDnsServers();
     int ResolveHostname(const char* hostname, Libraries::Net::OrbisNetInAddr* addr);
 };
 } // namespace NetUtil

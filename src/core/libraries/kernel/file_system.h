@@ -12,6 +12,8 @@ struct HleModuleDefinition;
 
 namespace Libraries::Kernel {
 
+struct Sigset;
+
 constexpr int ORBIS_MAX_PATH = 1024;
 constexpr int ORBIS_MAX_NAME = 255;
 
@@ -166,6 +168,12 @@ struct OrbisKernelFlock {
     s32 l_sysid;
 };
 
+struct OrbisPollFd {
+    s32 fd;
+    s16 events;
+    s16 revents;
+};
+
 s32 PS4_SYSV_ABI posix_open(const char* path, s32 flags, u16 mode);
 s32 PS4_SYSV_ABI posix_openat(s32 fd, const char* path, s32 flags, u16 mode);
 s32 PS4_SYSV_ABI posix_creat(const char* path, u16 mode);
@@ -198,8 +206,15 @@ s32 PS4_SYSV_ABI posix_fdatasync(s32 fd);
 s32 PS4_SYSV_ABI sceKernelFdatasync(s32 fd);
 s32 PS4_SYSV_ABI posix_flock(s32 fd, s32 operation);
 s32 PS4_SYSV_ABI sceKernelFlock(s32 fd, s32 operation);
+s32 PS4_SYSV_ABI posix_poll(OrbisPollFd* fds, u32 nfds, s32 timeout_ms);
+s32 PS4_SYSV_ABI posix_pselect(s32 nfds, void* readfds, void* writefds, void* exceptfds,
+                               const OrbisKernelTimespec* timeout, const Sigset* sigmask);
+s32 PS4_SYSV_ABI posix_nmount(const OrbisKernelIovec* iov, u32 iovcnt, s32 flags);
+s32 PS4_SYSV_ABI posix_unmount(const char* dir, s32 flags);
+s32 PS4_SYSV_ABI posix_symlink(const char* name1, const char* name2);
 void PS4_SYSV_ABI posix_sync();
 void PS4_SYSV_ABI sceKernelSync();
+void CleanupProcessFiles(s32 pid);
 void RegisterFileSystem(HleModuleDefinition& module);
 
 } // namespace Libraries::Kernel

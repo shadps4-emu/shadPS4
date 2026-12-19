@@ -280,6 +280,7 @@ if (ENABLE_SYSTEM_LIBRARIES)
     find_package(xbyak 7.07 CONFIG)
     find_package(xxHash 0.8.2 MODULE)
     find_package(ZArchive 0.1.2 MODULE)
+    find_package(SQLite3 MODULE)
     find_package(ZLIB 1.3 MODULE)
     find_package(Zydis 5.0.0 MODULE)
     find_package(zstd 1.5.6 CONFIG)
@@ -382,6 +383,10 @@ set(KERNEL_LIB src/core/libraries/kernel/coredump/coredump.cpp
                src/core/libraries/kernel/equeue.h
                src/core/libraries/kernel/file_system.cpp
                src/core/libraries/kernel/file_system.h
+               src/core/libraries/kernel/ipc.cpp
+               src/core/libraries/kernel/ipc.h
+               src/core/libraries/kernel/ipmi.cpp
+               src/core/libraries/kernel/ipmi.h
                src/core/libraries/kernel/kernel.cpp
                src/core/libraries/kernel/kernel.h
                src/core/libraries/kernel/memory.cpp
@@ -480,6 +485,8 @@ set(SYSTEM_LIBS src/core/libraries/system/commondialog.cpp
                 src/core/libraries/disc_map/disc_map.cpp
                 src/core/libraries/disc_map/disc_map.h
                 src/core/libraries/disc_map/disc_map_codes.h
+                src/core/libraries/fs_internal_for_vsh/fs_internal_for_vsh.cpp
+                src/core/libraries/fs_internal_for_vsh/fs_internal_for_vsh.h
                 src/core/libraries/ngs2/ngs2.cpp
                 src/core/libraries/ngs2/ngs2.h
                 src/core/libraries/ngs2/ngs2_error.h
@@ -559,6 +566,11 @@ set(VIDEOOUT_LIB src/core/libraries/videoout/buffer.h
                  src/core/libraries/videoout/video_out.cpp
                  src/core/libraries/videoout/video_out.h
                  src/core/libraries/videoout/videoout_error.h
+)
+
+set(COMPOSITE_LIB src/core/libraries/composite/composite.cpp
+                  src/core/libraries/composite/composite.h
+                  src/core/libraries/composite/composite_error.h
 )
 
 set(HLE_LIBC_INTERNAL_LIB src/core/libraries/libc_internal/libc_internal.cpp
@@ -988,8 +1000,18 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/file_sys/devices/console_device.h
          src/core/file_sys/devices/deci_tty_device.cpp
          src/core/file_sys/devices/deci_tty_device.h
+         src/core/file_sys/devices/devact_device.cpp
+         src/core/file_sys/devices/devact_device.h
+         src/core/file_sys/devices/devctl_device.cpp
+         src/core/file_sys/devices/devctl_device.h
+         src/core/file_sys/devices/dipsw_device.cpp
+         src/core/file_sys/devices/dipsw_device.h
          src/core/file_sys/devices/dmem_device.cpp
          src/core/file_sys/devices/dmem_device.h
+         src/core/file_sys/devices/ext_storage_device.cpp
+         src/core/file_sys/devices/ext_storage_device.h
+         src/core/file_sys/devices/npdrm_device.cpp
+         src/core/file_sys/devices/npdrm_device.h
          src/core/file_sys/devices/random_device.cpp
          src/core/file_sys/devices/random_device.h
          src/core/file_sys/devices/rng_device.cpp
@@ -998,6 +1020,8 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/file_sys/devices/urandom_device.h
          src/core/file_sys/devices/srandom_device.cpp
          src/core/file_sys/devices/srandom_device.h
+         src/core/file_sys/devices/srtc_device.cpp
+         src/core/file_sys/devices/srtc_device.h
          src/core/file_sys/devices/zero_device.cpp
          src/core/file_sys/devices/zero_device.h
          src/core/file_sys/directories/base_directory.cpp
@@ -1044,6 +1068,7 @@ set(CORE src/core/aerolib/stubs.cpp
          ${PAD_LIB}
          ${SYSTEM_GESTURE_LIB}
          ${VIDEOOUT_LIB}
+         ${COMPOSITE_LIB}
          ${NP_LIBS}
          ${PNG_LIB}
          ${JPEG_LIB}
@@ -1439,6 +1464,7 @@ target_link_libraries(shadps4 PRIVATE stb::headers lfreist-hwinfo::hwinfo nlohma
 target_link_libraries(shadps4 PRIVATE Freetype::Freetype)
 target_link_libraries(shadps4 PRIVATE libprotobuf)
 target_link_libraries(shadps4 PRIVATE ZArchive::zarchive)
+target_link_libraries(shadps4 PRIVATE SQLite3::SQLite3)
 target_link_libraries(shadps4 PRIVATE zstd::libzstd)
 target_include_directories(shadps4 PRIVATE "${SHADNET_PROTO_OUT}")
 
