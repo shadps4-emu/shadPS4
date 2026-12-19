@@ -3,6 +3,7 @@
 
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <SDL3/SDL_messagebox.h>
 #include <common/assert.h>
 #include <common/path_util.h>
@@ -145,13 +146,16 @@ static void MoveFolder(fs::path const& _from, fs::path const& _to) {
     }
 }
 
-static void CheckAndMigrateSaves(TransferOption option) {
+static void CheckAndMigrateSaves(std::optional<TransferOption>& option) {
     auto const new_save_dir = EmulatorSettings.GetHomeDir() / "1000" / "savedata";
     auto const old_save_dir =
         Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "savedata" / "1";
     if (fs::exists(old_save_dir) && !fs::is_empty(old_save_dir)) {
+        if (!option) {
+            option = AskMigrationOption();
+        }
         try {
-            switch (option) {
+            switch (*option) {
             case TransferOption::Copy:
                 fs::copy(old_save_dir, new_save_dir, fs::copy_options::recursive);
                 break;
@@ -174,10 +178,13 @@ static void CheckAndMigrateSaves(TransferOption option) {
     }
 }
 
-static void CheckAndMigrateTrophies(TransferOption option) {
+static void CheckAndMigrateTrophies(std::optional<TransferOption>& option) {
     auto const user_dir = EmulatorSettings.GetHomeDir() / "1000";
     auto const old_trophy_base_dir =
         Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "game_data";
+    if (!fs::exists(old_trophy_base_dir)) {
+        return;
+    }
     auto const new_trophy_global_dir = Common::FS::GetUserPath(Common::FS::PathType::TrophyDir);
     try {
         for (auto const& entry : fs::directory_iterator(old_trophy_base_dir)) {
@@ -207,6 +214,9 @@ static void CheckAndMigrateTrophies(TransferOption option) {
                     if (fs::exists(user_dir / "trophy" / (npcommid + ".xml"))) {
                         continue;
                     }
+                    if (!option) {
+                        option = AskMigrationOption();
+                    }
                     if (!fs::exists(new_trophy_global_dir / npcommid)) {
                         fs::create_directories(new_trophy_global_dir / npcommid);
                         fs::copy(old_trophy_dir, new_trophy_global_dir / npcommid,
@@ -214,7 +224,7 @@ static void CheckAndMigrateTrophies(TransferOption option) {
                     }
                     auto const old_trophy_file = old_trophy_dir / "Xml" / "TROP.XML";
                     auto const new_trophy_file = user_dir / "trophy" / (npcommid + ".xml");
-                    switch (option) {
+                    switch (*option) {
                     case TransferOption::Copy:
                         fs::copy_file(old_trophy_file, new_trophy_file);
                         break;
@@ -288,23 +298,30 @@ Users UserManager::CreateDefaultUsers() {
         },
     };
 
-    for (auto& u : default_users.user) {
-        const auto user_dir = EmulatorSettings.GetHomeDir() / std::to_string(u.user_id);
+    return default_users;
+}
 
-        if (!std::filesystem::exists(user_dir)) {
-            std::filesystem::create_directory(user_dir);
-            std::filesystem::create_directory(user_dir / "savedata");
-            std::filesystem::create_directory(user_dir / "trophy");
-            std::filesystem::create_directory(user_dir / "inputs");
+void UserManager::EnsureUserDirectories() const {
+    const auto home_dir = EmulatorSettings.GetHomeDir();
+    std::error_code ec;
+    fs::create_directories(home_dir, ec);
+
+    for (const auto& u : m_users.user) {
+        if (u.user_id < 0) {
+            continue;
+        }
+        const auto user_dir = home_dir / std::to_string(u.user_id);
+        if (!fs::exists(user_dir, ec)) {
+            fs::create_directories(user_dir / "savedata", ec);
+            fs::create_directories(user_dir / "trophy", ec);
+            fs::create_directories(user_dir / "inputs", ec);
             if (u.user_id == 1000) {
-                TransferOption user_choice = AskMigrationOption();
+                std::optional<TransferOption> user_choice;
                 CheckAndMigrateSaves(user_choice);
                 CheckAndMigrateTrophies(user_choice);
             }
         }
     }
-
-    return default_users;
 }
 
 bool UserManager::SetDefaultUser(u32 user_id) {
