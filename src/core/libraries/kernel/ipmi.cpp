@@ -19,6 +19,7 @@
 #include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
 #include "core/kernel/dynlib.h"
+#include "core/libraries/kernel/file_system.h"
 #include "core/libraries/kernel/ipmi.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
@@ -1745,10 +1746,24 @@ void RegisterIpmi(HleModuleDefinition& module) {
                 const auto app_proc = Core::FindProcByAppId(hdr.app_id);
                 const std::string_view sandbox_root =
                     app_proc ? std::string_view{app_proc->sandbox_root} : std::string_view{};
-                const s32 spawn_ret =
-                    SpawnGuestProcess(path, args, hdr.app_id, ORBIS_KERNEL_PROCESS_TYPE_MINI_APP,
-                                      /*is_primary_process=*/false, &child_pid, sandbox_root);
+                // libSceSysCore.sprx @ 0xff0/0x1d40 passes an 8-byte pair defaulting to {-1, -1}.
+                std::array<s32, 2> socket_info{-1, -1};
+                if (in_data.size() > 3) {
+                    ReadIn(in_data, 3, socket_info);
+                }
+                s32 child_socket_fd = -1;
+                if (socket_info[1] >= 0) {
+                    child_socket_fd = posix_dup(socket_info[1]);
+                }
+                const s32 process_type =
+                    app_proc ? app_proc->process_type : ORBIS_KERNEL_PROCESS_TYPE_MINI_APP;
+                const s32 spawn_ret = SpawnGuestProcess(path, args, hdr.app_id, process_type,
+                                                        /*is_primary_process=*/false, &child_pid,
+                                                        sandbox_root, child_socket_fd);
                 if (spawn_ret != ORBIS_OK) {
+                    if (child_socket_fd >= 0) {
+                        posix_close(child_socket_fd);
+                    }
                     return SetOpRet(out_op_ret, spawn_ret);
                 }
                 WriteOut(out_buf, 0, child_pid);
@@ -1976,9 +1991,9 @@ void RegisterIpmi(HleModuleDefinition& module) {
                 }
                 if (exe_path.empty()) {
                     LOG_ERROR(Lib_Kernel,
-                              "IPMI 0xaa120000 ENOENT: mode={}, param={:#x}, str1='{}', str2='{}', "
-                              "str4='{}', arg0='{}', argc={}",
-                              hdr.mode, hdr.param, str1, str2, str4, arg0, args.size());
+                              "IPMI 0xaa120000 ENOENT: mode={}, str1='{}', str2='{}', str4='{}', "
+                              "arg0='{}', argc={}",
+                              hdr.mode, str1, str2, str4, arg0, args.size());
                     return SetOpRet(out_op_ret, ORBIS_KERNEL_ERROR_ENOENT);
                 }
                 LOG_INFO(Lib_Kernel,

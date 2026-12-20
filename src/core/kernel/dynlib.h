@@ -489,6 +489,7 @@ struct Proc {
     std::string process_name{"eboot.bin"};
     std::string cusa_name{};
     std::string sandbox_root{};
+    s32 parent_socket_fd{-1};
     bool owns_download_mount{false};
     s32 has_param_sfo{1};
     PSF param_sfo;

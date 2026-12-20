@@ -991,7 +991,7 @@ s32 StartChildGuestProcess(Core::Proc& proc, const Core::ExecveImage& image,
 
 s32 SpawnGuestProcess(const std::string& guest_path, const std::vector<std::string>& args,
                       s32 app_id, s32 process_type, bool is_primary_process, s32* out_pid,
-                      std::string_view sandbox_root) {
+                      std::string_view sandbox_root, s32 parent_socket_fd) {
     std::string normalized_sandbox{sandbox_root};
     while (normalized_sandbox.size() > 1 && normalized_sandbox.ends_with('/')) {
         normalized_sandbox.pop_back();
@@ -1014,6 +1014,7 @@ s32 SpawnGuestProcess(const std::string& guest_path, const std::vector<std::stri
     std::string proc_name = std::filesystem::path(guest_path).filename().string();
     auto child = Core::CreateProc(parent.pid, resolved_app_id, process_type, std::move(proc_name),
                                   is_primary_process);
+    child->parent_socket_fd = parent_socket_fd;
     child->p_dynlib.is_system_proc = (process_type == ORBIS_KERNEL_PROCESS_TYPE_SYSTEM);
     child->cusa_name =
         parent.cusa_name.empty() ? Common::ElfInfo::Instance().GameSerial() : parent.cusa_name;
@@ -1382,6 +1383,10 @@ void FinalizeExitedChildProcess(Core::Proc& proc) {
     CleanupProcessSemaphores(proc.pid);
     CleanupProcessEventFlags(proc.pid);
     CleanupProcessFiles(proc.pid);
+    if (proc.parent_socket_fd >= 0) {
+        posix_close(proc.parent_socket_fd);
+        proc.parent_socket_fd = -1;
+    }
     proc.p_dynlib.StopUnloadAll();
     if (proc.owns_download_mount) {
         auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();

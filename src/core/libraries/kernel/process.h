@@ -68,7 +68,7 @@ s32 PS4_SYSV_ABI exit(s32 status);
 
 s32 SpawnGuestProcess(const std::string& guest_path, const std::vector<std::string>& args,
                       s32 app_id, s32 process_type, bool is_primary_process, s32* out_pid,
-                      std::string_view sandbox_root);
+                      std::string_view sandbox_root, s32 parent_socket_fd = -1);
 
 void SetApplicationFocusAppId(s32 app_id);
 s32 GetApplicationFocusAppId();
