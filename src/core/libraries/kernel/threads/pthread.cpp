@@ -75,23 +75,26 @@ static void ExitThread() {
      * reference count to allow it to be garbage collected.
      */
     curthread->refcount--;
+    auto host_ctx = curthread->GetHostContextShared();
     thread_state->TryCollect(curthread); /* thread lock released */
-
-    Core::NativeThread native_thr = *curthread->GetHostContext()->native_thr;
 
     /*
      * Kernel will do wakeup at the address, so joiner thread
      * will be resumed if it is sleeping at the address.
      */
-    {
-        auto* host_ctx = curthread->GetHostContext();
+    if (host_ctx != nullptr) {
         std::scoped_lock wait_lock{host_ctx->join_wait_mutex};
         curthread->tid.store(TidTerminated, std::memory_order_release);
+        curthread->tid.notify_all();
         host_ctx->join_wait_cv.notify_all();
+    } else {
+        curthread->tid.store(TidTerminated, std::memory_order_release);
+        curthread->tid.notify_all();
     }
-    curthread->tid.notify_all();
+    host_ctx.reset();
+    g_curhostthread = nullptr;
 
-    native_thr.Exit();
+    Core::NativeThread::Exit();
     UNREACHABLE();
     /* Never reach! */
 }
@@ -181,7 +184,12 @@ static int JoinThread(PthreadT pthread, void** thread_return, const OrbisKernelT
     curthread->CancelPoint() = true;
     PthreadTestCancel();
 
-    std::unique_lock wait_lock{pthread->GetHostContext()->join_wait_mutex};
+    auto target_ctx = pthread->GetHostContextShared();
+    if (target_ctx == nullptr) {
+        return POSIX_ESRCH;
+    }
+
+    std::unique_lock wait_lock{target_ctx->join_wait_mutex};
     const auto finished_or_cancelled = [&] {
         return pthread->tid.load(std::memory_order_acquire) == TidTerminated ||
                curthread->ShouldCancel();
@@ -189,17 +197,19 @@ static int JoinThread(PthreadT pthread, void** thread_return, const OrbisKernelT
     while (pthread->tid.load(std::memory_order_acquire) != TidTerminated) {
         if (curthread->ShouldCancel()) {
             wait_lock.unlock();
+            target_ctx.reset();
             PthreadTestCancel();
         }
         if (abstime == nullptr) {
-            pthread->GetHostContext()->join_wait_cv.wait(wait_lock, finished_or_cancelled);
-        } else if (!pthread->GetHostContext()->join_wait_cv.wait_until(
-                       wait_lock, abstime->TimePoint(), finished_or_cancelled)) {
+            target_ctx->join_wait_cv.wait(wait_lock, finished_or_cancelled);
+        } else if (!target_ctx->join_wait_cv.wait_until(wait_lock, abstime->TimePoint(),
+                                                        finished_or_cancelled)) {
             ret = POSIX_ETIMEDOUT;
             break;
         }
     }
     wait_lock.unlock();
+    target_ctx.reset();
 
     curthread->CancelPoint() = false;
     {
@@ -553,9 +563,11 @@ int PS4_SYSV_ABI posix_pthread_rename_np(PthreadT thread, const char* name) {
     if (thread == g_curthread) {
         // If the requested thread is curthread, skip locking and reference logic.
         thread->SetName(name ? name : "");
-        Common::SetThreadName(
-            reinterpret_cast<void*>(thread->GetHostContext()->native_thr->GetHandle()),
-            thread->GetName().data());
+        if (auto host_ctx = thread->GetHostContextShared();
+            host_ctx && host_ctx->native_thr && host_ctx->native_thr->GetHandle()) {
+            Common::SetThreadName(reinterpret_cast<void*>(host_ctx->native_thr->GetHandle()),
+                                  thread->GetName().data());
+        }
         if (name && False(thread->attr.flags & PthreadAttrFlags::StackUser)) {
             VAddr stack_addr = std::bit_cast<VAddr>(thread->attr.stackaddr_attr);
             memory->NameVirtualRange(stack_addr, thread->attr.stacksize_attr, name);
@@ -574,9 +586,11 @@ int PS4_SYSV_ABI posix_pthread_rename_np(PthreadT thread, const char* name) {
     // Set the thread and thread stack names.
     if (thread->state != PthreadState::Dead) {
         thread->SetName(name ? name : "");
-        Common::SetThreadName(
-            reinterpret_cast<void*>(thread->GetHostContext()->native_thr->GetHandle()),
-            thread->GetName().data());
+        if (auto host_ctx = thread->GetHostContextShared();
+            host_ctx && host_ctx->native_thr && host_ctx->native_thr->GetHandle()) {
+            Common::SetThreadName(reinterpret_cast<void*>(host_ctx->native_thr->GetHandle()),
+                                  thread->GetName().data());
+        }
         if (name && False(thread->attr.flags & PthreadAttrFlags::StackUser)) {
             VAddr stack_addr = std::bit_cast<VAddr>(thread->attr.stackaddr_attr);
             memory->NameVirtualRange(stack_addr, thread->attr.stacksize_attr, name);
@@ -741,18 +755,21 @@ void InstallPthreadCancelSignalHandler() {
 #endif
 
 void InterruptPthreadForCancellation(Pthread* thread) noexcept {
+    auto host_ctx = thread->GetHostContextShared();
+    if (!host_ctx || !host_ctx->native_thr || !host_ctx->native_thr->GetHandle()) {
+        return;
+    }
 #ifdef _WIN32
     USER_APC_OPTION option{};
     option.UserApcFlags = QueueUserApcFlagsSpecialUserApc;
-    const u64 result = NtQueueApcThreadEx(
-        reinterpret_cast<HANDLE>(thread->GetHostContext()->native_thr->GetHandle()), option,
-        PthreadCancelApc, nullptr, nullptr, nullptr);
+    const u64 result =
+        NtQueueApcThreadEx(reinterpret_cast<HANDLE>(host_ctx->native_thr->GetHandle()), option,
+                           PthreadCancelApc, nullptr, nullptr, nullptr);
     if (result != 0) {
         LOG_ERROR(Lib_Kernel, "Failed to deliver pthread cancellation APC: {:#x}", result);
     }
 #else
-    const auto native_thread =
-        reinterpret_cast<pthread_t>(thread->GetHostContext()->native_thr->GetHandle());
+    const auto native_thread = reinterpret_cast<pthread_t>(host_ctx->native_thr->GetHandle());
     const int result = pthread_kill(native_thread, HostPthreadCancelSignal());
     if (result != 0) {
         LOG_ERROR(Lib_Kernel, "Failed to deliver pthread cancellation signal: {}", result);
@@ -793,10 +810,12 @@ int PS4_SYSV_ABI posix_pthread_cancel(PthreadT thread) {
         return ret;
     }
 
-    Pthread* join_target = thread->GetHostContext()->join_target;
+    auto target_ctx = thread->GetHostContextShared();
+    Pthread* join_target = target_ctx ? target_ctx->join_target : nullptr;
+    auto join_target_ctx = join_target ? join_target->GetHostContextShared() : nullptr;
     bool newly_pending;
-    if (join_target != nullptr) {
-        std::scoped_lock wait_lock{join_target->GetHostContext()->join_wait_mutex};
+    if (join_target_ctx != nullptr) {
+        std::scoped_lock wait_lock{join_target_ctx->join_wait_mutex};
         newly_pending = !thread->cancel_pending.exchange(true);
     } else {
         newly_pending = !thread->cancel_pending.exchange(true);
@@ -804,17 +823,19 @@ int PS4_SYSV_ABI posix_pthread_cancel(PthreadT thread) {
     // libkernel interrupts the target only when cancellation first becomes pending. The
     // per-thread wake predicate is the host equivalent and is drained before each wait.
     if (newly_pending) {
-        thread->Wake();
-        thread->SignalSema().release();
-        if (join_target != nullptr) {
-            join_target->GetHostContext()->join_wait_cv.notify_all();
+        if (target_ctx != nullptr) {
+            target_ctx->wake_sema.release();
+            target_ctx->signal_sema.release();
+        }
+        if (join_target_ctx != nullptr) {
+            join_target_ctx->join_wait_cv.notify_all();
         }
         if (thread != g_curthread) {
             InterruptPthreadForCancellation(thread);
         }
     }
-    const bool cancel_self =
-        thread == g_curthread && thread->cancel_async.load() && !thread->CancelPoint().load();
+    const bool cancel_self = thread == g_curthread && thread->cancel_async.load() &&
+                             target_ctx != nullptr && !target_ctx->cancel_point.load();
     thread->GetLock().unlock();
 
     if (cancel_self) {
@@ -1295,31 +1316,30 @@ int PS4_SYSV_ABI posix_pthread_suspend_user_context_np(PthreadT thread) {
         return ret;
     }
     thread->flags |= ThreadFlags::Suspended;
+    auto host_ctx = thread->GetHostContextShared();
     thread->GetLock().unlock();
 
 #ifdef __APPLE__
-    if (thread->GetHostContext()->native_thr && thread != g_curthread) {
-        pthread_t pthr =
-            reinterpret_cast<pthread_t>(thread->GetHostContext()->native_thr->GetHandle());
+    if (host_ctx && host_ctx->native_thr && thread != g_curthread) {
+        pthread_t pthr = reinterpret_cast<pthread_t>(host_ctx->native_thr->GetHandle());
         if (pthr) {
             mach_port_t mach_th = pthread_mach_thread_np(pthr);
             thread_suspend(mach_th);
         }
     }
 #elif defined(_WIN64)
-    if (thread->GetHostContext()->native_thr && thread != g_curthread) {
-        HANDLE h = reinterpret_cast<HANDLE>(thread->GetHostContext()->native_thr->GetHandle());
+    if (host_ctx && host_ctx->native_thr && thread != g_curthread) {
+        HANDLE h = reinterpret_cast<HANDLE>(host_ctx->native_thr->GetHandle());
         if (h) {
             SuspendThread(h);
         }
     }
 #else
-    if (thread->GetHostContext()->native_thr && thread != g_curthread) {
-        pthread_t pthr =
-            reinterpret_cast<pthread_t>(thread->GetHostContext()->native_thr->GetHandle());
+    if (host_ctx && host_ctx->native_thr && thread != g_curthread) {
+        pthread_t pthr = reinterpret_cast<pthread_t>(host_ctx->native_thr->GetHandle());
         if (pthr) {
             pthread_kill(pthr, SIGSLEEP);
-            for (int i = 0; i < 1000 && !thread->IsSuspendedInSignal(); ++i) {
+            for (int i = 0; i < 1000 && !host_ctx->is_suspended_in_signal; ++i) {
                 std::this_thread::yield();
             }
         }
@@ -1338,28 +1358,27 @@ int PS4_SYSV_ABI posix_pthread_resume_user_context_np(PthreadT thread) {
         return ret;
     }
     thread->flags &= ~ThreadFlags::Suspended;
+    auto host_ctx = thread->GetHostContextShared();
     thread->GetLock().unlock();
 
 #ifdef __APPLE__
-    if (thread->GetHostContext()->native_thr && thread != g_curthread) {
-        pthread_t pthr =
-            reinterpret_cast<pthread_t>(thread->GetHostContext()->native_thr->GetHandle());
+    if (host_ctx && host_ctx->native_thr && thread != g_curthread) {
+        pthread_t pthr = reinterpret_cast<pthread_t>(host_ctx->native_thr->GetHandle());
         if (pthr) {
             mach_port_t mach_th = pthread_mach_thread_np(pthr);
             thread_resume(mach_th);
         }
     }
 #elif defined(_WIN64)
-    if (thread->GetHostContext()->native_thr && thread != g_curthread) {
-        HANDLE h = reinterpret_cast<HANDLE>(thread->GetHostContext()->native_thr->GetHandle());
+    if (host_ctx && host_ctx->native_thr && thread != g_curthread) {
+        HANDLE h = reinterpret_cast<HANDLE>(host_ctx->native_thr->GetHandle());
         if (h) {
             ResumeThread(h);
         }
     }
 #else
-    if (thread->GetHostContext()->native_thr && thread != g_curthread) {
-        pthread_t pthr =
-            reinterpret_cast<pthread_t>(thread->GetHostContext()->native_thr->GetHandle());
+    if (host_ctx && host_ctx->native_thr && thread != g_curthread) {
+        pthread_t pthr = reinterpret_cast<pthread_t>(host_ctx->native_thr->GetHandle());
         if (pthr) {
             pthread_kill(pthr, SIGSLEEP);
         }
@@ -1381,6 +1400,7 @@ int PS4_SYSV_ABI posix_pthread_get_user_context_np(PthreadT thread, Ucontext* ct
     const size_t stack_size = thread->attr.stacksize_attr;
     const uintptr_t stack_top = stack_base + stack_size;
     const uintptr_t start_pc = reinterpret_cast<uintptr_t>(thread->start_routine);
+    auto host_ctx = thread->GetHostContextShared();
     thread->GetLock().unlock();
 
     std::memset(ctx, 0, sizeof(Ucontext));
@@ -1397,9 +1417,8 @@ int PS4_SYSV_ABI posix_pthread_get_user_context_np(PthreadT thread, Ucontext* ct
 #endif
     } else {
 #ifdef __APPLE__
-        if (thread->GetHostContext()->native_thr) {
-            pthread_t pthr =
-                reinterpret_cast<pthread_t>(thread->GetHostContext()->native_thr->GetHandle());
+        if (host_ctx && host_ctx->native_thr) {
+            pthread_t pthr = reinterpret_cast<pthread_t>(host_ctx->native_thr->GetHandle());
             if (pthr) {
                 mach_port_t mach_th = pthread_mach_thread_np(pthr);
                 x86_thread_state64_t state;
@@ -1432,8 +1451,8 @@ int PS4_SYSV_ABI posix_pthread_get_user_context_np(PthreadT thread, Ucontext* ct
             }
         }
 #elif defined(_WIN64)
-        if (thread->GetHostContext()->native_thr) {
-            HANDLE h = reinterpret_cast<HANDLE>(thread->GetHostContext()->native_thr->GetHandle());
+        if (host_ctx && host_ctx->native_thr) {
+            HANDLE h = reinterpret_cast<HANDLE>(host_ctx->native_thr->GetHandle());
             if (h) {
                 CONTEXT win_ctx{};
                 win_ctx.ContextFlags = CONTEXT_FULL;
@@ -1464,8 +1483,8 @@ int PS4_SYSV_ABI posix_pthread_get_user_context_np(PthreadT thread, Ucontext* ct
             }
         }
 #else
-        if (thread->IsSuspendedInSignal()) {
-            ctx->uc_mcontext = thread->SuspendedContext();
+        if (host_ctx && host_ctx->is_suspended_in_signal) {
+            ctx->uc_mcontext = host_ctx->suspended_context;
             got_state = true;
         }
 #endif
