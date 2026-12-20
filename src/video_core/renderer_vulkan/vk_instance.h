@@ -142,6 +142,11 @@ public:
         return shader_stencil_export;
     }
 
+    /// Returns true when storage images can be read without a SPIR-V format for every format.
+    bool IsStorageImageReadWithoutFormatSupported() const {
+        return features.shaderStorageImageReadWithoutFormat;
+    }
+
     /// Returns true when VK_EXT_depth_clip_control is supported
     bool IsDepthClipControlSupported() const {
         return depth_clip_control;
