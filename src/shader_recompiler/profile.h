@@ -52,6 +52,7 @@ struct Profile {
     bool needs_buffer_offsets{};
     bool needs_unorm_fixup{};
     bool needs_clip_distance_emulation{};
+    bool needs_explicit_storage_formats{};
     bool supports_shader_stencil_export{};
     bool fast_shader_math{};
     bool support_bda{};
