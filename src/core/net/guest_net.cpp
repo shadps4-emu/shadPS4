@@ -198,7 +198,7 @@ public:
     }
 
     template <typename T>
-    std::shared_ptr<T> Remove(s32 id) {
+    std::shared_ptr<T> Remove(s32 id, bool* has_other_refs = nullptr) {
         std::shared_ptr<T> removed;
         {
             std::scoped_lock lock{mutex_};
@@ -213,6 +213,12 @@ public:
             removed = std::move(*object);
             counted_ -= it->second.counted ? 1 : 0;
             objects_.erase(it);
+            if (has_other_refs != nullptr) {
+                *has_other_refs = std::ranges::any_of(objects_, [&](const auto& pair) {
+                    const auto* other = std::get_if<std::shared_ptr<T>>(&pair.second.object);
+                    return other != nullptr && *other == removed;
+                });
+            }
         }
         Release(id);
         return removed;
@@ -1099,13 +1105,14 @@ NetResult SocketAbort(s32 id, u32 flags) {
 }
 
 NetResult SocketClose(s32 id) {
-    const auto s = g_objects.Remove<GuestSocket>(id);
+    bool still_open = false;
+    const auto s = g_objects.Remove<GuestSocket>(id, &still_open);
     if (!s) {
         return NetResult::Fail(Error::BadF);
     }
     // Wake blocked threads. The host socket is closed when the last reference drops.
     // BSD would leave a recv blocked across close, we wake it on purpose.
-    {
+    if (!still_open) {
         std::scoped_lock lock{s->wait_mutex};
         s->closing = true;
         InterruptWaiters(*s);
@@ -1114,8 +1121,12 @@ NetResult SocketClose(s32 id) {
     std::vector<std::weak_ptr<GuestEpoll>> epolls;
     {
         std::scoped_lock lock{s->reg_mutex};
-        s->closed = true; // blocks later EpollControl(Add)
-        epolls.swap(s->epolls);
+        if (!still_open) {
+            s->closed = true; // blocks later EpollControl(Add)
+            epolls.swap(s->epolls);
+        } else {
+            epolls = s->epolls;
+        }
     }
     for (const auto& weak : epolls) {
         const auto ep = weak.lock();

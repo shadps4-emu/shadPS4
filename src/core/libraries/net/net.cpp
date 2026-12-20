@@ -28,7 +28,9 @@
 #include "common/logging/log.h"
 #include "core/kernel/dynlib.h"
 #include "core/libraries/error_codes.h"
+#include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
+#include "core/libraries/kernel/process.h"
 #include "core/libraries/kernel/threads.h"
 #include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/kernel/time.h"
@@ -179,9 +181,14 @@ u8 KindBit(const Core::Net::SocketInfo& info) {
     }
 }
 
+constexpr s32 BsdNoSigPipe = 0x0800;
 constexpr s32 BsdSndTimeo = 0x1005;
 constexpr s32 BsdRcvTimeo = 0x1006;
 constexpr s32 IpDontFrag = ORBIS_NET_IP_DONTFRAG;
+// Orbis SOL_SOCKET options observed in libSceWebKit2.sprx (0x4070aa, 0x4070ce) and
+// libSceNet.sprx (0x153aa).
+constexpr s32 OrbisSolSocketOpt04000000 = 0x4000000;
+constexpr s32 OrbisSolSocketOpt08000000 = 0x8000000;
 constexpr s32 MaxSocketBuffer = 512 * 1024;
 
 struct OptionRule {
@@ -207,6 +214,7 @@ constexpr OptionRule OptionRules[] = {
     {ORBIS_NET_SOL_SOCKET,  ORBIS_NET_SO_LINGER,            true,  true,  Streams,             false, false, false},
     {ORBIS_NET_SOL_SOCKET,  ORBIS_NET_SO_NAME,              false, true,  AllKinds,            false, false, false},
     {ORBIS_NET_SOL_SOCKET,  ORBIS_NET_SO_NBIO,              true,  true,  AllKinds,            false, false, false},
+    {ORBIS_NET_SOL_SOCKET,  BsdNoSigPipe,                   true,  true,  AllKinds,            false, true,  false},
     {ORBIS_NET_SOL_SOCKET,  ORBIS_NET_SO_ONESBCAST,         true,  true,  AllKinds,            false, true,  false},
     {ORBIS_NET_SOL_SOCKET,  ORBIS_NET_SO_POLICY,            true,  true,  AllKinds,            false, false, false},
     {ORBIS_NET_SOL_SOCKET,  ORBIS_NET_SO_PRIORITY,          true,  true,  AllKinds,            false, false, false},
@@ -221,6 +229,8 @@ constexpr OptionRule OptionRules[] = {
     {ORBIS_NET_SOL_SOCKET,  ORBIS_NET_SO_TYPE,              true,  false, AllKinds,            false, false, false},
     {ORBIS_NET_SOL_SOCKET,  ORBIS_NET_SO_USECRYPTO,         true,  true,  KindUdpP2P | KindTcpP2P, false, false, false},
     {ORBIS_NET_SOL_SOCKET,  ORBIS_NET_SO_USESIGNATURE,      true,  true,  KindUdpP2P | KindTcpP2P, false, false, false},
+    {ORBIS_NET_SOL_SOCKET,  OrbisSolSocketOpt04000000,      true,  true,  AllKinds,            false, true,  false},
+    {ORBIS_NET_SOL_SOCKET,  OrbisSolSocketOpt08000000,      true,  true,  AllKinds,            false, true,  false},
     {ORBIS_NET_IPPROTO_IP,  ORBIS_NET_IP_ADD_MEMBERSHIP,    false, true,  KindUdp | KindRaw,  false, false, false},
     {ORBIS_NET_IPPROTO_IP,  ORBIS_NET_IP_DROP_MEMBERSHIP,   false, true,  KindUdp | KindRaw,  false, false, false},
     {ORBIS_NET_IPPROTO_IP,  IpDontFrag,                    true,  true,  Datagrams | KindRaw, false, true, false},
@@ -636,6 +646,9 @@ s32 PS4_SYSV_ABI sceNetBind(OrbisNetId s, const OrbisNetSockaddr* addr, u32 addr
     if (const auto r = Core::Net::SocketGetInfo(s, &info); r.error != Error::Ok) {
         return Return(r);
     }
+    const auto* proc = Core::TryCurProc();
+    const bool allow_reserved_port =
+        proc != nullptr && proc->process_type == Kernel::ORBIS_KERNEL_PROCESS_TYPE_SYSTEM;
     if (info.p2p) {
         const P2PKind kind = KindOf(info);
         P2P::Endpoint udp;
@@ -650,7 +663,7 @@ s32 PS4_SYSV_ABI sceNetBind(OrbisNetId s, const OrbisNetSockaddr* addr, u32 addr
         // P2P sockets share the transport, so no UDP port is bound here.
         const bool reserved =
             kind == P2PKind::Stream ? IsReservedPort(port) : IsReservedP2PVport(port);
-        if (port != 0 && reserved) {
+        if (port != 0 && reserved && !allow_reserved_port) {
             return SetErrno(ReservedPortErrno);
         }
         const auto r = Core::Net::P2PSocketBind(s, port);
@@ -672,7 +685,7 @@ s32 PS4_SYSV_ABI sceNetBind(OrbisNetId s, const OrbisNetSockaddr* addr, u32 addr
     } else if (host.ss_family == AF_INET6) {
         port = ntohs(reinterpret_cast<const sockaddr_in6*>(&host)->sin6_port);
     }
-    if (port != 0 && IsReservedPort(port)) {
+    if (port != 0 && IsReservedPort(port) && !allow_reserved_port) {
         return SetErrno(ReservedPortErrno);
     }
     const auto r = Core::Net::SocketBind(s, reinterpret_cast<sockaddr*>(&host), host_len);
