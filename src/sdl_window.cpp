@@ -21,6 +21,7 @@
 #include "core/libraries/ime/ime_keyboard.h"
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/pad/pad.h"
+#include "core/libraries/system/systemservice.h"
 #include "core/libraries/system/userservice.h"
 #include "core/user_settings.h"
 #include "imgui/friends_layer.h"
@@ -34,6 +35,10 @@
 #ifdef __APPLE__
 #include <SDL3/SDL_metal.h>
 #endif
+#ifdef _WIN32
+#include <powrprof.h>
+#include <windows.h>
+#endif
 #include <core/emulator_settings.h>
 #include "core/libraries/keyboard/keyboard.h"
 #include "core/libraries/mouse/sdl_mouse.h"
@@ -43,6 +48,33 @@ CMRC_DECLARE(res);
 namespace Frontend {
 
 using namespace Libraries::Pad;
+
+namespace {
+
+bool SDLCALL WatchApplicationActivity(void*, SDL_Event* event) {
+    using Libraries::SystemService::SetApplicationBackground;
+    if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND ||
+        event->type == SDL_EVENT_DID_ENTER_BACKGROUND) {
+        SetApplicationBackground(true);
+    } else if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+        SetApplicationBackground(false);
+    }
+    return true;
+}
+
+#ifdef _WIN32
+ULONG CALLBACK OnPowerNotification(void*, ULONG type, void*) {
+    using Libraries::SystemService::SetApplicationSuspended;
+    if (type == PBT_APMSUSPEND) {
+        SetApplicationSuspended(true);
+    } else if (type == PBT_APMRESUMEAUTOMATIC || type == PBT_APMRESUMESUSPEND) {
+        SetApplicationSuspended(false);
+    }
+    return ERROR_SUCCESS;
+}
+#endif
+
+} // namespace
 
 static OrbisPadButtonDataOffset SDLGamepadToOrbisButton(u8 button) {
     using OPBDO = OrbisPadButtonDataOffset;
@@ -133,6 +165,17 @@ WindowSDL::WindowSDL(s32 width_, s32 height_, Input::GameControllers* controller
     if (window == nullptr) {
         UNREACHABLE_MSG("Failed to create window handle: {}", SDL_GetError());
     }
+    if (!SDL_AddEventWatch(WatchApplicationActivity, nullptr)) {
+        LOG_WARNING(Frontend, "Failed to watch application activity: {}", SDL_GetError());
+    }
+#ifdef _WIN32
+    DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS notification{OnPowerNotification, nullptr};
+    const auto notification_result = PowerRegisterSuspendResumeNotification(
+        DEVICE_NOTIFY_CALLBACK, &notification, &suspend_notification);
+    if (notification_result != ERROR_SUCCESS) {
+        LOG_WARNING(Frontend, "Failed to register suspend notifications: {}", notification_result);
+    }
+#endif
 
     SDL_SetWindowMinimumSize(window, 640, 360);
 
@@ -192,7 +235,14 @@ WindowSDL::WindowSDL(s32 width_, s32 height_, Input::GameControllers* controller
     }
 }
 
-WindowSDL::~WindowSDL() = default;
+WindowSDL::~WindowSDL() {
+#ifdef _WIN32
+    if (suspend_notification) {
+        PowerUnregisterSuspendResumeNotification(suspend_notification);
+    }
+#endif
+    SDL_RemoveEventWatch(WatchApplicationActivity, nullptr);
+}
 
 void WindowSDL::SetIcon(std::span<const u8> png_data) {
     if (png_data.empty()) {
@@ -213,6 +263,11 @@ void WindowSDL::WaitEvent() {
     }
     controllers.FlushPendingNotifications();
 
+    const bool key_released = event.type == SDL_EVENT_KEY_UP;
+    const auto released_key = key_released ? event.key.key : SDLK_UNKNOWN;
+    if (key_released) {
+        OnKeyboardMouseInput(&event);
+    }
     if (Libraries::Ime::ProcessImeKeyboardEvent(event)) {
         return;
     }
@@ -243,8 +298,12 @@ void WindowSDL::WaitEvent() {
     case SDL_EVENT_MOUSE_WHEEL:
     case SDL_EVENT_MOUSE_WHEEL_OFF:
     case SDL_EVENT_KEY_DOWN:
-    case SDL_EVENT_KEY_UP:
         OnKeyboardMouseInput(&event);
+        break;
+    case SDL_EVENT_KEY_UP:
+        if (!key_released || event.key.key != released_key) {
+            OnKeyboardMouseInput(&event);
+        }
         break;
     case SDL_EVENT_GAMEPAD_ADDED:
     case SDL_EVENT_GAMEPAD_REMOVED:

@@ -341,6 +341,7 @@ struct InputSettings {
     Setting<bool> ime_accessibility_enabled{false};   // specific
     Setting<bool> ime_direct_input{false};            // specific
     Setting<std::vector<int>> ime_input_languages;
+    Setting<std::vector<s32>> ime_keyboard_users;
     Setting<bool> ime_url_mail_short_panel{false}; // specific
     Setting<std::string> ime_keyboard_layout{""};
     Setting<bool> is_circle_enter{false}; // specific
@@ -377,8 +378,9 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(InputSettings, cursor_state, cursor_hide_time
                                    motion_controls_enabled, use_unified_input_config,
                                    default_controller_id, background_controller_input,
                                    ime_accessibility_enabled, ime_direct_input, ime_input_languages,
-                                   ime_url_mail_short_panel, ime_keyboard_layout, camera_id,
-                                   is_circle_enter, use_mice_as_mice, use_keyboard_as_keyboard)
+                                   ime_keyboard_users, ime_url_mail_short_panel,
+                                   ime_keyboard_layout, camera_id, is_circle_enter,
+                                   use_mice_as_mice, use_keyboard_as_keyboard)
 // -------------------------------
 // Audio settings
 // -------------------------------
@@ -815,6 +817,7 @@ public:
     SETTING_FORWARD_BOOL(m_input, ImeAccessibilityEnabled, ime_accessibility_enabled)
     SETTING_FORWARD_BOOL(m_input, ImeDirectInput, ime_direct_input)
     SETTING_FORWARD(m_input, ImeInputLanguages, ime_input_languages)
+    SETTING_FORWARD(m_input, ImeKeyboardUsers, ime_keyboard_users)
     SETTING_FORWARD_BOOL(m_input, ImeUrlMailShortPanel, ime_url_mail_short_panel)
     SETTING_FORWARD(m_input, ImeKeyboardLayout, ime_keyboard_layout)
     SETTING_FORWARD(m_input, DefaultControllerId, default_controller_id)

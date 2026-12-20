@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <optional>
+#include <span>
 #include <imgui.h>
 
 #include "core/libraries/ime/ime_common.h"
@@ -204,6 +205,7 @@ struct ImeKbLayoutModel {
     u8 cols = 10;
     u8 rows = 6;
     u8 function_rows = static_cast<u8>(ImeSelectionGridIndex::DefaultFunctionRows);
+    std::span<const u8> cell_key_indices{};
 };
 
 enum class ImeTopPanelElementId : u8 {
@@ -290,6 +292,10 @@ inline const ImeKbKeySpec* ResolveImeKeyboardKeyAt(const ImeKbLayoutModel& layou
     }
     if (!layout.keys || layout.key_count == 0) {
         return nullptr;
+    }
+    if (!layout.cell_key_indices.empty()) {
+        const u8 index = layout.cell_key_indices[row * grid_cols + col];
+        return index == 0 ? nullptr : &layout.keys[index - 1];
     }
 
     const ImeKbKeySpec* resolved = nullptr;

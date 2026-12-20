@@ -132,6 +132,7 @@ private:
 
     State m_state;
     Libraries::Pad::OrbisPadButtonDataOffset m_guest_consumed_buttons{};
+    bool m_guest_consumed_right_trigger{};
 
     std::mutex m_state_mutex;
     RingBufferQueue<State> m_states_queue;

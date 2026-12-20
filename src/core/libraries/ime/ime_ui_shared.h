@@ -8,6 +8,8 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 #include <imgui_internal.h>
 
 #include "common/types.h"
@@ -25,6 +27,45 @@ namespace Libraries::Ime {
 
 bool IsImeKeyPanelHidden(OrbisImeOption option, OrbisImeExtOption extended,
                          OrbisImeDisableDevice disabled);
+ImeKbGridLayout BuildImeKeyboardGridLayout(const ImePanelMetrics& metrics,
+                                           const ImeKbLayoutModel& model, float key_gap_y);
+
+enum class PanelSelectionTarget : u8 {
+    Input = 0,
+    Prediction = 1,
+    Close = 2,
+    Keyboard = 3,
+};
+
+class ImeTopPanelNavigation {
+public:
+    struct Element {
+        PanelSelectionTarget target;
+        int min_col;
+        int max_col;
+    };
+
+    explicit ImeTopPanelNavigation(const ImeTopPanelLayoutConfig& config);
+
+    int ColumnCount() const;
+    int KeyboardToTopColumn(int col, int keyboard_cols) const;
+    int TopToKeyboardColumn(int col, int keyboard_cols) const;
+    int ElementIndexForColumn(int col) const;
+    int ElementIndexForTarget(PanelSelectionTarget target) const;
+    const Element& GetElement(int index) const;
+    int ClampColumn(PanelSelectionTarget target, int col) const;
+
+private:
+    std::vector<int> column_elements;
+    std::vector<Element> elements;
+};
+
+const ImeTopPanelNavigation& GetImeTopPanelNavigation(const ImeKbLayoutSelection& selection);
+
+std::optional<int> FindImeTopPanelNavigationColumn(const ImeTopPanelNavigation& navigation, int col,
+                                                   int origin, int direction, bool repeat,
+                                                   ImeEdgeWrapNavState& wrap_state, double now);
+
 void LockImeWindowScroll();
 void DrawImePanelBorder();
 void DrawImeTopPanelBackground(ImVec2 position, ImVec2 size, ImU32 color, ImDrawFlags corners);
@@ -38,10 +79,16 @@ std::shared_ptr<const ImeDictionary> LoadImeApplicationDictionary(
 int DrawImeCandidates(const ImeComposition& composition, ImVec2 position, ImVec2 size,
                       bool pointer_enabled, std::optional<ImVec2> aim, bool aim_pressed,
                       const ImeStyleConfig& style);
+struct ImeKeyboardKey {
+    ImGuiKey key;
+    ImeKeyboardLink link;
+};
+
 void CaptureImeCompositionInput(ImeComposition& composition, std::vector<ImeKeyboardText>& pending,
                                 bool native_input_active,
                                 std::optional<ImeKeyboardContext> context = {},
-                                bool capture_direct = false);
+                                bool capture_direct = false,
+                                std::vector<ImeKeyboardKey>* keys = nullptr);
 
 struct VirtualPadSnapshot {
     u32 buttons = 0;
@@ -53,7 +100,8 @@ struct VirtualPadSnapshot {
     bool circle_enter = false;
 };
 
-void ConsumeOskFinishButtonsForGuest(const VirtualPadSnapshot& snapshot, bool cancel_shortcut);
+void ConsumeOskFinishButtonsForGuest(const VirtualPadSnapshot& snapshot, bool cancel_shortcut,
+                                     bool trigger_shortcut);
 
 constexpr double kPanelEdgeWrapHoldDelaySec = 0.5;
 constexpr float kSelectorFadeOutDurationSec = 0.2f;
@@ -61,8 +109,17 @@ constexpr float kSelectorPressPulseDurationSec = 0.2f;
 constexpr float kSelectorPressPulseExpandBorderFactor = 1.0f;
 
 ImVec4 BrightenColor(ImU32 color, float delta);
+void ConvertOrbisToUTF8(const char16_t* orbis_text, std::size_t orbis_text_len, char* utf8_text,
+                        std::size_t utf8_text_len);
+void ConvertUTF8ToOrbis(const char* utf8_text, std::size_t utf8_text_len, char16_t* orbis_text,
+                        std::size_t orbis_text_len);
 int Utf16CountFromUtf8Range(const char* text, const char* end = nullptr);
 int Utf8ByteIndexFromUtf16Index(const char* text, int utf16_index);
+std::pair<int, int> ResolveImeSelectionRange(const char* text, int size, int caret,
+                                             std::pair<int, int> selection_bytes,
+                                             std::optional<std::pair<int, int>> osk_selection);
+int PreviousImeCharacter(const char* text, int caret_utf16);
+int NextImeCharacter(const char* text, int caret_utf16);
 int MoveImeCaretByLine(const char* text, int caret_utf16, int direction, int& preferred_column);
 bool IsImeCharacterAllowed(unsigned int character, OrbisImeType type,
                            OrbisImeLanguage input_languages);
@@ -81,7 +138,8 @@ bool DrawImeInputText(const char* label, const char* hint, char* buffer, int cap
                       const ImVec2& size, ImGuiInputTextFlags flags,
                       ImGuiInputTextCallback callback, void* userdata, bool password,
                       bool disable_clipboard);
-bool FilterImeText(OrbisImeTextFilter filter, std::u16string& text, u32 max_length, u32& caret);
+bool FilterImeText(OrbisImeTextFilter filter, std::u16string& text, u32 max_length, u32& caret,
+                   bool allow_surrogate_pairs = false);
 void InsertImeInputNewline(ImGuiInputTextCallbackData* data, int max_utf16);
 bool RejectInputCharByUtf16Limit(const ImGuiInputTextCallbackData* data, int max_utf16);
 bool ClampInputBufferToUtf16Limit(ImGuiInputTextCallbackData* data, int max_utf16);
@@ -142,23 +200,22 @@ VirtualPadSnapshot ReadVirtualPadSnapshot(Libraries::UserService::OrbisUserServi
                                           float delta_time, bool include_imgui_fallback = true);
 
 struct OskPadInputState {
-    u32& prev_virtual_buttons;
-    bool& prev_virtual_cross_down;
-    bool& prev_virtual_lstick_left_down;
-    bool& prev_virtual_lstick_right_down;
-    bool& prev_virtual_lstick_up_down;
-    bool& prev_virtual_lstick_down_down;
-    int& left_stick_repeat_dir;
-    double& left_stick_next_repeat_time;
-    double& virtual_cross_next_repeat_time;
-    bool& prev_virtual_dpad_left_down;
-    bool& prev_virtual_dpad_right_down;
-    bool& prev_virtual_dpad_up_down;
-    bool& prev_virtual_dpad_down_down;
-    double& virtual_dpad_left_next_repeat_time;
-    double& virtual_dpad_right_next_repeat_time;
-    double& virtual_dpad_up_next_repeat_time;
-    double& virtual_dpad_down_next_repeat_time;
+    u32 prev_virtual_buttons = 0;
+    bool prev_virtual_lstick_left_down = false;
+    bool prev_virtual_lstick_right_down = false;
+    bool prev_virtual_lstick_up_down = false;
+    bool prev_virtual_lstick_down_down = false;
+    int left_stick_repeat_dir = 0;
+    double left_stick_next_repeat_time = 0.0;
+    double virtual_cross_next_repeat_time = 0.0;
+    bool prev_virtual_dpad_left_down = false;
+    bool prev_virtual_dpad_right_down = false;
+    bool prev_virtual_dpad_up_down = false;
+    bool prev_virtual_dpad_down_down = false;
+    double virtual_dpad_left_next_repeat_time = 0.0;
+    double virtual_dpad_right_next_repeat_time = 0.0;
+    double virtual_dpad_up_next_repeat_time = 0.0;
+    double virtual_dpad_down_next_repeat_time = 0.0;
 };
 
 struct OskPadInputFrame {
@@ -279,6 +336,9 @@ inline void ApplyOskPanelNavToKeyboardParams(KeyboardDrawParams& kb_params,
 OskPadInputFrame ComputeOskPadInputFrame(const VirtualPadSnapshot& virtual_pad,
                                          bool allow_osk_shortcuts, bool first_render,
                                          OskPadInputState& state);
+bool ShouldEnterImeTopPanel(const ImeKbLayoutModel& keyboard, int row, int col,
+                            const OskPadInputFrame& input, ImeEdgeWrapNavState& wrap_state,
+                            double now);
 void CommitOskPadInputFrame(const OskPadInputFrame& frame, OskPadInputState& state);
 
 void DisarmMenuActivate(bool& menu_activate_armed);

@@ -298,6 +298,15 @@ const ImeTopPanelLayoutConfig& GetImeTopPanelLayoutConfig(const ImeKbLayoutSelec
                                                           : kTopPanelDefaultLayout;
 }
 
+const ImeTopPanelNavigation& GetImeTopPanelNavigation(const ImeKbLayoutSelection& selection) {
+    if (selection.family == ImeKbLayoutFamily::Numeric) {
+        static const ImeTopPanelNavigation navigation(kTopPanelNumericLayout);
+        return navigation;
+    }
+    static const ImeTopPanelNavigation navigation(kTopPanelDefaultLayout);
+    return navigation;
+}
+
 ImU32 ImeColorToImU32(const OrbisImeColor& color) {
     return IM_COL32(color.r, color.g, color.b, color.a);
 }
@@ -450,32 +459,15 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
         return total;
     };
 
-    const auto idx = [grid_cols](int row, int col) { return row * grid_cols + col; };
-    thread_local std::vector<const ImeKbKeySpec*> occupied;
-    thread_local std::vector<bool> is_anchor;
-    occupied.assign(static_cast<std::size_t>(grid_rows * grid_cols), nullptr);
-    is_anchor.assign(static_cast<std::size_t>(grid_rows * grid_cols), false);
-
-    for (std::size_t i = 0; i < model->key_count; ++i) {
-        const ImeKbKeySpec& key = model->keys[i];
-        if (key.col_span == 0 || key.row_span == 0) {
-            continue;
-        }
-        if (key.row >= grid_rows || key.col >= grid_cols) {
-            continue;
-        }
-
-        const int row_start = key.row;
-        const int col_start = key.col;
-        const int row_end = std::min(grid_rows, static_cast<int>(key.row + key.row_span));
-        const int col_end = std::min(grid_cols, static_cast<int>(key.col + key.col_span));
-        is_anchor[static_cast<std::size_t>(idx(row_start, col_start))] = true;
-        for (int row = row_start; row < row_end; ++row) {
-            for (int col = col_start; col < col_end; ++col) {
-                occupied[static_cast<std::size_t>(idx(row, col))] = &key;
-            }
-        }
+    auto grid_model = *model;
+    if (model->rows != grid_rows || model->cols != grid_cols) {
+        grid_model.rows = static_cast<u8>(grid_rows);
+        grid_model.cols = static_cast<u8>(grid_cols);
+        grid_model.cell_key_indices = {};
     }
+    const auto key_at = [&](int row, int col) {
+        return ResolveImeKeyboardKeyAt(grid_model, row, col);
+    };
 
     struct RenderedKey {
         const ImeKbKeySpec* key = nullptr;
@@ -497,9 +489,8 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
 
     for (int row = 0; row < grid_rows; ++row) {
         for (int col = 0; col < grid_cols; ++col) {
-            const std::size_t cell_index = static_cast<std::size_t>(idx(row, col));
-            const ImeKbKeySpec* key = occupied[cell_index];
-            if (key && !is_anchor[cell_index]) {
+            const ImeKbKeySpec* key = key_at(row, col);
+            if (key && (key->row != row || key->col != col)) {
                 continue;
             }
 
@@ -637,10 +628,7 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
     }
 
     const auto is_selectable_cell = [&](int row, int col) {
-        if (row < 0 || row >= grid_rows || col < 0 || col >= grid_cols) {
-            return false;
-        }
-        const ImeKbKeySpec* key = occupied[static_cast<std::size_t>(idx(row, col))];
+        const ImeKbKeySpec* key = key_at(row, col);
         return key && key->action != ImeKbKeyAction::None;
     };
 
@@ -767,8 +755,7 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
             return;
         }
 
-        const ImeKbKeySpec* origin_key =
-            occupied[static_cast<std::size_t>(idx(nav_state.cursor_row, nav_state.cursor_col))];
+        const ImeKbKeySpec* origin_key = key_at(nav_state.cursor_row, nav_state.cursor_col);
         if (origin_key && origin_key->action == ImeKbKeyAction::None) {
             origin_key = nullptr;
         }
@@ -782,7 +769,7 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
             row = (next_row + grid_rows) % grid_rows;
             col = (next_col + grid_cols) % grid_cols;
 
-            const ImeKbKeySpec* candidate_key = occupied[static_cast<std::size_t>(idx(row, col))];
+            const ImeKbKeySpec* candidate_key = key_at(row, col);
             if (!candidate_key || candidate_key->action == ImeKbKeyAction::None) {
                 continue;
             }
@@ -885,8 +872,7 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
     if (selected_render_index < 0) {
         const auto [visible_row, visible_col] = visible_cell_for_cursor();
         if (is_selectable_cell(visible_row, visible_col)) {
-            const ImeKbKeySpec* selected_spec =
-                occupied[static_cast<std::size_t>(idx(visible_row, visible_col))];
+            const ImeKbKeySpec* selected_spec = key_at(visible_row, visible_col);
             for (int i = 0; i < static_cast<int>(rendered_keys.size()); ++i) {
                 const auto& key = rendered_keys[static_cast<std::size_t>(i)];
                 if (key.key == selected_spec && key.selectable) {
@@ -1356,7 +1342,7 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
         if (!params.allow_pointer_input) {
             continue;
         }
-        ImGui::PushID(idx(key.row, key.col));
+        ImGui::PushID(key.row * grid_cols + key.col);
         ImGui::SetCursorScreenPos(key.pos);
         ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
         (void)ImGui::InvisibleButton("##ImeGridKey", key.size);

@@ -44,6 +44,7 @@
 #include "core/kernel/kernel.h"
 #include "core/kernel/self.h"
 #include "core/kernel/self_patches.h"
+#include "core/libraries/ime/ime.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
@@ -146,6 +147,7 @@ void Emulator::Shutdown() {
     if (exit_done) {
         return;
     }
+    Libraries::Ime::SaveImeKeyboardPreference();
     Common::Log::Flush();
     Libraries::SaveData::Backup::StopThread();
     Storage::DataBase::Instance().Close();

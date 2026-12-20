@@ -4,6 +4,9 @@
 #pragma once
 
 #include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 #include <imgui.h>
 #include "common/cstring.h"
@@ -11,7 +14,7 @@
 #include "core/libraries/ime/ime_composition.h"
 #include "core/libraries/ime/ime_dialog.h"
 #include "core/libraries/ime/ime_kb_layout.h"
-#include "core/libraries/ime/ime_keyboard.h"
+#include "core/libraries/ime/ime_ui_shared.h"
 #include "imgui/imgui_layer.h"
 
 namespace Libraries::ImeDialog {
@@ -29,7 +32,6 @@ class ImeDialogState final {
     friend ImeDialogUi;
 
     bool input_changed = false;
-    u64 generation = 0;
     OrbisImeOption option = OrbisImeOption::DEFAULT;
     int caret_index = 0;
     int caret_byte_index = 0;
@@ -70,31 +72,27 @@ class ImeDialogState final {
         current_text;
 
 public:
+    struct TextFilterInput {
+        OrbisImeTextFilter filter;
+        std::u16string text;
+        u32 max_length;
+        u32 caret;
+    };
+
     ImeDialogState();
-    ImeDialogState(const OrbisImeDialogParam* param, const OrbisImeParamExtended* extended);
+    ImeDialogState(const OrbisImeDialogParam* param, const OrbisImeParamExtended* extended,
+                   std::u16string_view dialog_title, std::u16string_view dialog_placeholder);
     ImeDialogState(const ImeDialogState& other) = delete;
     ImeDialogState& operator=(ImeDialogState&& other);
 
     bool CopyTextToOrbisBuffer(bool use_original);
-    bool CallTextFilter();
+    std::optional<TextFilterInput> TakeTextFilterInput();
+    void ApplyFilteredText(const TextFilterInput& input, u32 original_caret);
     bool NormalizeNewlines();
     bool ClampCurrentTextToMaxLen();
-
-private:
-    bool ConvertOrbisToUTF8(const char16_t* orbis_text, std::size_t orbis_text_len, char* utf8_text,
-                            std::size_t native_text_len);
-    bool ConvertUTF8ToOrbis(const char* native_text, std::size_t utf8_text_len,
-                            char16_t* orbis_text, std::size_t orbis_text_len);
 };
 
 class ImeDialogUi final : public ImGui::Layer {
-    enum class PanelSelectionTarget : u8 {
-        Input = 0,
-        Prediction = 1,
-        Close = 2,
-        Keyboard = 3,
-    };
-
     enum class EditMenuPopup : u8 {
         None = 0,
         Main = 1,
@@ -107,6 +105,7 @@ class ImeDialogUi final : public ImGui::Layer {
 
     bool keypanel_hidden = false;
     bool first_render = true;
+    bool keyboard_grid_rendered = false;
     bool accept_armed = false;
     bool native_input_active = false;
     bool direct_input_enabled = false;
@@ -124,30 +123,14 @@ class ImeDialogUi final : public ImGui::Layer {
     bool request_input_select_all = false;
     bool text_select_mode = false;
     bool pending_input_selection_apply = false;
-    bool prev_virtual_cross_down = false;
-    bool prev_virtual_lstick_left_down = false;
-    bool prev_virtual_lstick_right_down = false;
-    bool prev_virtual_lstick_up_down = false;
-    bool prev_virtual_lstick_down_down = false;
-    int left_stick_repeat_dir = 0;
-    double left_stick_next_repeat_time = 0.0;
-    double virtual_cross_next_repeat_time = 0.0;
     double virtual_triangle_next_repeat_time = 0.0;
-    u32 prev_virtual_buttons = 0;
+    Libraries::Ime::OskPadInputState panel_pad_state;
     bool prev_virtual_square_down = false;
     bool prev_virtual_l1_down = false;
     bool prev_virtual_r1_down = false;
-    bool prev_virtual_dpad_left_down = false;
-    bool prev_virtual_dpad_right_down = false;
-    bool prev_virtual_dpad_up_down = false;
-    bool prev_virtual_dpad_down_down = false;
     double virtual_square_next_repeat_time = 0.0;
     double virtual_l1_next_repeat_time = 0.0;
     double virtual_r1_next_repeat_time = 0.0;
-    double virtual_dpad_left_next_repeat_time = 0.0;
-    double virtual_dpad_right_next_repeat_time = 0.0;
-    double virtual_dpad_up_next_repeat_time = 0.0;
-    double virtual_dpad_down_next_repeat_time = 0.0;
     Libraries::Ime::ImeEdgeWrapNavState panel_vertical_nav_state{};
     bool panel_position_initialized = false;
     bool panel_layout_anchor_initialized = false;
@@ -164,7 +147,8 @@ class ImeDialogUi final : public ImGui::Layer {
     int text_select_anchor_utf16 = -1;
     int text_select_focus_utf16 = -1;
     int top_virtual_col = 0;
-    PanelSelectionTarget panel_selection = PanelSelectionTarget::Keyboard;
+    Libraries::Ime::PanelSelectionTarget panel_selection =
+        Libraries::Ime::PanelSelectionTarget::Keyboard;
     int pending_keyboard_row = -1;
     int pending_keyboard_col = -1;
     int last_keyboard_selected_row = 0;
@@ -196,9 +180,6 @@ private:
 
     bool DrawInputText(const Libraries::Ime::ImePanelMetrics& metrics,
                        bool pointer_selection_enabled);
-    bool DrawMultiLineInputText(const Libraries::Ime::ImePanelMetrics& metrics,
-                                bool pointer_selection_enabled);
-
     static int InputTextCallback(ImGuiInputTextCallbackData* data);
 };
 

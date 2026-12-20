@@ -101,6 +101,11 @@ int GameController::ReadStates(State* states, int states_num) {
 void GameController::ConsumeButtonsForGuest(OrbisPadButtonDataOffset buttons) {
     std::lock_guard lock{m_state_mutex};
     m_guest_consumed_buttons |= m_state.buttonsState & buttons;
+    if (True(buttons & OrbisPadButtonDataOffset::R2)) {
+        m_guest_consumed_right_trigger |=
+            True(m_state.buttonsState & OrbisPadButtonDataOffset::R2) ||
+            m_state.axes[std::to_underlying(Axis::TriggerRight)] != 0;
+    }
 }
 
 void GameController::Button(OrbisPadButtonDataOffset button, bool is_pressed) {
@@ -190,6 +195,7 @@ void GameController::DisconnectController() {
     const u8 connected_count = m_state.connected_count;
     m_state = {};
     m_guest_consumed_buttons = {};
+    m_guest_consumed_right_trigger = false;
     m_state.connected_count = connected_count;
     std::fill(gyro_buf, gyro_buf + 3, 0.0f);
     std::fill(accel_buf, accel_buf + 3, 0.0f);
@@ -217,6 +223,10 @@ void GameController::UpdateOrientationLocked(u64 timestamp) {
 State GameController::GuestStateLocked() const {
     State state = m_state;
     state.buttonsState &= ~m_guest_consumed_buttons;
+    if (m_guest_consumed_right_trigger) {
+        state.buttonsState &= ~OrbisPadButtonDataOffset::R2;
+        state.axes[std::to_underlying(Axis::TriggerRight)] = 0;
+    }
     state.guest_intercepted = ImGui::Core::IsGamepadInputCaptured();
     return state;
 }
@@ -226,6 +236,10 @@ void GameController::PushStateLocked(u64 timestamp) {
         timestamp = Core::GetGuestProcessTime();
     }
     m_state.UpdateAxisSmoothing(timestamp);
+    if (m_state.axes[std::to_underlying(Axis::TriggerRight)] == 0 &&
+        False(m_state.buttonsState & OrbisPadButtonDataOffset::R2)) {
+        m_guest_consumed_right_trigger = false;
+    }
     m_state.OnGyro(gyro_buf);
     m_state.OnAccel(accel_buf);
     UpdateOrientationLocked(timestamp);
