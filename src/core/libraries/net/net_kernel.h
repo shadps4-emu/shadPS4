@@ -53,5 +53,7 @@ s64 PS4_SYSV_ABI sys_recvfrom(OrbisNetId s, void* buf, u64 len, int flags, Orbis
 s64 PS4_SYSV_ABI sys_recvmsg(OrbisNetId s, OrbisNetMsghdr* msg, int flags);
 int PS4_SYSV_ABI sys_htons(u16 v);
 int PS4_SYSV_ABI sys_htonl(u32 v);
+const char* PS4_SYSV_ABI sys_inet_ntop(s32 af, const void* src, char* dst, u32 size);
+s32 PS4_SYSV_ABI sys_inet_pton(s32 af, const char* src, void* dst);
 
 } // namespace Libraries::Net
