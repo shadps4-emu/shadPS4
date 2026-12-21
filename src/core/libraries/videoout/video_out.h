@@ -148,6 +148,7 @@ void EnsureCompositorPortOpen();
 void SubmitCompositorFlip(VAddr address, const BufferAttribute& attribute, s64 flip_arg);
 void SetCompositorVisible(bool visible);
 bool IsCompositorVisible();
+void WakeProcessVideoOut(s32 pid);
 void CleanupProcessVideoOut(s32 pid);
 
 void RegisterLib(HleModuleDefinition& module);

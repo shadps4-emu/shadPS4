@@ -189,6 +189,20 @@ void VideoOutDriver::Close(s32 handle) {
     }
 }
 
+void VideoOutDriver::WakeProcessPorts(s32 pid) {
+    if (pid == 0) {
+        return;
+    }
+    std::scoped_lock lock{mutex};
+    for (auto& port : ports) {
+        if (port.is_open && !port.is_compositor && port.owner_pid == pid) {
+            std::scoped_lock vo_lock{port.vo_mutex};
+            port.vo_cv.notify_all();
+            port.vblank_cv.notify_all();
+        }
+    }
+}
+
 void VideoOutDriver::CloseProcessPorts(s32 pid) {
     if (pid == 0) {
         return;

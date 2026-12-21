@@ -88,6 +88,7 @@ public:
 
     int Open(const ServiceThreadParams* params, bool is_compositor = false);
     void Close(s32 handle);
+    void WakeProcessPorts(s32 pid);
     void CloseProcessPorts(s32 pid);
 
     VideoOutPort* GetPort(s32 handle);

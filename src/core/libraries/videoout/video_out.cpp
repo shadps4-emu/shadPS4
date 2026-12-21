@@ -487,15 +487,27 @@ s32 PS4_SYSV_ABI sceVideoOutGetDeviceCapabilityInfo(
 s32 PS4_SYSV_ABI sceVideoOutWaitVblank(s32 handle) {
     auto* port = driver->GetPort(handle);
     if (!port) {
+        if (Kernel::IsCurrentProcessTerminating()) {
+            Kernel::PthreadTestCancel();
+        }
         return ORBIS_VIDEO_OUT_ERROR_INVALID_HANDLE;
     }
 
-    std::unique_lock lock{port->vo_mutex};
-    const auto prev_counter = port->vblank_status.count;
-    Kernel::ScopedSafeSuspend safe_suspend;
-    port->vblank_cv.wait(
-        lock, [&]() { return prev_counter != port->vblank_status.count || !port->is_open; });
-    return port->is_open ? ORBIS_OK : ORBIS_VIDEO_OUT_ERROR_INVALID_HANDLE;
+    bool open = false;
+    {
+        std::unique_lock lock{port->vo_mutex};
+        const auto prev_counter = port->vblank_status.count;
+        Kernel::ScopedSafeSuspend safe_suspend;
+        port->vblank_cv.wait(lock, [&]() {
+            return prev_counter != port->vblank_status.count || !port->is_open ||
+                   Kernel::IsCurrentProcessTerminating();
+        });
+        open = port->is_open;
+    }
+    if (Kernel::IsCurrentProcessTerminating()) {
+        Kernel::PthreadTestCancel();
+    }
+    return open ? ORBIS_OK : ORBIS_VIDEO_OUT_ERROR_INVALID_HANDLE;
 }
 
 s32 PS4_SYSV_ABI sceVideoOutColorSettingsSetGamma(SceVideoOutColorSettings* settings, float gamma) {
@@ -688,6 +700,12 @@ void SetCompositorVisible(bool visible) {
 
 bool IsCompositorVisible() {
     return g_compositor_visible.load(std::memory_order_relaxed);
+}
+
+void WakeProcessVideoOut(s32 pid) {
+    if (driver != nullptr) {
+        driver->WakeProcessPorts(pid);
+    }
 }
 
 void CleanupProcessVideoOut(s32 pid) {
