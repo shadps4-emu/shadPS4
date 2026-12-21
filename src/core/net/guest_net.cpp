@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -44,6 +45,12 @@ const Host::WakeHandle* ThreadWake() {
 }
 
 struct GuestSocket {
+    struct PendingRights {
+        u64 byte_offset;
+        u64 token;
+        std::vector<s32> fds;
+    };
+
     GuestSocket(Host::NativeSocket native_, int type_, u32 generation_)
         : native(native_), type(type_), generation(generation_) {}
     GuestSocket(std::shared_ptr<P2P::DatagramSocket> dgram, u32 generation_)
@@ -52,19 +59,7 @@ struct GuestSocket {
     GuestSocket(std::shared_ptr<P2P::StreamSocket> stream, u32 generation_)
         : native(Host::InvalidSocket), type(SOCK_STREAM), generation(generation_),
           p2p_stream(std::move(stream)) {}
-    ~GuestSocket() {
-        // P2P streams still close gracefully (FIN, TIME-WAIT) inside the transport.
-        if (p2p_stream) {
-            p2p_stream->Close();
-        }
-        if (p2p_dgram) {
-            p2p_dgram->Close();
-        }
-        if (native != Host::InvalidSocket && type == SOCK_STREAM) {
-            Host::PrepareClose(native, !nonblocking);
-        }
-        Host::CloseSocket(native);
-    }
+    ~GuestSocket();
     GuestSocket(const GuestSocket&) = delete;
     GuestSocket& operator=(const GuestSocket&) = delete;
 
@@ -108,6 +103,15 @@ struct GuestSocket {
     std::mutex reg_mutex;
     bool closed = false;
     std::vector<std::weak_ptr<GuestEpoll>> epolls;
+
+    bool is_pair = false;
+    std::weak_ptr<GuestSocket> peer;
+    std::mutex send_order_mutex;
+    std::mutex rights_mutex;
+    u64 sent_bytes = 0;
+    u64 recv_bytes = 0;
+    u64 next_rights_token = 1;
+    std::deque<PendingRights> pending_rights;
 };
 
 struct GuestEpoll {
@@ -258,6 +262,17 @@ public:
         allocator_ = std::move(allocator);
     }
 
+    void CloseFd(s32 fd) {
+        std::function<void(s32)> close_fd;
+        {
+            std::scoped_lock lock{alloc_mutex_};
+            close_fd = allocator_.close_fd;
+        }
+        if (close_fd) {
+            close_fd(fd);
+        }
+    }
+
 private:
     struct Entry {
         Object object;
@@ -301,6 +316,30 @@ private:
 };
 
 ObjectTable g_objects;
+
+GuestSocket::~GuestSocket() {
+    std::deque<PendingRights> leftover;
+    {
+        std::scoped_lock lock{rights_mutex};
+        leftover.swap(pending_rights);
+    }
+    for (const auto& entry : leftover) {
+        for (const s32 fd : entry.fds) {
+            g_objects.CloseFd(fd);
+        }
+    }
+    // P2P streams still close gracefully (FIN, TIME-WAIT) inside the transport.
+    if (p2p_stream) {
+        p2p_stream->Close();
+    }
+    if (p2p_dgram) {
+        p2p_dgram->Close();
+    }
+    if (native != Host::InvalidSocket && type == SOCK_STREAM) {
+        Host::PrepareClose(native, !nonblocking);
+    }
+    Host::CloseSocket(native);
+}
 std::atomic<u32> g_next_generation{1};
 
 std::mutex g_p2p_mutex;
@@ -663,6 +702,10 @@ NetResult SocketCreatePair(int family, int type, int protocol, s32 ids[2]) {
     }
     auto first = std::make_shared<GuestSocket>(natives[0], type, g_next_generation.fetch_add(1));
     auto second = std::make_shared<GuestSocket>(natives[1], type, g_next_generation.fetch_add(1));
+    first->is_pair = true;
+    second->is_pair = true;
+    first->peer = second;
+    second->peer = first;
     const NetResult a = g_objects.Insert(std::move(first));
     if (a.error != Error::Ok) {
         return a;
@@ -807,7 +850,7 @@ NetResult SocketAccept(s32 id, sockaddr* addr, socklen_t* len) {
 }
 
 NetResult SocketSendTo(s32 id, const void* buf, size_t len, int host_flags, bool dontwait,
-                       const sockaddr* addr, socklen_t addr_len) {
+                       const sockaddr* addr, socklen_t addr_len, std::span<const s32> send_fds) {
     const auto s = g_objects.Get<GuestSocket>(id);
     if (!s) {
         return NetResult::Fail(Error::BadF);
@@ -815,35 +858,69 @@ NetResult SocketSendTo(s32 id, const void* buf, size_t len, int host_flags, bool
     if (s->IsP2P()) {
         return NetResult::Fail(Error::Inval); // use P2PSocketSendTo
     }
-    if (s->type != SOCK_STREAM) {
-        // UDP/RAW sends never block on PS4. A full buffer silently drops the datagram.
-        if (ConsumePendingAbort(*s, Side::Send)) {
-            return NetResult::Fail(AbortedError);
-        }
-        if (IsLimitedBroadcast(addr, addr_len) && !BroadcastAllowed(s->native)) {
-            // FreeBSD gives EACCES without SO_BROADCAST. macOS would say EHOSTUNREACH.
-            return NetResult::Fail(Error::Acces);
-        }
-        const auto io = Host::SendTo(s->native, buf, len, host_flags, addr, addr_len);
-        if (io.error == Error::WouldBlock || io.error == Error::NoBufs) {
-            return NetResult::Ok(static_cast<s64>(len));
-        }
-        if (io.error == Error::NotConn && addr == nullptr) {
-            // BSD and Linux give EDESTADDRREQ here, Windows ENOTCONN.
-            return NetResult::Fail(Error::DestAddrReq);
-        }
-        return io.error == Error::Ok ? NetResult::Ok(io.value) : NetResult::Fail(io.error);
+    if (!send_fds.empty() && !s->is_pair) {
+        return NetResult::Fail(Error::OpNotSupp);
     }
-    const auto* bytes = static_cast<const u8*>(buf);
-    return SendAll(*s, len, !dontwait && !s->nonblocking, s->type == SOCK_STREAM, [&](size_t sent) {
-        const size_t chunk = std::min(len - sent, MaxStreamSendChunk);
-        const auto io = Host::SendTo(s->native, bytes + sent, chunk, host_flags, addr, addr_len);
-        return NetResult{io.value, io.error};
-    });
+
+    auto send_once = [&]() -> NetResult {
+        if (s->type != SOCK_STREAM) {
+            // UDP/RAW sends never block on PS4. A full buffer silently drops the datagram.
+            if (ConsumePendingAbort(*s, Side::Send)) {
+                return NetResult::Fail(AbortedError);
+            }
+            if (IsLimitedBroadcast(addr, addr_len) && !BroadcastAllowed(s->native)) {
+                // FreeBSD gives EACCES without SO_BROADCAST. macOS would say EHOSTUNREACH.
+                return NetResult::Fail(Error::Acces);
+            }
+            const auto io = Host::SendTo(s->native, buf, len, host_flags, addr, addr_len);
+            if (io.error == Error::WouldBlock || io.error == Error::NoBufs) {
+                return NetResult::Ok(static_cast<s64>(len));
+            }
+            if (io.error == Error::NotConn && addr == nullptr) {
+                // BSD and Linux give EDESTADDRREQ here, Windows ENOTCONN.
+                return NetResult::Fail(Error::DestAddrReq);
+            }
+            return io.error == Error::Ok ? NetResult::Ok(io.value) : NetResult::Fail(io.error);
+        }
+        const auto* bytes = static_cast<const u8*>(buf);
+        return SendAll(
+            *s, len, !dontwait && !s->nonblocking, s->type == SOCK_STREAM, [&](size_t sent) {
+                const size_t chunk = std::min(len - sent, MaxStreamSendChunk);
+                const auto io =
+                    Host::SendTo(s->native, bytes + sent, chunk, host_flags, addr, addr_len);
+                return NetResult{io.value, io.error};
+            });
+    };
+
+    if (!s->is_pair) {
+        return send_once();
+    }
+
+    std::scoped_lock order_lock{s->send_order_mutex};
+    const auto peer = s->peer.lock();
+    u64 rights_token = 0;
+    if (!send_fds.empty()) {
+        if (!peer) {
+            return NetResult::Fail(Error::Pipe);
+        }
+        std::scoped_lock rights_lock{peer->rights_mutex};
+        rights_token = peer->next_rights_token++;
+        peer->pending_rights.push_back(
+            {s->sent_bytes, rights_token, std::vector<s32>(send_fds.begin(), send_fds.end())});
+    }
+    const NetResult result = send_once();
+    if (result.error == Error::Ok && result.value > 0) {
+        s->sent_bytes += static_cast<u64>(result.value);
+    } else if (rights_token != 0 && peer) {
+        std::scoped_lock rights_lock{peer->rights_mutex};
+        std::erase_if(peer->pending_rights,
+                      [rights_token](const auto& entry) { return entry.token == rights_token; });
+    }
+    return result;
 }
 
 NetResult SocketRecvFrom(s32 id, void* buf, size_t len, int host_flags, bool dontwait,
-                         sockaddr* addr, socklen_t* addr_len) {
+                         sockaddr* addr, socklen_t* addr_len, std::vector<s32>* recv_fds) {
     const auto s = g_objects.Get<GuestSocket>(id);
     if (!s) {
         return NetResult::Fail(Error::BadF);
@@ -854,17 +931,40 @@ NetResult SocketRecvFrom(s32 id, void* buf, size_t len, int host_flags, bool don
     const bool blocking = !dontwait && !s->nonblocking;
     // Host socket is non-blocking, so MSG_WAITALL is handled here.
     const bool waitall = (host_flags & MSG_WAITALL) != 0;
+    const bool peek = (host_flags & MSG_PEEK) != 0;
     host_flags &= ~MSG_WAITALL;
     const auto deadline = SocketDeadline(s->rcv_timeout_us);
     auto* bytes = static_cast<u8*>(buf);
-    return ReceiveAll(len, blocking && waitall && s->type == SOCK_STREAM, [&](size_t got) {
-        return RunBlocking(*s, Side::Recv, Host::Readable, deadline, blocking, [&] {
-            const auto io =
-                Host::RecvFrom(s->native, bytes + got, len - got, host_flags,
-                               got == 0 ? addr : nullptr, got == 0 ? addr_len : nullptr);
-            return NetResult{io.value, io.error};
+    const NetResult result =
+        ReceiveAll(len, blocking && waitall && s->type == SOCK_STREAM, [&](size_t got) {
+            return RunBlocking(*s, Side::Recv, Host::Readable, deadline, blocking, [&] {
+                const auto io =
+                    Host::RecvFrom(s->native, bytes + got, len - got, host_flags,
+                                   got == 0 ? addr : nullptr, got == 0 ? addr_len : nullptr);
+                return NetResult{io.value, io.error};
+            });
         });
-    });
+    if (result.error == Error::Ok && result.value > 0 && !peek && s->is_pair) {
+        std::vector<s32> dropped_fds;
+        {
+            std::scoped_lock rights_lock{s->rights_mutex};
+            s->recv_bytes += static_cast<u64>(result.value);
+            while (!s->pending_rights.empty() &&
+                   s->pending_rights.front().byte_offset < s->recv_bytes) {
+                auto& fds = s->pending_rights.front().fds;
+                if (recv_fds != nullptr) {
+                    recv_fds->insert(recv_fds->end(), fds.begin(), fds.end());
+                } else {
+                    dropped_fds.insert(dropped_fds.end(), fds.begin(), fds.end());
+                }
+                s->pending_rights.pop_front();
+            }
+        }
+        for (const s32 fd : dropped_fds) {
+            g_objects.CloseFd(fd);
+        }
+    }
+    return result;
 }
 
 NetResult SocketShutdown(s32 id, int how) {

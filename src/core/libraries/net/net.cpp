@@ -28,6 +28,7 @@
 #include "common/logging/log.h"
 #include "core/kernel/dynlib.h"
 #include "core/libraries/error_codes.h"
+#include "core/libraries/kernel/file_system.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
@@ -2093,7 +2094,7 @@ s32 PS4_SYSV_ABI sceNetRecv(OrbisNetId s, void* buf, u64 len, s32 flags) {
 }
 
 static s32 sceNetRecvfromImpl(OrbisNetId s, void* buf, u64 len, s32 flags, OrbisNetSockaddr* addr,
-                              u32* paddrlen) {
+                              u32* paddrlen, std::vector<s32>* recv_fds = nullptr) {
     const auto msg = ToHostMsgFlags(flags);
     if (msg.peeklen && buf == nullptr) {
         // MSG_PEEKLEN with no buffer: peek into our own and return the size waiting.
@@ -2130,7 +2131,7 @@ static s32 sceNetRecvfromImpl(OrbisNetId s, void* buf, u64 len, s32 flags, Orbis
     socklen_t host_len = sizeof(host);
     const auto r = Core::Net::SocketRecvFrom(
         s, buf, static_cast<size_t>(len), msg.host, msg.dontwait,
-        addr ? reinterpret_cast<sockaddr*>(&host) : nullptr, addr ? &host_len : nullptr);
+        addr ? reinterpret_cast<sockaddr*>(&host) : nullptr, addr ? &host_len : nullptr, recv_fds);
     if (r.error == Error::Ok && addr != nullptr) {
         ToOrbisSockaddr(reinterpret_cast<sockaddr*>(&host), host_len, addr, paddrlen);
     }
@@ -2156,6 +2157,11 @@ s32 PS4_SYSV_ABI sceNetRecvfrom(OrbisNetId s, void* buf, u64 len, s32 flags, Orb
     return r;
 }
 
+constexpr u32 OrbisCmsgAlign(u32 len) {
+    return (len + 7u) & ~7u;
+}
+constexpr u32 OrbisCmsgHeaderSpace = OrbisCmsgAlign(sizeof(OrbisNetCmsghdr));
+
 static s32 sceNetRecvmsgImpl(OrbisNetId s, OrbisNetMsghdr* msg, s32 flags) {
     if (msg == nullptr) {
         return SetErrno(ORBIS_NET_EFAULT);
@@ -2168,9 +2174,11 @@ static s32 sceNetRecvmsgImpl(OrbisNetId s, OrbisNetMsghdr* msg, s32 flags) {
         return SetErrno(e);
     }
     u32 namelen = msg->msg_name != nullptr ? msg->msg_namelen : 0;
-    const s32 r = sceNetRecvfrom(s, buffer.data(), buffer.size(), flags,
-                                 static_cast<OrbisNetSockaddr*>(msg->msg_name),
-                                 msg->msg_name != nullptr ? &namelen : nullptr);
+    const u32 control_cap = msg->msg_control != nullptr ? msg->msg_controllen : 0;
+    std::vector<s32> recv_fds;
+    const s32 r = sceNetRecvfromImpl(s, buffer.data(), buffer.size(), flags,
+                                     static_cast<OrbisNetSockaddr*>(msg->msg_name),
+                                     msg->msg_name != nullptr ? &namelen : nullptr, &recv_fds);
     if (r < 0) {
         return r;
     }
@@ -2182,11 +2190,38 @@ static s32 sceNetRecvmsgImpl(OrbisNetId s, OrbisNetMsghdr* msg, s32 flags) {
         offset += chunk;
     }
     msg->msg_namelen = namelen;
+    msg->msg_flags = 0;
+    if (msg->msg_control != nullptr) {
+        msg->msg_controllen = 0;
+    }
+    if (!recv_fds.empty()) {
+        const u32 data_len = static_cast<u32>(recv_fds.size() * sizeof(s32));
+        const u32 cmsg_len = OrbisCmsgHeaderSpace + data_len;
+        const u32 cmsg_space = OrbisCmsgHeaderSpace + OrbisCmsgAlign(data_len);
+        if (msg->msg_control != nullptr && control_cap >= cmsg_len) {
+            const u32 out_len = std::min(control_cap, cmsg_space);
+            auto* dst = static_cast<u8*>(msg->msg_control);
+            std::memset(dst, 0, out_len);
+            const OrbisNetCmsghdr hdr{cmsg_len, ORBIS_NET_SOL_SOCKET, ORBIS_NET_SCM_RIGHTS};
+            std::memcpy(dst, &hdr, sizeof(hdr));
+            std::memcpy(dst + OrbisCmsgHeaderSpace, recv_fds.data(), data_len);
+            msg->msg_controllen = out_len;
+        } else {
+            if (msg->msg_control != nullptr) {
+                msg->msg_flags |= ORBIS_NET_MSG_CTRUNC;
+            }
+            for (const s32 fd : recv_fds) {
+                Kernel::posix_close(fd);
+            }
+        }
+    }
     return r;
 }
 
 s32 PS4_SYSV_ABI sceNetRecvmsg(OrbisNetId s, OrbisNetMsghdr* msg, s32 flags) {
+    AbortIfTerminating();
     const s32 r = sceNetRecvmsgImpl(s, msg, flags);
+    AbortIfTerminating();
     if (r > 0) {
         CountTraffic(s, false, r);
     }
@@ -2345,16 +2380,66 @@ s32 PS4_SYSV_ABI sceNetSend(OrbisNetId s, const void* buf, u64 len, s32 flags) {
     return sceNetSendto(s, buf, len, flags, nullptr, 0);
 }
 
+static s32 sceNetSendtoImpl(OrbisNetId s, const void* buf, u64 len, s32 flags,
+                            const OrbisNetSockaddr* addr, u32 addrlen,
+                            std::span<const s32> send_fds = {});
+
 static s32 sceNetSendmsgImpl(OrbisNetId s, const OrbisNetMsghdr* msg, s32 flags) {
     if (msg == nullptr) {
         return SetErrno(ORBIS_NET_EFAULT);
     }
+    std::vector<s32> dup_fds;
+    const auto close_dups = [&]() {
+        for (const s32 fd : dup_fds) {
+            Kernel::posix_close(fd);
+        }
+        dup_fds.clear();
+    };
     if (msg->msg_control != nullptr && msg->msg_controllen != 0) {
-        LOG_WARNING(Lib_Net, "ancillary data ignored ({} bytes)", msg->msg_controllen);
+        if (msg->msg_controllen < sizeof(OrbisNetCmsghdr)) {
+            return SetErrno(ORBIS_NET_EINVAL);
+        }
+        const auto* base = static_cast<const u8*>(msg->msg_control);
+        u32 offset = 0;
+        while (offset + sizeof(OrbisNetCmsghdr) <= msg->msg_controllen) {
+            OrbisNetCmsghdr hdr{};
+            std::memcpy(&hdr, base + offset, sizeof(hdr));
+            if (hdr.cmsg_len < sizeof(OrbisNetCmsghdr) ||
+                hdr.cmsg_len > msg->msg_controllen - offset) {
+                close_dups();
+                return SetErrno(ORBIS_NET_EINVAL);
+            }
+            if (hdr.cmsg_level == ORBIS_NET_SOL_SOCKET && hdr.cmsg_type == ORBIS_NET_SCM_RIGHTS) {
+                if (hdr.cmsg_len >= OrbisCmsgHeaderSpace) {
+                    const u32 data_len = hdr.cmsg_len - OrbisCmsgHeaderSpace;
+                    const u32 count = data_len / sizeof(s32);
+                    for (u32 i = 0; i < count; ++i) {
+                        s32 src_fd = -1;
+                        std::memcpy(&src_fd, base + offset + OrbisCmsgHeaderSpace + i * sizeof(s32),
+                                    sizeof(src_fd));
+                        const s32 dup_fd = Kernel::posix_dup(src_fd);
+                        if (dup_fd < 0) {
+                            close_dups();
+                            return SetErrno(ORBIS_NET_EBADF);
+                        }
+                        dup_fds.push_back(dup_fd);
+                    }
+                }
+            } else {
+                LOG_WARNING(Lib_Net, "ancillary data ignored (level={:#x}, type={:#x}, len={})",
+                            hdr.cmsg_level, hdr.cmsg_type, hdr.cmsg_len);
+            }
+            const u32 step = OrbisCmsgAlign(hdr.cmsg_len);
+            if (step == 0 || step > msg->msg_controllen - offset) {
+                break;
+            }
+            offset += step;
+        }
     }
     // Gather into one buffer so a datagram goes out whole.
     std::vector<u8> buffer;
     if (const int e = GatherSize(*msg, &buffer); e != 0) {
+        close_dups();
         return SetErrno(e);
     }
     size_t offset = 0;
@@ -2362,8 +2447,13 @@ static s32 sceNetSendmsgImpl(OrbisNetId s, const OrbisNetMsghdr* msg, s32 flags)
         std::memcpy(buffer.data() + offset, msg->msg_iov[i].iov_base, msg->msg_iov[i].iov_len);
         offset += msg->msg_iov[i].iov_len;
     }
-    return sceNetSendto(s, buffer.data(), buffer.size(), flags,
-                        static_cast<const OrbisNetSockaddr*>(msg->msg_name), msg->msg_namelen);
+    const s32 r = sceNetSendtoImpl(s, buffer.data(), buffer.size(), flags,
+                                   static_cast<const OrbisNetSockaddr*>(msg->msg_name),
+                                   msg->msg_namelen, dup_fds);
+    if (r <= 0) {
+        close_dups();
+    }
+    return r;
 }
 
 s32 PS4_SYSV_ABI sceNetSendmsg(OrbisNetId s, const OrbisNetMsghdr* msg, s32 flags) {
@@ -2379,7 +2469,8 @@ s32 PS4_SYSV_ABI sceNetSendmsg(OrbisNetId s, const OrbisNetMsghdr* msg, s32 flag
 }
 
 static s32 sceNetSendtoImpl(OrbisNetId s, const void* buf, u64 len, s32 flags,
-                            const OrbisNetSockaddr* addr, u32 addrlen) {
+                            const OrbisNetSockaddr* addr, u32 addrlen,
+                            std::span<const s32> send_fds) {
     if (buf == nullptr && len != 0) {
         return SetErrno(ORBIS_NET_EFAULT);
     }
@@ -2436,7 +2527,7 @@ static s32 sceNetSendtoImpl(OrbisNetId s, const void* buf, u64 len, s32 flags,
     }
     return Return(Core::Net::SocketSendTo(s, buf, static_cast<size_t>(len), msg.host, msg.dontwait,
                                           addr ? reinterpret_cast<sockaddr*>(&host) : nullptr,
-                                          host_len));
+                                          host_len, send_fds));
 }
 
 s32 PS4_SYSV_ABI sceNetSendto(OrbisNetId s, const void* buf, u64 len, s32 flags,

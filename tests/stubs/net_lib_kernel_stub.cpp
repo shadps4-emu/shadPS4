@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <thread>
 
+#include "core/libraries/kernel/file_system.h"
 #include "core/libraries/kernel/threads.h"
 #include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/kernel/time.h"
@@ -62,5 +63,13 @@ bool IsCurrentProcessTerminating() noexcept {
 }
 
 void PthreadTestCancel() {}
+
+s32 PS4_SYSV_ABI posix_close(s32) {
+    return 0;
+}
+
+s32 PS4_SYSV_ABI posix_dup(s32) {
+    return -1;
+}
 
 } // namespace Libraries::Kernel

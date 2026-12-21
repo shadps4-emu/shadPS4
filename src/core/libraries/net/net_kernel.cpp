@@ -76,6 +76,7 @@ void InstallKernelIntegration() {
                 return fd;
             },
         .release = [](s32 fd) { FDTable::Instance()->DeleteHandle(fd); },
+        .close_fd = [](s32 fd) { Libraries::Kernel::posix_close(fd); },
     });
     SetKernelErrnoHook([](int orbis_errno) { *Libraries::Kernel::__Error() = orbis_errno; });
     SetSystemHooks({
