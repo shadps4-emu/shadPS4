@@ -86,7 +86,8 @@ static s32 FindFallbackFocusAppId(s32 excluding_app_id) {
         if (!proc || proc->exited || proc->app_id == excluding_app_id) {
             continue;
         }
-        if (proc->process_name.find("SceShellUI") != std::string::npos) {
+        if (proc->cusa_name == "NPXS20001" ||
+            proc->process_name.find("SceShellUI") != std::string::npos) {
             return proc->app_id;
         }
         if (fallback == 0 && proc->pid != Core::PrimaryProc().pid) {
@@ -1257,6 +1258,11 @@ static VAddr OrbisRtldEntry(Core::Proc& process, VAddr stack_base) {
 
 void SetApplicationFocusAppId(s32 app_id) {
     g_application_focus_app_id.store(app_id, std::memory_order_relaxed);
+    if (app_id > 0) {
+        s32 expected = -1;
+        g_controller_focus_app_id.compare_exchange_strong(expected, app_id,
+                                                          std::memory_order_relaxed);
+    }
     NotifyWindowTitleChanged();
 }
 
@@ -1355,7 +1361,8 @@ void OnProcessExit(s32 pid, s32 app_id) {
     if (g_application_focus_app_id.load(std::memory_order_relaxed) == app_id) {
         g_application_focus_app_id.store(fallback, std::memory_order_relaxed);
     }
-    if (g_controller_focus_app_id.load(std::memory_order_relaxed) == app_id) {
+    const s32 controller_focus = g_controller_focus_app_id.load(std::memory_order_relaxed);
+    if (controller_focus == app_id || controller_focus == -1) {
         g_controller_focus_app_id.store(fallback, std::memory_order_relaxed);
     }
     bool metadata_restored = false;
