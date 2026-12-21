@@ -919,27 +919,38 @@ s32 PS4_SYSV_ABI sceAudioOutOutput(s32 handle, void* ptr) {
     std::shared_ptr<PortOut> port = GetOpenPort(pid, port_id);
 
     if (!port) {
+        if (Kernel::IsCurrentProcessTerminating()) {
+            Kernel::PthreadTestCancel();
+        }
         LOG_ERROR(Lib_AudioOut, "Port is not opened {}", port_id);
         return ORBIS_AUDIO_OUT_ERROR_NOT_OPENED;
     }
 
     s32 samples_sent = 0;
+    bool port_closed = false;
     {
         std::unique_lock lock{port->mutex};
         port->output_waiters++;
-        port->output_cv.wait(lock, [&] { return !port->output_ready || port->closing; });
+        port->output_cv.wait(lock, [&] {
+            return !port->output_ready || port->closing || Kernel::IsCurrentProcessTerminating();
+        });
         port->output_waiters--;
 
-        if (port->closing) {
-            LOG_DEBUG(Lib_AudioOut, "Port {} closed while waiting for drain", port_id);
-            return ORBIS_AUDIO_OUT_ERROR_NOT_OPENED;
-        }
-
-        if (ptr != nullptr) {
+        if (port->closing || Kernel::IsCurrentProcessTerminating()) {
+            port_closed = true;
+        } else if (ptr != nullptr) {
             std::memcpy(port->output_buffer, ptr, port->BufferSize());
             port->output_ready = true;
             samples_sent = port->buffer_frames;
         }
+    }
+    if (Kernel::IsCurrentProcessTerminating()) {
+        port.reset();
+        Kernel::PthreadTestCancel();
+    }
+    if (port_closed) {
+        LOG_DEBUG(Lib_AudioOut, "Port {} closed while waiting for drain", port_id);
+        return ORBIS_AUDIO_OUT_ERROR_NOT_OPENED;
     }
 
     return samples_sent;
@@ -1016,6 +1027,12 @@ s32 PS4_SYSV_ABI sceAudioOutOutputs(OrbisAudioOutOutputParam* param, u32 num) {
             // Get port
             auto port = proc_it->second.ports[port_id];
             if (!port) {
+                if (Kernel::IsCurrentProcessTerminating()) {
+                    locks.clear();
+                    ports.clear();
+                    read_lock.unlock();
+                    Kernel::PthreadTestCancel();
+                }
                 LOG_ERROR(Lib_AudioOut, "Port not opened {}", port_id);
                 return ORBIS_AUDIO_OUT_ERROR_NOT_OPENED;
             }
@@ -1036,11 +1053,18 @@ s32 PS4_SYSV_ABI sceAudioOutOutputs(OrbisAudioOutOutputParam* param, u32 num) {
     // Wait for all ports to be ready
     for (u32 i = 0; i < num; i++) {
         ports[i]->output_waiters++;
-        ports[i]->output_cv.wait(locks[i],
-                                 [&] { return !ports[i]->output_ready || ports[i]->closing; });
+        ports[i]->output_cv.wait(locks[i], [&] {
+            return !ports[i]->output_ready || ports[i]->closing ||
+                   Kernel::IsCurrentProcessTerminating();
+        });
         ports[i]->output_waiters--;
 
-        if (ports[i]->closing) {
+        if (ports[i]->closing || Kernel::IsCurrentProcessTerminating()) {
+            locks.clear();
+            ports.clear();
+            if (Kernel::IsCurrentProcessTerminating()) {
+                Kernel::PthreadTestCancel();
+            }
             LOG_DEBUG(Lib_AudioOut, "Port closed while waiting for drain");
             return ORBIS_AUDIO_OUT_ERROR_NOT_OPENED;
         }
@@ -1634,6 +1658,30 @@ s32 PS4_SYSV_ABI sceAudioOutSetSystemDebugState(OrbisAudioOutSystemDebugStateEle
 
     loudness_measurement.store(param->value, std::memory_order_relaxed);
     return ORBIS_OK;
+}
+
+void WakeProcessAudioOut(s32 pid) {
+    std::array<std::shared_ptr<PortOut>, ORBIS_AUDIO_OUT_NUM_PORTS> ports_to_wake{};
+    {
+        std::shared_lock read_lock{g_process_states_mutex};
+        const auto it = g_process_states.find(pid);
+        if (it == g_process_states.end()) {
+            return;
+        }
+        ports_to_wake = it->second.ports;
+    }
+    for (auto& port : ports_to_wake) {
+        if (!port) {
+            continue;
+        }
+        {
+            std::unique_lock port_lock{port->mutex};
+            port->closing = true;
+            port->output_ready = false;
+        }
+        port->output_thread_stop.request_stop();
+        port->output_cv.notify_all();
+    }
 }
 
 void CleanupProcessAudioOut(s32 pid) {

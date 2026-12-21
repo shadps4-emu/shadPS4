@@ -442,6 +442,7 @@ s32 PS4_SYSV_ABI sceAudioOutSetSystemDebugState(OrbisAudioOutSystemDebugStateEle
 s32 ForceClosePort(s32 handle);
 void AdjustVol();
 void SetMusicPlayerDisabled(bool disabled);
+void WakeProcessAudioOut(s32 pid);
 void CleanupProcessAudioOut(s32 pid);
 void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::AudioOut
