@@ -1406,6 +1406,16 @@ s32 PS4_SYSV_ABI posix_sysctlbyname(const char* name, void* oldp, size_t* oldlen
         return CopyOutSysctl(oldp, oldlenp, osrelease, sizeof(osrelease));
     }
 
+    if (name_view == "kern.rng_pseudo") {
+        std::array<u8, 64> rng{};
+        std::random_device rd;
+        for (size_t i = 0; i < rng.size(); i += sizeof(u32)) {
+            const u32 word = rd();
+            std::memcpy(rng.data() + i, &word, sizeof(word));
+        }
+        return CopyOutSysctl(oldp, oldlenp, rng.data(), rng.size());
+    }
+
     LOG_WARNING(Lib_Kernel, "sysctlbyname: unknown name '{}'", name);
     SetPosixErrno(ENOENT);
     return -1;
