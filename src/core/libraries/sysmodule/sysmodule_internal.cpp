@@ -94,11 +94,9 @@ bool IsDeferredSystemLleModule(std::string_view module_name) {
     } else if (module_name.ends_with(".prx")) {
         module_name.remove_suffix(4);
     }
-    static constexpr std::array<std::string_view, 4> DeferredModules{
-        "libSceNpCommon",
-        "libSceNpManager",
-        "libSceUserService",
-        "libSceLoginMgrServer",
+    static constexpr std::array<std::string_view, 6> DeferredModules{
+        "libSceNpCommon",       "libSceNpManager", "libSceUserService",
+        "libSceLoginMgrServer", "libSceIme",       "libSceImeDialog",
     };
     return std::ranges::contains(DeferredModules, module_name);
 }

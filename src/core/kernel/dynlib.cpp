@@ -918,7 +918,8 @@ LibraryInfo* DynlibsInfo::PreloadPrxModules(std::string_view requested_path, Lib
             (requested_path == "libSceAppInstUtil.prx" || requested_path == "libSceRegMgr.prx" ||
              requested_path == "libSceNpCommon.prx" || requested_path == "libSceNpManager.prx" ||
              requested_path == "libSceUserService.prx" ||
-             requested_path == "libSceLoginMgrServer.prx");
+             requested_path == "libSceLoginMgrServer.prx" || requested_path == "libSceIme.prx" ||
+             requested_path == "libSceImeDialog.prx");
         if (!web_core_allowed && !system_prx_allowed) {
             error = KernelError::NoEnt;
             return nullptr;
@@ -3023,7 +3024,8 @@ KernelError SysDynlibLoadPrx(Proc& process, const char* path, u32 flags, s32* ha
         if (process.process_type == Libraries::Kernel::ORBIS_KERNEL_PROCESS_TYPE_SYSTEM &&
             (!Libraries::IsHleLibraryModule(filename) || filename == "libSceNpCommon.sprx" ||
              filename == "libSceNpManager.sprx" || filename == "libSceUserService.sprx" ||
-             filename == "libSceLoginMgrServer.sprx")) {
+             filename == "libSceLoginMgrServer.sprx" || filename == "libSceIme.sprx" ||
+             filename == "libSceImeDialog.sprx")) {
             allow_lle = true;
         }
     }
