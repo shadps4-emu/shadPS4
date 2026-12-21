@@ -478,9 +478,12 @@ int ProcessStates(OrbisPadData* pData, const Input::State* states, s32 num) {
         proc_privileged = g_privileged_pids.contains(proc->pid);
     }
     const bool impose_overlaid = Libraries::SystemService::IsImposeScreenOverlaid();
+    const s32 application_focus = Libraries::Kernel::GetApplicationFocusAppId();
+    const bool shell_owns_focus =
+        proc_privileged && (impose_overlaid || (controller_focus == -1 && proc != nullptr &&
+                                                proc->app_id == application_focus));
     const bool unfocused_controller = controller_focus != 0 && proc != nullptr &&
-                                      proc->app_id != controller_focus &&
-                                      !(impose_overlaid && proc_privileged);
+                                      proc->app_id != controller_focus && !shell_owns_focus;
     const bool gamepad_input_intercepted =
         ImGui::Core::IsGamepadInputCaptured() ||
         (!proc_privileged &&
