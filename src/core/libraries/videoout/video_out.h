@@ -145,9 +145,11 @@ s32 PS4_SYSV_ABI sceVideoOutAdjustColor(s32 handle, const SceVideoOutColorSettin
 // Internal system functions
 s32 sceVideoOutSubmitEopFlip(s32 handle, u32 buf_id, u32 mode, s64 flip_arg, void** unk);
 void EnsureCompositorPortOpen();
-void SubmitCompositorFlip(VAddr address, const BufferAttribute& attribute, s64 flip_arg);
+void SubmitCompositorFlip(VAddr address, const BufferAttribute& attribute, s64 flip_arg,
+                          bool is_overlay_layer = true);
 void SetCompositorVisible(bool visible);
 bool IsCompositorVisible();
+bool IsCompositorPresenting();
 void WakeProcessVideoOut(s32 pid);
 void CleanupProcessVideoOut(s32 pid);
 

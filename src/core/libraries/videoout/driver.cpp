@@ -221,12 +221,13 @@ void VideoOutDriver::CloseProcessPorts(s32 pid) {
     }
 }
 
-bool VideoOutDriver::HasOpenNonCompositorPortLocked(s32 app_id) const {
+bool VideoOutDriver::HasPresentedNonCompositorPortLocked(s32 app_id) const {
     if (app_id == 0) {
         return false;
     }
     for (const auto& candidate : ports) {
-        if (candidate.is_open && !candidate.is_compositor && candidate.owner_app_id == app_id) {
+        if (candidate.is_open && !candidate.is_compositor && candidate.owner_app_id == app_id &&
+            (candidate.flip_status.count > 0 || candidate.flip_status.flip_pending_num > 0)) {
             return true;
         }
     }
@@ -235,7 +236,7 @@ bool VideoOutDriver::HasOpenNonCompositorPortLocked(s32 app_id) const {
 
 bool VideoOutDriver::IsOverlayAllowedLocked() const {
     const s32 focused_app_id = Libraries::Kernel::GetApplicationFocusAppId();
-    if (!HasOpenNonCompositorPortLocked(focused_app_id)) {
+    if (!HasPresentedNonCompositorPortLocked(focused_app_id)) {
         return false;
     }
     return IsCompositorVisible() && Libraries::SystemService::IsImposeScreenOverlaid();
@@ -254,13 +255,22 @@ VideoOutDriver::PresentTarget VideoOutDriver::GetPortPresentTargetLocked(
         return port->owner_app_id == focused_app_id ? PresentTarget::Fullscreen
                                                     : PresentTarget::None;
     }
-    if (!HasOpenNonCompositorPortLocked(focused_app_id)) {
+    if (!HasPresentedNonCompositorPortLocked(focused_app_id)) {
         return PresentTarget::Fullscreen;
     }
     if (IsCompositorVisible() && Libraries::SystemService::IsImposeScreenOverlaid()) {
         return PresentTarget::Overlay;
     }
     return PresentTarget::None;
+}
+
+bool VideoOutDriver::IsCompositorPresenting() {
+    std::scoped_lock lock{mutex};
+    const s32 focused_app_id = Libraries::Kernel::GetApplicationFocusAppId();
+    if (focused_app_id == 0 || !HasPresentedNonCompositorPortLocked(focused_app_id)) {
+        return true;
+    }
+    return IsCompositorVisible() && Libraries::SystemService::IsImposeScreenOverlaid();
 }
 
 VideoOutPort* VideoOutDriver::GetPort(int handle) {

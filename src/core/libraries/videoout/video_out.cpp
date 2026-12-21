@@ -5,11 +5,13 @@
 #include <array>
 #include <atomic>
 #include <mutex>
+#include <unordered_map>
 #include <fmt/format.h>
 #include "common/assert.h"
 #include "common/elf_info.h"
 #include "common/logging/log.h"
 #include "core/emulator_settings.h"
+#include "core/kernel/dynlib.h"
 #include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/system/userservice.h"
@@ -621,10 +623,15 @@ struct CompositorSlotEntry {
     s32 group_index{-1};
 };
 
+struct CompositorPortState {
+    std::array<CompositorSlotEntry, MaxDisplayBufferGroups> slots{};
+    u32 next_slot{0};
+    s32 handle{-1};
+};
+
 std::mutex g_compositor_vo_mutex;
-std::array<CompositorSlotEntry, MaxDisplayBufferGroups> g_compositor_slots{};
-u32 g_compositor_next_slot = 0;
-s32 g_compositor_handle = -1;
+CompositorPortState g_compositor_port{};
+std::unordered_map<s32, CompositorPortState> g_client_composite_ports;
 std::atomic<bool> g_compositor_visible{true};
 
 bool SameAttribute(const BufferAttribute& a, const BufferAttribute& b) {
@@ -636,27 +643,39 @@ bool SameAttribute(const BufferAttribute& a, const BufferAttribute& b) {
 } // namespace
 
 void EnsureCompositorPortOpen() {
-    auto* port = g_compositor_handle > 0 ? driver->GetPort(g_compositor_handle) : nullptr;
+    std::scoped_lock lock{g_compositor_vo_mutex};
+    auto* port = g_compositor_port.handle > 0 ? driver->GetPort(g_compositor_port.handle) : nullptr;
     if (port == nullptr || !port->is_open) {
-        g_compositor_handle = driver->Open(nullptr, /*is_compositor=*/true);
+        g_compositor_port.handle = driver->Open(nullptr, /*is_compositor=*/true);
     }
 }
 
-void SubmitCompositorFlip(VAddr address, const BufferAttribute& attribute, s64 flip_arg) {
+void SubmitCompositorFlip(VAddr address, const BufferAttribute& attribute, s64 flip_arg,
+                          bool is_overlay_layer) {
     if (address == 0) {
         return;
     }
-    EnsureCompositorPortOpen();
-    auto* port = driver->GetPort(g_compositor_handle);
-    if (port == nullptr || !port->is_open) {
-        return;
-    }
 
+    VideoOutPort* port = nullptr;
     s32 slot_to_flip = -1;
     {
-        std::scoped_lock lk{g_compositor_vo_mutex};
-        for (u32 i = 0; i < g_compositor_slots.size(); ++i) {
-            const auto& entry = g_compositor_slots[i];
+        std::scoped_lock lock{g_compositor_vo_mutex};
+        const auto* proc = Core::TryCurProc();
+        const s32 pid = proc ? proc->pid : 0;
+        CompositorPortState& port_state =
+            is_overlay_layer ? g_compositor_port : g_client_composite_ports[pid];
+        port = port_state.handle > 0 ? driver->GetPort(port_state.handle) : nullptr;
+        if (port == nullptr || !port->is_open) {
+            port_state = CompositorPortState{};
+            port_state.handle = driver->Open(nullptr, is_overlay_layer);
+            port = port_state.handle > 0 ? driver->GetPort(port_state.handle) : nullptr;
+        }
+        if (port == nullptr || !port->is_open) {
+            return;
+        }
+
+        for (u32 i = 0; i < port_state.slots.size(); ++i) {
+            const auto& entry = port_state.slots[i];
             if (entry.group_index >= 0 && entry.address == address &&
                 SameAttribute(entry.attrib, attribute)) {
                 slot_to_flip = static_cast<s32>(i);
@@ -665,9 +684,9 @@ void SubmitCompositorFlip(VAddr address, const BufferAttribute& attribute, s64 f
         }
 
         if (slot_to_flip < 0) {
-            const u32 slot = g_compositor_next_slot % g_compositor_slots.size();
-            ++g_compositor_next_slot;
-            auto& entry = g_compositor_slots[slot];
+            const u32 slot = port_state.next_slot % port_state.slots.size();
+            ++port_state.next_slot;
+            auto& entry = port_state.slots[slot];
             if (entry.group_index >= 0) {
                 driver->UnregisterBuffers(port, entry.group_index);
                 entry.group_index = -1;
@@ -702,6 +721,10 @@ bool IsCompositorVisible() {
     return g_compositor_visible.load(std::memory_order_relaxed);
 }
 
+bool IsCompositorPresenting() {
+    return driver == nullptr || driver->IsCompositorPresenting();
+}
+
 void WakeProcessVideoOut(s32 pid) {
     if (driver != nullptr) {
         driver->WakeProcessPorts(pid);
@@ -709,6 +732,10 @@ void WakeProcessVideoOut(s32 pid) {
 }
 
 void CleanupProcessVideoOut(s32 pid) {
+    {
+        std::scoped_lock lock{g_compositor_vo_mutex};
+        g_client_composite_ports.erase(pid);
+    }
     if (driver != nullptr) {
         driver->CloseProcessPorts(pid);
     }

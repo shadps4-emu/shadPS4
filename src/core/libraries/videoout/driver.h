@@ -100,6 +100,7 @@ public:
                               const BufferAttribute* attribute);
 
     bool SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg, bool is_eop = false);
+    bool IsCompositorPresenting();
 
 private:
     enum class PresentTarget {
@@ -122,7 +123,7 @@ private:
     };
 
     void ClosePortLocked(VideoOutPort& port, std::vector<Vulkan::Frame*>& discarded_frames);
-    bool HasOpenNonCompositorPortLocked(s32 app_id) const;
+    bool HasPresentedNonCompositorPortLocked(s32 app_id) const;
     PresentTarget GetPortPresentTargetLocked(const VideoOutPort* port) const;
     bool IsOverlayAllowedLocked() const;
     void Flip(const Request& req, bool present_frame);
