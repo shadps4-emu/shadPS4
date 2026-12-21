@@ -419,10 +419,6 @@ s32 PS4_SYSV_ABI posix_ksem_getvalue(s64 id, s32* sval) {
 }
 
 s32 PS4_SYSV_ABI posix_shm_open(const char* path, s32 flags, u16 mode) {
-    std::string key;
-    if (!ValidateShmName(path, key)) {
-        return -1;
-    }
     const s32 access = flags & ORBIS_KERNEL_O_ACCMODE;
     if (access != ORBIS_KERNEL_O_RDONLY && access != ORBIS_KERNEL_O_RDWR) {
         return SetPosixError(access == ORBIS_KERNEL_O_WRONLY ? POSIX_EACCES : POSIX_EINVAL);
@@ -433,24 +429,41 @@ s32 PS4_SYSV_ABI posix_shm_open(const char* path, s32 flags, u16 mode) {
         return SetPosixError(POSIX_EINVAL);
     }
 
+    // FreeBSD 9.0 sys/mman.h defines SHM_ANON as (char*)1.
+    const bool is_anon = reinterpret_cast<uintptr_t>(path) == 1;
+    std::string key;
+    if (is_anon) {
+        if (access == ORBIS_KERNEL_O_RDONLY) {
+            return SetPosixError(POSIX_EINVAL);
+        }
+        key = "/shm_anon";
+    } else if (!ValidateShmName(path, key)) {
+        return -1;
+    }
+
     std::filesystem::path host_path;
     bool create_file = false;
     {
         std::scoped_lock lk{g_shm_mutex};
-        const auto it = g_shm_named.find(key);
-        if (it != g_shm_named.end()) {
-            if ((flags & (ORBIS_KERNEL_O_CREAT | ORBIS_KERNEL_O_EXCL)) ==
-                (ORBIS_KERNEL_O_CREAT | ORBIS_KERNEL_O_EXCL)) {
-                return SetPosixError(POSIX_EEXIST);
-            }
-            host_path = it->second.host_path;
-        } else {
-            if ((flags & ORBIS_KERNEL_O_CREAT) == 0) {
-                return SetPosixError(POSIX_ENOENT);
-            }
+        if (is_anon) {
             host_path = MakeShmHostPath(key);
-            g_shm_named.emplace(key, ShmEntry{.host_path = host_path, .unlinked = false});
             create_file = true;
+        } else {
+            const auto it = g_shm_named.find(key);
+            if (it != g_shm_named.end()) {
+                if ((flags & (ORBIS_KERNEL_O_CREAT | ORBIS_KERNEL_O_EXCL)) ==
+                    (ORBIS_KERNEL_O_CREAT | ORBIS_KERNEL_O_EXCL)) {
+                    return SetPosixError(POSIX_EEXIST);
+                }
+                host_path = it->second.host_path;
+            } else {
+                if ((flags & ORBIS_KERNEL_O_CREAT) == 0) {
+                    return SetPosixError(POSIX_ENOENT);
+                }
+                host_path = MakeShmHostPath(key);
+                g_shm_named.emplace(key, ShmEntry{.host_path = host_path, .unlinked = false});
+                create_file = true;
+            }
         }
         ++g_shm_open_counts[host_path];
     }
