@@ -3841,6 +3841,10 @@ void RegisterLib(HleModuleDefinition& module) {
     lib.Export<&Libraries::Net::sys_connect>("XVL8So3QJUk");
     lib.Export<&Libraries::Net::sys_socketex>("pG70GT5yRo4");
     lib.Export<&Libraries::Net::sys_bind>("KuOmgKoqCdY");
+    lib.Export<&Libraries::Net::sys_getpeername>("TXFFFiNldU8");
+    lib.Export<&Libraries::Net::sys_getpeername>("rTNM7adVYog");
+    lib.Export<&Libraries::Net::sys_getsockname>("RenI1lL1WFk");
+    lib.Export<&Libraries::Net::sys_getsockname>("6Gwl39KKUEI");
     lib.Export<&Libraries::Net::sys_getsockopt>("6O8EwYOgH9Y");
     lib.Export<&Libraries::Net::sys_setsockopt>("fFxGkxF2bVo");
     lib.Export<&Libraries::Net::sys_listen>("pxnCmagrtao");
@@ -3850,6 +3854,10 @@ void RegisterLib(HleModuleDefinition& module) {
     lib.Export<&Libraries::Net::sys_socketpair>("MZb0GKT3mo8");
     lib.Export<&Libraries::Net::sys_htonl>("K1S8oc61xiM");
     lib.Export<&Libraries::Net::sys_htons>("jogUIsOV3-U");
+    lib.Export<&Libraries::Net::sys_inet_ntop>("5jRCs2axtr4");
+    lib.Export<&Libraries::Net::sys_inet_ntop>("4pYihoPggn8");
+    lib.Export<&Libraries::Net::sys_inet_pton>("4n51s0zEf0c");
+    lib.Export<&Libraries::Net::sys_inet_pton>("fyPeCKJ94Hg");
     lib.Export<&Libraries::Net::sys_send>("fZOeZIOEmLw");
     lib.Export<&Libraries::Net::sys_sendto>("oBr313PppNE");
     lib.Export<&Libraries::Net::sys_sendmsg>("aNeavPDNKzA");
@@ -3872,8 +3880,10 @@ void RegisterLib(HleModuleDefinition& module) {
     lib_posix.Export<&Libraries::Net::sys_setsockopt>("fFxGkxF2bVo");
     lib_posix.Export<&Libraries::Net::sys_getsockname>("RenI1lL1WFk");
     lib_posix.Export<&Libraries::Net::sys_bind>("KuOmgKoqCdY");
-    lib_posix.Export<&Libraries::Net::sceNetInetNtop>("5jRCs2axtr4");
-    lib_posix.Export<&Libraries::Net::sceNetInetPton>("4n51s0zEf0c");
+    lib_posix.Export<&Libraries::Net::sys_inet_ntop>("5jRCs2axtr4");
+    lib_posix.Export<&Libraries::Net::sys_inet_ntop>("4pYihoPggn8");
+    lib_posix.Export<&Libraries::Net::sys_inet_pton>("4n51s0zEf0c");
+    lib_posix.Export<&Libraries::Net::sys_inet_pton>("fyPeCKJ94Hg");
     lib_posix.Export<&Libraries::Net::sys_connect>("XVL8So3QJUk");
     lib_posix.Export<&Libraries::Net::sys_accept>("3e+4Iv7IJ8U");
     lib_posix.Export<&Libraries::Net::sys_sendmsg>("aNeavPDNKzA");
