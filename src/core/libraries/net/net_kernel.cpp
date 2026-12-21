@@ -127,6 +127,23 @@ void InstallKernelIntegration() {
     });
 }
 
+s32 KernelAbort(s32 fd) {
+    const auto kind = Core::Net::GetObjectKind(fd);
+    if (!kind) {
+        return PosixError(ORBIS_NET_EBADF);
+    }
+    if (*kind == Core::Net::NetObjectKind::Socket) {
+        const auto result = Core::Net::SocketAbort(fd, Core::Net::kSocketAbortPreserveRecv |
+                                                           Core::Net::kSocketAbortPreserveSend);
+        return result.error == Error::Ok ? 0 : PosixError(ToOrbisErrno(result.error));
+    }
+    if (*kind == Core::Net::NetObjectKind::Epoll) {
+        const auto result = Core::Net::EpollAbort(fd, Core::Net::kEpollAbortPreserve);
+        return result.error == Error::Ok ? 0 : PosixError(ToOrbisErrno(result.error));
+    }
+    return 0;
+}
+
 s32 KernelClose(s32 fd) {
     const auto kind = Core::Net::GetObjectKind(fd);
     LOG_DEBUG(Lib_Net, "close({}): {}", fd,
@@ -222,26 +239,37 @@ s32 KernelDuplicate(s32 old_fd, s32 new_fd) {
 }
 
 s64 KernelSelect(std::span<Core::Net::SelectEntry> entries, s64 timeout_us) {
-    std::vector<Core::Net::SelectEntry> sockets;
-    sockets.reserve(entries.size());
-    for (auto& e : entries) {
-        e.ready = 0;
-        if (Core::Net::GetObjectKind(e.id) == Core::Net::NetObjectKind::Socket) {
-            sockets.push_back(e);
+    if (Kernel::IsCurrentProcessTerminating() && Kernel::g_curthread != nullptr) {
+        Kernel::PthreadTestCancel();
+    }
+    Core::Net::NetResult result = Core::Net::NetResult::Ok(0);
+    {
+        std::vector<Core::Net::SelectEntry> sockets;
+        sockets.reserve(entries.size());
+        for (auto& entry : entries) {
+            entry.ready = 0;
+            if (Core::Net::GetObjectKind(entry.id) == Core::Net::NetObjectKind::Socket) {
+                sockets.push_back(entry);
+            }
         }
-    }
-    const auto r = Core::Net::SocketSelect(sockets, timeout_us);
-    if (r.error != Error::Ok) {
-        return PosixError(static_cast<int>(r.error));
-    }
-    for (const auto& s : sockets) {
-        for (auto& e : entries) {
-            if (e.id == s.id) {
-                e.ready = s.ready;
+        result = Core::Net::SocketSelect(sockets, timeout_us);
+        if (result.error == Error::Ok) {
+            for (const auto& socket_entry : sockets) {
+                for (auto& entry : entries) {
+                    if (entry.id == socket_entry.id) {
+                        entry.ready = socket_entry.ready;
+                    }
+                }
             }
         }
     }
-    return r.value;
+    if (Kernel::IsCurrentProcessTerminating() && Kernel::g_curthread != nullptr) {
+        Kernel::PthreadTestCancel();
+    }
+    if (result.error != Error::Ok) {
+        return PosixError(static_cast<int>(result.error));
+    }
+    return result.value;
 }
 
 // libkernel / libScePosix socket calls

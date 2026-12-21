@@ -55,4 +55,12 @@ void PS4_SYSV_ABI posix_pthread_exit(void*) {
     std::abort(); // no test exits a thread this way
 }
 
+thread_local Pthread* g_curthread = nullptr;
+
+bool IsCurrentProcessTerminating() noexcept {
+    return false;
+}
+
+void PthreadTestCancel() {}
+
 } // namespace Libraries::Kernel
