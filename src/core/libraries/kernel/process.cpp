@@ -34,6 +34,7 @@
 #include "core/kernel/self.h"
 #include "core/libraries/app_content/app_content.h"
 #include "core/libraries/audio/audioout.h"
+#include "core/libraries/composite/composite.h"
 #include "core/libraries/kernel/aio.h"
 #include "core/libraries/kernel/equeue.h"
 #include "core/libraries/kernel/file_system.h"
@@ -1341,6 +1342,7 @@ void GetFocusedWindowTitleMetadata(std::string& id, std::string& title, std::str
 
 void OnProcessExit(s32 pid, s32 app_id) {
     CleanupProcessIpmi(pid);
+    Libraries::Composite::CleanupProcessComposite(pid);
     Libraries::VideoOut::CleanupProcessVideoOut(pid);
     Libraries::Pad::CleanupProcessPad(pid);
     Libraries::AudioOut::CleanupProcessAudioOut(pid);

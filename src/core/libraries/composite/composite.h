@@ -12,5 +12,6 @@ struct HleModuleDefinition;
 namespace Libraries::Composite {
 
 void RegisterLib(HleModuleDefinition& module);
+void CleanupProcessComposite(s32 pid);
 
 } // namespace Libraries::Composite

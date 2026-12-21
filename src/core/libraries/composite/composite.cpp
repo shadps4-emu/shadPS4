@@ -88,11 +88,14 @@ struct ClientState {
     VAddr video_addr{};
     u64 video_size{};
     std::recursive_mutex cmd_mutex;
+    DisplayBuffersState display_state{};
     std::vector<QueuedGnmContext> pending_cmds;
-    std::optional<AmdGpu::Image> active_canvas{};
+    std::array<std::optional<AmdGpu::Image>, 8> canvases{};
+    s32 active_canvas_index{-1};
     bool flip_requested{false};
     bool canvas_updated{false};
     bool display_patched{false};
+    bool keep_display_buffer{false};
     u64 gpu_clock{800000000ULL};
     u32 rendering_time{0};
     u32 process_rendering_time{0};
@@ -101,7 +104,6 @@ struct ClientState {
 std::mutex g_state_mutex;
 std::mutex g_display_mutex;
 std::unordered_map<s32, std::unique_ptr<ClientState>> g_clients;
-DisplayBuffersState g_display_state;
 u32 g_allocated_indices_mask = 0;
 u16 g_rt_width = 1920;
 u16 g_rt_height = 1080;
@@ -229,28 +231,27 @@ AmdGpu::DepthBuffer BuildDisplayDepthTarget(VAddr addr, u32 pitch, u32 aligned_h
     return db;
 }
 
-void ReleaseDisplayBuffersLocked() {
-    if (!g_display_state.initialized) {
+void ReleaseDisplayBuffersLocked(DisplayBuffersState& display_state) {
+    if (!display_state.initialized) {
         return;
     }
     if (liverpool) {
         liverpool->WaitGpuIdle();
     }
     for (u32 i = 0; i < 2; ++i) {
-        ReleasePoolMemory(g_display_state.color_phys[i], g_display_state.color_addr[i],
-                          g_display_state.color_size);
+        ReleasePoolMemory(display_state.color_phys[i], display_state.color_addr[i],
+                          display_state.color_size);
     }
-    ReleasePoolMemory(g_display_state.depth_phys, g_display_state.depth_addr,
-                      g_display_state.depth_size);
-    g_display_state = DisplayBuffersState{};
+    ReleasePoolMemory(display_state.depth_phys, display_state.depth_addr, display_state.depth_size);
+    display_state = DisplayBuffersState{};
 }
 
-bool EnsureDisplayBuffersLocked(u16 width, u16 height) {
-    if (g_display_state.initialized && g_display_state.width == width &&
-        g_display_state.height == height) {
+bool EnsureDisplayBuffersLocked(DisplayBuffersState& display_state, u16 width, u16 height) {
+    if (display_state.initialized && display_state.width == width &&
+        display_state.height == height) {
         return true;
     }
-    ReleaseDisplayBuffersLocked();
+    ReleaseDisplayBuffersLocked(display_state);
 
     const u32 pitch = Common::AlignUp<u32>(width, 128U);
     const u32 aligned_height = Common::AlignUp<u32>(height, 8U);
@@ -259,44 +260,43 @@ bool EnsureDisplayBuffersLocked(u16 width, u16 height) {
 
     for (u32 i = 0; i < 2; ++i) {
         if (AllocatePoolMemory(color_size, Kernel::ORBIS_KERNEL_WC_GARLIC,
-                               "SceCompositorDisplayColor", g_display_state.color_phys[i],
-                               g_display_state.color_addr[i]) != ORBIS_OK) {
+                               "SceCompositorDisplayColor", display_state.color_phys[i],
+                               display_state.color_addr[i]) != ORBIS_OK) {
             for (u32 j = 0; j < i; ++j) {
-                ReleasePoolMemory(g_display_state.color_phys[j], g_display_state.color_addr[j],
+                ReleasePoolMemory(display_state.color_phys[j], display_state.color_addr[j],
                                   color_size);
             }
-            g_display_state = DisplayBuffersState{};
+            display_state = DisplayBuffersState{};
             return false;
         }
-        std::memset(reinterpret_cast<void*>(g_display_state.color_addr[i]), 0, color_size);
+        std::memset(reinterpret_cast<void*>(display_state.color_addr[i]), 0, color_size);
     }
 
     if (AllocatePoolMemory(depth_size, Kernel::ORBIS_KERNEL_WC_GARLIC, "SceCompositorDisplayDepth",
-                           g_display_state.depth_phys, g_display_state.depth_addr) != ORBIS_OK) {
+                           display_state.depth_phys, display_state.depth_addr) != ORBIS_OK) {
         for (u32 i = 0; i < 2; ++i) {
-            ReleasePoolMemory(g_display_state.color_phys[i], g_display_state.color_addr[i],
-                              color_size);
+            ReleasePoolMemory(display_state.color_phys[i], display_state.color_addr[i], color_size);
         }
-        g_display_state = DisplayBuffersState{};
+        display_state = DisplayBuffersState{};
         return false;
     }
-    std::memset(reinterpret_cast<void*>(g_display_state.depth_addr), 0, depth_size);
+    std::memset(reinterpret_cast<void*>(display_state.depth_addr), 0, depth_size);
 
-    g_display_state.initialized = true;
-    g_display_state.width = width;
-    g_display_state.height = height;
-    g_display_state.back_index = 0;
-    g_display_state.color_size = color_size;
-    g_display_state.depth_size = depth_size;
+    display_state.initialized = true;
+    display_state.width = width;
+    display_state.height = height;
+    display_state.back_index = 0;
+    display_state.color_size = color_size;
+    display_state.depth_size = depth_size;
     for (u32 i = 0; i < 2; ++i) {
-        g_display_state.color_targets[i] = BuildDisplayColorTarget(
-            g_display_state.color_addr[i], width, height, pitch, aligned_height);
-        g_display_state.color_textures[i] =
-            BuildDisplayTexture(g_display_state.color_addr[i], width, height, pitch);
+        display_state.color_targets[i] = BuildDisplayColorTarget(display_state.color_addr[i], width,
+                                                                 height, pitch, aligned_height);
+        display_state.color_textures[i] =
+            BuildDisplayTexture(display_state.color_addr[i], width, height, pitch);
     }
-    g_display_state.depth_target =
-        BuildDisplayDepthTarget(g_display_state.depth_addr, pitch, aligned_height);
-    g_display_state.flip_attr = VideoOut::BufferAttribute{
+    display_state.depth_target =
+        BuildDisplayDepthTarget(display_state.depth_addr, pitch, aligned_height);
+    display_state.flip_attr = VideoOut::BufferAttribute{
         .pixel_format = VideoOut::PixelFormat::A8R8G8B8Srgb,
         .tiling_mode = VideoOut::TilingMode::Tile,
         .aspect_ratio = 0,
@@ -317,21 +317,31 @@ bool IsInClientPools(const ClientState& client, VAddr addr, u64 size) {
            IsInClientRange(client.video_addr, client.video_size, addr, size);
 }
 
-AmdGpu::Image ResolvePatchTexture(u32 id) {
+AmdGpu::Image ResolvePatchTexture(const DisplayBuffersState& display_state, u32 id) {
     const u16 low_id = static_cast<u16>(id);
     if (low_id == 0x81) {
-        return g_display_state.color_textures[g_display_state.back_index];
+        return display_state.color_textures[display_state.back_index];
     }
     if (low_id == 0x82) {
-        return g_display_state.color_textures[g_display_state.back_index ^ 1U];
+        return display_state.color_textures[display_state.back_index ^ 1U];
     }
     if (low_id == 0x80) {
         return AmdGpu::Image::Null(false);
     }
-    std::scoped_lock lk{g_state_mutex};
+    std::scoped_lock state_lock{g_state_mutex};
     if (const auto* target_client = FindClientLocked(static_cast<s32>(low_id));
-        target_client != nullptr && target_client->active_canvas.has_value()) {
-        return *target_client->active_canvas;
+        target_client != nullptr) {
+        const u16 canvas_index = static_cast<u16>(id >> 16);
+        if (canvas_index < target_client->canvases.size() &&
+            target_client->canvases[canvas_index].has_value()) {
+            return *target_client->canvases[canvas_index];
+        }
+        if (target_client->active_canvas_index >= 0 &&
+            static_cast<size_t>(target_client->active_canvas_index) <
+                target_client->canvases.size() &&
+            target_client->canvases[target_client->active_canvas_index].has_value()) {
+            return *target_client->canvases[target_client->active_canvas_index];
+        }
     }
     return AmdGpu::Image::Null(false);
 }
@@ -381,7 +391,9 @@ s32 PS4_SYSV_ABI sceCompositorInitWithProcessOrder(u32 system_size, u32 video_si
         }
     }
 
-    VideoOut::EnsureCompositorPortOpen();
+    if (process_order == 3) {
+        VideoOut::EnsureCompositorPortOpen();
+    }
 
     const VAddr sys_addr = state->system_addr;
     const VAddr vid_addr = state->video_addr;
@@ -407,20 +419,28 @@ s32 PS4_SYSV_ABI sceCompositorInit(u32 system_size, u32 video_size, u32 unk) {
     return sceCompositorInitWithProcessOrder(system_size, video_size, unk, 0);
 }
 
-s32 PS4_SYSV_ABI sceCompositorQuit() {
+void CleanupProcessComposite(s32 pid) {
     std::unique_ptr<ClientState> removed;
     {
-        std::scoped_lock lk{g_state_mutex};
-        const auto it = g_clients.find(CurrentPid());
+        std::scoped_lock state_lock{g_state_mutex};
+        const auto it = g_clients.find(pid);
         if (it == g_clients.end()) {
-            return ORBIS_OK;
+            return;
         }
         removed = std::move(it->second);
         g_clients.erase(it);
     }
 
+    {
+        std::scoped_lock display_lock{g_display_mutex};
+        ReleaseDisplayBuffersLocked(removed->display_state);
+    }
     ReleasePoolMemory(removed->video_phys, removed->video_addr, removed->video_size);
     ReleasePoolMemory(removed->system_phys, removed->system_addr, removed->system_size);
+}
+
+s32 PS4_SYSV_ABI sceCompositorQuit() {
+    CleanupProcessComposite(CurrentPid());
     return ORBIS_OK;
 }
 
@@ -564,21 +584,36 @@ s32 PS4_SYSV_ABI sceCompositorSetCompositeCanvasCommandInC(u8 index, const void*
     AmdGpu::Image canvas{};
     std::memcpy(&canvas, canvas_info, sizeof(AmdGpu::Image));
     if (canvas.Address() != 0) {
-        client->active_canvas = canvas;
+        client->canvases[index] = canvas;
+        client->active_canvas_index = index;
         client->canvas_updated = true;
-        VideoOut::SetCompositorVisible(true);
+        if (client->process_order == 3) {
+            VideoOut::SetCompositorVisible(true);
+        }
     }
     return ORBIS_OK;
 }
 
 s32 PS4_SYSV_ABI sceCompositorSetInvisibleCanvasCommand(u8 index) {
-    if (!FindCurrentClient()) {
+    auto* client = FindCurrentClient();
+    if (!client) {
         return ORBIS_COMPOSITE_ERROR_NOT_CONNECTED;
     }
     if (index > 7) {
         return ORBIS_COMPOSITE_ERROR_INVALID_ARG;
     }
-    VideoOut::SetCompositorVisible(false);
+    client->canvases[index].reset();
+    s32 visible_index = -1;
+    for (s32 canvas_index = 0; canvas_index < 8; ++canvas_index) {
+        if (client->canvases[static_cast<std::size_t>(canvas_index)].has_value()) {
+            visible_index = canvas_index;
+            break;
+        }
+    }
+    client->active_canvas_index = visible_index;
+    if (visible_index < 0 && client->process_order == 3) {
+        VideoOut::SetCompositorVisible(false);
+    }
     return ORBIS_OK;
 }
 
@@ -588,10 +623,16 @@ s32 PS4_SYSV_ABI sceCompositorSetFlipCommand() {
         return ORBIS_COMPOSITE_ERROR_NOT_CONNECTED;
     }
     client->flip_requested = true;
+    client->keep_display_buffer = false;
     return ORBIS_OK;
 }
 
 s32 PS4_SYSV_ABI sceCompositorSetKeepDisplayBufferCommand() {
+    auto* client = FindCurrentClient();
+    if (!client) {
+        return ORBIS_COMPOSITE_ERROR_NOT_CONNECTED;
+    }
+    client->keep_display_buffer = true;
     return ORBIS_OK;
 }
 
@@ -640,7 +681,10 @@ s32 PS4_SYSV_ABI sceCompositorFlush() {
         return ORBIS_COMPOSITE_ERROR_NOT_CONNECTED;
     }
 
-    if (!client->pending_cmds.empty()) {
+    const bool is_overlay_layer = (client->process_order == 3);
+    const bool should_present = !is_overlay_layer || VideoOut::IsCompositorPresenting();
+    const bool had_cmds = !client->pending_cmds.empty();
+    if (had_cmds) {
         std::vector<const u32*> dcb_addrs;
         std::vector<u32> dcb_sizes;
         std::vector<const u32*> ccb_addrs;
@@ -665,16 +709,26 @@ s32 PS4_SYSV_ABI sceCompositorFlush() {
         g_gnmdriver->sceGnmSubmitCommandBuffers(
             static_cast<u32>(dcb_addrs.size()), dcb_addrs.data(), dcb_sizes.data(),
             has_ccb ? ccb_addrs.data() : nullptr, has_ccb ? ccb_sizes.data() : nullptr);
+        g_gnmdriver->sceGnmSubmitDone();
     }
 
     const bool should_flip = client->flip_requested || client->canvas_updated;
     client->flip_requested = false;
     client->canvas_updated = false;
+    client->keep_display_buffer = false;
     if (should_flip) {
-        g_gnmdriver->sceGnmSubmitDone();
+        const bool patched_this_frame = client->display_patched;
+        client->display_patched = false;
+        if (!should_present) {
+            return ORBIS_OK;
+        }
 
-        if (client->active_canvas.has_value()) {
-            const auto& canvas = *client->active_canvas;
+        const auto active_canvas =
+            client->active_canvas_index >= 0
+                ? client->canvases[static_cast<std::size_t>(client->active_canvas_index)]
+                : std::optional<AmdGpu::Image>{};
+        if (active_canvas.has_value()) {
+            const auto& canvas = *active_canvas;
             const u32 width = static_cast<u32>(canvas.width) + 1;
             const u32 height = static_cast<u32>(canvas.height) + 1;
             const u32 pitch = std::max<u32>(static_cast<u32>(canvas.pitch) + 1, width);
@@ -687,21 +741,22 @@ s32 PS4_SYSV_ABI sceCompositorFlush() {
             attr.height = height;
             attr.pitch_in_pixel = pitch;
             attr.option = VideoOut::SCE_VIDEO_OUT_BUFFER_ATTRIBUTE_OPTION_NONE;
-            VideoOut::SubmitCompositorFlip(canvas.Address(), attr, ++g_flip_arg);
-        } else if (client->display_patched) {
+            VideoOut::SubmitCompositorFlip(canvas.Address(), attr, ++g_flip_arg, is_overlay_layer);
+        } else if (patched_this_frame) {
             VAddr flip_addr = 0;
             VideoOut::BufferAttribute flip_attr{};
             {
-                std::scoped_lock lk{g_display_mutex};
-                if (g_display_state.initialized) {
-                    const u32 idx = g_display_state.back_index;
-                    flip_addr = g_display_state.color_addr[idx];
-                    flip_attr = g_display_state.flip_attr;
-                    g_display_state.back_index = idx ^ 1U;
+                std::scoped_lock display_lock{g_display_mutex};
+                if (client->display_state.initialized) {
+                    const u32 idx = client->display_state.back_index;
+                    flip_addr = client->display_state.color_addr[idx];
+                    flip_attr = client->display_state.flip_attr;
+                    client->display_state.back_index = idx ^ 1U;
                 }
             }
             if (flip_addr != 0) {
-                VideoOut::SubmitCompositorFlip(flip_addr, flip_attr, ++g_flip_arg);
+                VideoOut::SubmitCompositorFlip(flip_addr, flip_attr, ++g_flip_arg,
+                                               is_overlay_layer);
             }
         }
     }
@@ -740,13 +795,13 @@ s32 PS4_SYSV_ABI sceCompositorSetPatchCommand(const void* patch_addr, u16 count)
 
     std::scoped_lock cmd_lk{client->cmd_mutex};
     std::scoped_lock disp_lk{g_display_mutex};
-    if (!EnsureDisplayBuffersLocked(rt_width, rt_height)) {
+    if (!EnsureDisplayBuffersLocked(client->display_state, rt_width, rt_height)) {
         return ORBIS_COMPOSITE_ERROR_OUT_OF_MEMORY;
     }
 
     const auto* records = static_cast<const PatchRecord*>(patch_addr);
-    const auto& rt = g_display_state.color_targets[g_display_state.back_index];
-    const auto& db = g_display_state.depth_target;
+    const auto& rt = client->display_state.color_targets[client->display_state.back_index];
+    const auto& db = client->display_state.depth_target;
 
     for (u16 i = 0; i < count; ++i) {
         const auto& rec = records[i];
@@ -779,7 +834,7 @@ s32 PS4_SYSV_ABI sceCompositorSetPatchCommand(const void* patch_addr, u16 count)
             if (!IsInClientPools(*client, target, sizeof(AmdGpu::Image))) {
                 break;
             }
-            const auto tex = ResolvePatchTexture(rec.id);
+            const auto tex = ResolvePatchTexture(client->display_state, rec.id);
             std::memcpy(reinterpret_cast<void*>(target), &tex, sizeof(tex));
             break;
         }
@@ -787,7 +842,7 @@ s32 PS4_SYSV_ABI sceCompositorSetPatchCommand(const void* patch_addr, u16 count)
             if (!IsInClientPools(*client, target, 10 * sizeof(u32))) {
                 break;
             }
-            const auto tex = ResolvePatchTexture(rec.id);
+            const auto tex = ResolvePatchTexture(client->display_state, rec.id);
             auto* cmd = reinterpret_cast<u32*>(target);
             cmd[0] = 0xc0001000U;
             cmd[1] = 0x68750005U;
