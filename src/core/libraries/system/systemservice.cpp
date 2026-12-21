@@ -194,7 +194,12 @@ int PS4_SYSV_ABI sceAppMessagingReceiveMsg(OrbisAppMessagingMessage* msg) {
     std::unique_lock lk{mailbox.mutex};
     while (mailbox.messages.empty()) {
         const auto proc = Core::FindProcByAppId(static_cast<s32>(app_id));
-        if (proc && proc->exited) {
+        if (!proc || proc->exited || proc->terminating.load(std::memory_order_acquire)) {
+            const bool terminating = proc && proc->terminating.load(std::memory_order_acquire);
+            if (terminating) {
+                lk.unlock();
+                Kernel::PthreadTestCancel();
+            }
             return ORBIS_APP_MESSAGING_ERROR_NO_MESSAGE;
         }
         mailbox.cv.wait_for(lk, std::chrono::milliseconds(10));
@@ -845,9 +850,29 @@ int PS4_SYSV_ABI sceLncUtilGetParentSocket() {
     return Core::CurProc().parent_socket_fd;
 }
 
-int PS4_SYSV_ABI sceLncUtilGetResultKillApp() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilGetResultKillApp(u32 handle) {
+    const auto state = LncGetInitializedClient();
+    if (!state) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    std::scoped_lock lock{state->call_mutex};
+    s32 op_ret = 0;
+    struct {
+        u32 method_id;
+        u32 handle;
+        s32* out_op_ret;
+        u32 num_out;
+        u32 pad;
+        Kernel::IpmiBufferInfo* out_buf;
+        u32 mode;
+        u32 pad2;
+    } result_args{0x30043, handle, &op_ret, 0, 0, nullptr, 0, 0};
+    s32 out_ret = 0;
+    const s32 call_result =
+        Kernel::ipmimgr_call(0x243, state->ipmi_client_kid, &out_ret, &result_args,
+                             sizeof(result_args), LncIpmiMagicSentinel);
+    const s32 error = LncIpmiResult(call_result, out_ret);
+    return error == 0 ? op_ret : error;
 }
 
 int PS4_SYSV_ABI sceLncUtilGetResultLaunchAppByTitleId() {
@@ -1132,9 +1157,32 @@ int PS4_SYSV_ABI sceLncUtilSetControllerFocusPermission() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceLncUtilStartKillApp() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceLncUtilStartKillApp(s32 app_id, u32* out_handle) {
+    if (out_handle == nullptr) {
+        return ORBIS_LNC_UTIL_ERROR_INVALID_ARGUMENT;
+    }
+    const auto state = LncGetInitializedClient();
+    if (!state) {
+        return ORBIS_LNC_UTIL_ERROR_NOT_INITIALIZED;
+    }
+    std::scoped_lock lock{state->call_mutex};
+    const Kernel::IpmiDataInfo in_info{&app_id, sizeof(app_id)};
+    struct {
+        u32 method_id;
+        u32 evf_index;
+        u64 evf_bits;
+        u32 num_in;
+        u32 pad;
+        const Kernel::IpmiDataInfo* in_data;
+        u32* out_handle;
+        u32 mode;
+        u32 pad2;
+    } async_args{0x30042, 0xffffffffU, 0, 1, 0, &in_info, out_handle, 1, 0};
+    s32 out_ret = 0;
+    const s32 call_result =
+        Kernel::ipmimgr_call(0x241, state->ipmi_client_kid, &out_ret, &async_args,
+                             sizeof(async_args), LncIpmiMagicSentinel);
+    return LncIpmiResult(call_result, out_ret);
 }
 
 int PS4_SYSV_ABI sceLncUtilStartLaunchAppByTitleId() {
@@ -2938,9 +2986,9 @@ int PS4_SYSV_ABI sceSystemServiceIsShellUiFgAndGameBgCpuMode() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceSystemServiceKillApp() {
-    LOG_ERROR(Lib_SystemService, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceSystemServiceKillApp(s32 app_id) {
+    EnsureLncUtilInitialized();
+    return sceLncUtilKillApp(app_id);
 }
 
 int PS4_SYSV_ABI sceSystemServiceKillLocalProcess(s32 app_id, s32 local_pid) {
@@ -3644,6 +3692,17 @@ int PS4_SYSV_ABI sceSystemServiceDisableYouTubeAccountLinkNotification() {
 int PS4_SYSV_ABI sceSystemServiceEnableYouTubeAccountLinkNotification() {
     LOG_ERROR(Lib_SystemService, "(STUBBED) called");
     return ORBIS_OK;
+}
+
+void WakeProcessAppMessaging(s32 app_id) {
+    if (app_id <= 0) {
+        return;
+    }
+    std::scoped_lock lock{g_app_messaging_mutex};
+    if (const auto it = g_app_mailboxes.find(static_cast<u32>(app_id));
+        it != g_app_mailboxes.end()) {
+        it->second->cv.notify_all();
+    }
 }
 
 void PushSystemServiceEvent(const OrbisSystemServiceEvent& event) {
