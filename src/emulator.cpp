@@ -530,6 +530,7 @@ struct VshGameScanResult {
     std::vector<VshDiscoveredGame> games;
     std::unordered_set<std::string> connected_dirs;
     std::unordered_set<std::string> disconnected_dirs;
+    bool has_external_storage = false;
     bool has_unmounted_external = false;
     bool has_enabled_dirs = false;
 };
@@ -780,6 +781,7 @@ VshGameScanResult MountVshGameInstallDirs(const std::filesystem::path& user_dir,
         }
     }
 
+    result.has_external_storage = !ext_storage_volumes.empty();
     mnt->SetExternalStoragePaths(std::move(ext_storage_volumes));
     if (internal_count > 0 || external_count > 0) {
         LOG_INFO(Loader, "Mounted {} internal and {} external game directories for VSH",
@@ -1567,6 +1569,16 @@ void SyncVshGamesToAppDb(const std::filesystem::path& host_system_data_dir,
             }
             sqlite3_finalize(del_info_stmt);
         }
+    }
+
+    if (ok && scan_result.has_external_storage) {
+        // Keep 1 when already initialized so ShellCore skips AppInsertExternalHdd2 on virtual pkgs.
+        ok = sqlite3_exec(db.get(),
+                          "UPDATE tbl_version SET status = 1 "
+                          "WHERE category = 'external_hdd_connected' "
+                          "AND EXISTS (SELECT 1 FROM tbl_version "
+                          "WHERE category = 'external_hdd_id' AND status != 0);",
+                          nullptr, nullptr, nullptr) == SQLITE_OK;
     }
 
     if (ok && sqlite3_exec(db.get(), "COMMIT;", nullptr, nullptr, nullptr) == SQLITE_OK) {
