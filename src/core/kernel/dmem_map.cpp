@@ -770,6 +770,7 @@ void DmemManager::Split(Tree::iterator entry, PAddr addr) {
     new_entry->budget_id = entry->budget_id;
     new_entry->control_count = entry->control_count;
     new_entry->allowed_prot = entry->allowed_prot;
+    new_entry->owner_pid = entry->owner_pid;
     new_entry->is_free = entry->is_free;
     entry->end = addr;
     m_tree.Link(entry, new_entry);
