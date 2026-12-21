@@ -151,7 +151,7 @@ private:
     std::queue<Frame*> overlay_free_queue;
     Frame* active_overlay_frame{nullptr};
     bool overlay_image_shader_read{false};
-    Frame* last_submit_frame;
+    Frame* last_submit_frame{nullptr};
     std::mutex free_mutex;
     std::condition_variable free_cv;
     std::mutex overlay_free_mutex;
