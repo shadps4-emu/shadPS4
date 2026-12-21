@@ -3355,6 +3355,7 @@ s32 PS4_SYSV_ABI posix_poll(OrbisPollFd* fds, u32 nfds, s32 timeout_ms) {
             // Yield briefly when blocked with no sockets so threads remain responsive.
             std::this_thread::sleep_for(std::chrono::milliseconds{10});
         }
+        PthreadTestCancel();
     }
 
     return ready;
@@ -3579,6 +3580,16 @@ s32 PS4_SYSV_ABI posix_symlink(const char* name1, const char* name2) {
     mnt->InvalidateCache(*sanitized_link);
     LOG_INFO(Kernel_Fs, "Symlink {} -> {}", *sanitized_link, name1);
     return ORBIS_OK;
+}
+
+void WakeProcessFiles(s32 pid) {
+    auto* handle_table = Common::Singleton<Core::FileSys::HandleTable>::Instance();
+    for (const int fd : handle_table->GetHandlesByPid(pid)) {
+        auto* file = handle_table->GetFile(fd);
+        if (file != nullptr && file->type == Core::FileSys::FileType::Socket) {
+            Libraries::Net::KernelAbort(fd);
+        }
+    }
 }
 
 void CleanupProcessFiles(s32 pid) {

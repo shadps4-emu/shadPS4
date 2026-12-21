@@ -953,7 +953,15 @@ s32 PS4_SYSV_ABI ipmimgr_call(u32 op, u32 kid, s32* out_ret, void* args, u64 arg
             {
                 std::unique_lock slk{sync->mutex};
                 ScopedSafeSuspend safe_suspend;
-                sync->cv.wait(slk, [&] { return sync->completed; });
+                sync->cv.wait(slk,
+                              [&] { return sync->completed || IsCurrentProcessTerminating(); });
+            }
+            if (IsCurrentProcessTerminating()) {
+                cli.reset();
+                srv.reset();
+                sess.reset();
+                sync.reset();
+                PthreadTestCancel();
             }
             if (req->out_buf != nullptr) {
                 for (u32 i = 0; i < req->num_out && i < sync->client_out_bufs.size(); ++i) {
@@ -1098,7 +1106,7 @@ s32 PS4_SYSV_ABI ipmimgr_call(u32 op, u32 kid, s32* out_ret, void* args, u64 arg
                 return SetPosixErr(POSIX_EINVAL);
             }
             if (!ait->second.completed) {
-                return SetPosixErr(POSIX_EBUSY);
+                return SetPosixErr(POSIX_EAGAIN);
             }
             res = std::move(ait->second);
             sess->async_results.erase(ait);
@@ -1343,9 +1351,13 @@ s32 PS4_SYSV_ABI ipmimgr_call(u32 op, u32 kid, s32* out_ret, void* args, u64 arg
             *out_ret = 0;
             return 0;
         }
-        return SetPosixErr(IsCurrentProcessTerminating()
-                               ? POSIX_EINTR
-                               : (cli->connected ? POSIX_EAGAIN : POSIX_ENOENT));
+        if (IsCurrentProcessTerminating()) {
+            clk.unlock();
+            cli.reset();
+            PthreadTestCancel();
+            return SetPosixErr(POSIX_EINTR);
+        }
+        return SetPosixErr(cli->connected ? POSIX_EAGAIN : POSIX_ENOENT);
     }
     case 0x251:   // Client getMsg
     case 0x252: { // Client tryGetMsg
@@ -1386,9 +1398,13 @@ s32 PS4_SYSV_ABI ipmimgr_call(u32 op, u32 kid, s32* out_ret, void* args, u64 arg
         }
         const auto it = find_msg();
         if (it == cli->msg_queue.end()) {
-            return SetPosixErr((blocking && IsCurrentProcessTerminating())
-                                   ? POSIX_EINTR
-                                   : ((!blocking || cli->connected) ? POSIX_EAGAIN : POSIX_ENOENT));
+            if (blocking && IsCurrentProcessTerminating()) {
+                clk.unlock();
+                cli.reset();
+                PthreadTestCancel();
+                return SetPosixErr(POSIX_EINTR);
+            }
+            return SetPosixErr((!blocking || cli->connected) ? POSIX_EAGAIN : POSIX_ENOENT);
         }
         if (it->payload.size() > req->max_size) {
             return SetPosixErr(POSIX_ENOMEM);
@@ -1895,6 +1911,16 @@ void RegisterIpmi(HleModuleDefinition& module) {
             case 0xaa110022: { // sceApplicationSetMemoryPstate
                 s32 pstate = 0;
                 if (!ReadIn(in_data, 0, pstate)) {
+                    return SetOpRet(out_op_ret, ORBIS_KERNEL_ERROR_EINVAL);
+                }
+                return SetOpRet(out_op_ret, ORBIS_OK);
+            }
+            case 0xaa110024: { // sceApplicationOnAllResourceReleased
+                struct ReleaseHeader {
+                    s32 app_id;
+                    s32 reason;
+                } header{};
+                if (!ReadIn(in_data, 0, header)) {
                     return SetOpRet(out_op_ret, ORBIS_KERNEL_ERROR_EINVAL);
                 }
                 return SetOpRet(out_op_ret, ORBIS_OK);

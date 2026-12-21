@@ -144,6 +144,9 @@ static s32 posix_nanosleep_impl(const OrbisKernelTimespec* rqtp, OrbisKernelTime
     const auto* proc = Core::TryCurProc();
     const std::atomic<bool>* stop_flag = proc != nullptr ? &proc->terminating : nullptr;
     if (stop_flag != nullptr && stop_flag->load(std::memory_order_acquire)) {
+        if (g_curthread != nullptr) {
+            PthreadTestCancel();
+        }
         if (rmtp) {
             rmtp->tv_sec = rqtp->tv_sec;
             rmtp->tv_nsec = rqtp->tv_nsec;
@@ -163,6 +166,10 @@ static s32 posix_nanosleep_impl(const OrbisKernelTimespec* rqtp, OrbisKernelTime
         rmtp->tv_nsec = remain.count() % 1'000'000'000;
     }
     if (!uninterrupted) {
+        if (stop_flag != nullptr && stop_flag->load(std::memory_order_acquire) &&
+            g_curthread != nullptr) {
+            PthreadTestCancel();
+        }
         SetPosixErrno(EINTR);
         return -1;
     }

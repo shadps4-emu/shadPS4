@@ -828,7 +828,7 @@ void InterruptPthreadForCancellation(Pthread* thread) noexcept {
     const auto native_thread =
         reinterpret_cast<pthread_t>(thread->GetHostContext()->native_thr->GetHandle());
     const int result = pthread_kill(native_thread, HostPthreadCancelSignal());
-    if (result != 0) {
+    if (result != 0 && result != ESRCH) {
         LOG_ERROR(Lib_Kernel, "Failed to deliver pthread cancellation signal: {}", result);
     }
 #endif

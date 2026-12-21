@@ -520,6 +520,9 @@ s32 PS4_SYSV_ABI posix_kevent(s32 handle, OrbisKernelEvent* changelist, u64 ncha
     // Get the equeue
     auto equeue = GetEqueue(handle);
     if (!equeue) {
+        if (IsCurrentProcessTerminating()) {
+            PthreadTestCancel();
+        }
         *__Error() = POSIX_EBADF;
         return ORBIS_FAIL;
     }
@@ -578,6 +581,10 @@ s32 PS4_SYSV_ABI posix_kevent(s32 handle, OrbisKernelEvent* changelist, u64 ncha
             count = equeue->WaitForEvents(eventlist, nevents, &micros);
         } else {
             count = equeue->WaitForEvents(eventlist, nevents, nullptr);
+        }
+        if (IsCurrentProcessTerminating()) {
+            equeue.reset();
+            PthreadTestCancel();
         }
         if (count < 0) {
             *__Error() = (count == -2) ? POSIX_EFAULT : POSIX_EBADF;
@@ -713,6 +720,9 @@ int PS4_SYSV_ABI sceKernelWaitEqueue(OrbisKernelEqueue eq, OrbisKernelEvent* ev,
 
     auto equeue = GetEqueue(eq);
     if (!equeue) {
+        if (IsCurrentProcessTerminating()) {
+            PthreadTestCancel();
+        }
         if (out != nullptr) {
             *out = 0;
         }
@@ -727,6 +737,10 @@ int PS4_SYSV_ABI sceKernelWaitEqueue(OrbisKernelEqueue eq, OrbisKernelEvent* ev,
     }
 
     const int count = equeue->WaitForEvents(ev, num, timo);
+    if (IsCurrentProcessTerminating()) {
+        equeue.reset();
+        PthreadTestCancel();
+    }
     if (count == -2) {
         *out = 0;
         return ORBIS_KERNEL_ERROR_EFAULT;

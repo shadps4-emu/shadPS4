@@ -14,6 +14,7 @@
 #include "common/logging/log.h"
 #include "core/kernel/dynlib.h"
 #include "core/libraries/kernel/orbis_error.h"
+#include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/libs.h"
 #include "file_system.h"
 
@@ -362,6 +363,9 @@ s32 WaitAioRequestsImpl(const OrbisKernelAioSubmitId* id, s32 num, s32* state, u
     };
 
     const auto all_or_any_done = [&]() {
+        if (IsCurrentProcessTerminating()) {
+            return true;
+        }
         return (mode == 2) ? std::any_of(id, id + num, is_done)
                            : std::all_of(id, id + num, is_done);
     };
@@ -374,6 +378,10 @@ s32 WaitAioRequestsImpl(const OrbisKernelAioSubmitId* id, s32 num, s32* state, u
         timed_out = !all_or_any_done();
     } else {
         timed_out = !g_aio_wait_cv.wait_for(lk, std::chrono::microseconds(*usec), all_or_any_done);
+    }
+    if (IsCurrentProcessTerminating()) {
+        lk.unlock();
+        PthreadTestCancel();
     }
 
     for (s32 i = 0; i < num; i++) {

@@ -46,8 +46,10 @@
 #include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/kernel/threads/thread_state.h"
 #include "core/libraries/libs.h"
+#include "core/libraries/net/net_kernel.h"
 #include "core/libraries/pad/pad.h"
 #include "core/libraries/sysmodule/sysmodule_internal.h"
+#include "core/libraries/system/systemservice.h"
 #include "core/libraries/videoout/video_out.h"
 #include "emulator.h"
 
@@ -1406,6 +1408,26 @@ void TerminateChildProcess(Core::Proc& proc, s32 exit_code) {
     WakeProcessEqueues(proc.pid);
     WakeProcessSemaphores(proc.pid);
     WakeProcessEventFlags(proc.pid);
+    WakeProcessFiles(proc.pid);
+    if (proc.parent_socket_fd >= 0) {
+        Libraries::Net::KernelAbort(proc.parent_socket_fd);
+    }
+    Libraries::AudioOut::WakeProcessAudioOut(proc.pid);
+    Libraries::VideoOut::WakeProcessVideoOut(proc.pid);
+    Libraries::Kernel::CleanupProcessAio(proc.pid);
+    if (proc.app_id != 0) {
+        bool has_other_live_proc = false;
+        for (const auto& other : Core::ListProcs()) {
+            if (other && other->pid != proc.pid && other->app_id == proc.app_id && !other->exited &&
+                !other->terminating.load(std::memory_order_acquire)) {
+                has_other_live_proc = true;
+                break;
+            }
+        }
+        if (!has_other_live_proc) {
+            Libraries::SystemService::WakeProcessAppMessaging(proc.app_id);
+        }
+    }
     const bool self_exit = g_curhostthread != nullptr && g_curhostthread->owner_proc == &proc;
     TerminateProcessThreads(proc, self_exit);
     OnProcessExit(proc.pid, proc.app_id);

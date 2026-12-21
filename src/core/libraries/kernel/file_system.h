@@ -214,6 +214,7 @@ s32 PS4_SYSV_ABI posix_unmount(const char* dir, s32 flags);
 s32 PS4_SYSV_ABI posix_symlink(const char* name1, const char* name2);
 void PS4_SYSV_ABI posix_sync();
 void PS4_SYSV_ABI sceKernelSync();
+void WakeProcessFiles(s32 pid);
 void CleanupProcessFiles(s32 pid);
 void RegisterFileSystem(HleModuleDefinition& module);
 

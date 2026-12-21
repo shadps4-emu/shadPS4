@@ -115,6 +115,10 @@ public:
             return ORBIS_KERNEL_ERROR_EACCES;
         }
 
+        if (IsCurrentProcessTerminating()) {
+            return ORBIS_KERNEL_ERROR_ECANCELED;
+        }
+
         if (m_thread_mode == ThreadMode::Single && !m_waiters.empty()) {
             return ORBIS_KERNEL_ERROR_EPERM;
         }
@@ -353,6 +357,9 @@ int PS4_SYSV_ABI sceKernelClearEventFlag(OrbisKernelEventFlag ef, u64 bitPattern
     LOG_DEBUG(Kernel_Event, "called");
     auto obj = g_event_flags.Get(ef);
     if (!obj) {
+        if (IsCurrentProcessTerminating()) {
+            PthreadTestCancel();
+        }
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
     obj->Clear(bitPattern);
@@ -364,6 +371,9 @@ int PS4_SYSV_ABI sceKernelCancelEventFlag(OrbisKernelEventFlag ef, u64 setPatter
     LOG_DEBUG(Kernel_Event, "called");
     auto obj = g_event_flags.Get(ef);
     if (!obj) {
+        if (IsCurrentProcessTerminating()) {
+            PthreadTestCancel();
+        }
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
     obj->Cancel(setPattern, pNumWaitThreads);
@@ -374,6 +384,9 @@ int PS4_SYSV_ABI sceKernelSetEventFlag(OrbisKernelEventFlag ef, u64 bitPattern) 
     LOG_TRACE(Kernel_Event, "called");
     auto obj = g_event_flags.Get(ef);
     if (!obj) {
+        if (IsCurrentProcessTerminating()) {
+            PthreadTestCancel();
+        }
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
     obj->Set(bitPattern);
@@ -386,6 +399,9 @@ int PS4_SYSV_ABI sceKernelPollEventFlag(OrbisKernelEventFlag ef, u64 bitPattern,
 
     auto obj = g_event_flags.Get(ef);
     if (!obj) {
+        if (IsCurrentProcessTerminating()) {
+            PthreadTestCancel();
+        }
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
 
@@ -433,6 +449,9 @@ int PS4_SYSV_ABI sceKernelWaitEventFlag(OrbisKernelEventFlag ef, u64 bitPattern,
     LOG_DEBUG(Kernel_Event, "called bitPattern = {:#x} waitMode = {:#x}", bitPattern, waitMode);
     auto obj = g_event_flags.Get(ef);
     if (!obj) {
+        if (IsCurrentProcessTerminating()) {
+            PthreadTestCancel();
+        }
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
 
@@ -468,6 +487,10 @@ int PS4_SYSV_ABI sceKernelWaitEventFlag(OrbisKernelEventFlag ef, u64 bitPattern,
     }
 
     const int result = obj->Wait(bitPattern, wait, clear, pResultPat, pTimeout);
+    if (IsCurrentProcessTerminating()) {
+        obj.reset();
+        PthreadTestCancel();
+    }
     if (result != ORBIS_OK && result != ORBIS_KERNEL_ERROR_ETIMEDOUT) {
         LOG_DEBUG(Kernel_Event, "returned {:#x}", result);
     }
