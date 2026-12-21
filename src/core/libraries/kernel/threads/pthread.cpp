@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <future>
+
 #include "common/arch.h"
 #include "common/assert.h"
 #include "common/thread.h"
@@ -268,12 +270,18 @@ void UnblockPthreadCancelSignal();
 } // namespace
 #endif
 
+struct PthreadStart {
+    PthreadT thread;
+    std::promise<void> initialized;
+};
+
 #ifdef WIN32
 static DWORD RunThread(void* arg) {
 #else
 static void* RunThread(void* arg) {
 #endif
-    auto* curthread = static_cast<Pthread*>(arg);
+    std::unique_ptr<PthreadStart> start{static_cast<PthreadStart*>(arg)};
+    auto* curthread = start->thread;
     g_curthread = curthread;
     g_curhostthread = curthread->GetHostContext();
     Common::SetCurrentThreadName(curthread->GetName().c_str());
@@ -293,6 +301,8 @@ static void* RunThread(void* arg) {
         (void*)(((size_t)curthread->attr.stackaddr_attr + curthread->attr.stacksize_attr) & (~15));
     auto* const stack_base =
         static_cast<char*>(curthread->attr.stackaddr_attr) + curthread->attr.stacksize_attr;
+    start->initialized.set_value();
+    start.reset();
     void* ret = _runOnAnotherStack(curthread->arg, (void*)curthread->start_routine, stack,
                                    curthread->attr.stackaddr_attr, stack_base);
 
@@ -379,17 +389,22 @@ int PS4_SYSV_ABI posix_pthread_create_name_np(PthreadT* thread, const PthreadAtt
     /* Create thread */
     new_thread->GetHostContext()->native_thr =
         std::make_unique<Core::NativeThread>(Core::NativeThread());
-    int ret = new_thread->GetHostContext()->native_thr->Create(RunThread, new_thread);
+    auto* start = new PthreadStart{new_thread, {}};
+    auto initialized = start->initialized.get_future();
+    const int ret = new_thread->GetHostContext()->native_thr->Create(RunThread, start);
 
-    ASSERT_MSG(ret == 0, "Failed to create thread with error {}", ret);
+    if (ret) {
+        delete start;
+        *thread = nullptr;
+        ASSERT_MSG(ret == 0, "Failed to create thread with error {}", ret);
+        return ret;
+    }
 
     if (attr != nullptr && *attr != nullptr && (*attr)->cpuset != nullptr) {
         new_thread->SetAffinity((*attr)->cpuset);
     }
-    if (ret) {
-        *thread = nullptr;
-    }
-    return ret;
+    initialized.wait();
+    return 0;
 }
 
 void InitializePrimaryThread(Core::NativeThread& native_thread, VAddr stack_start,
