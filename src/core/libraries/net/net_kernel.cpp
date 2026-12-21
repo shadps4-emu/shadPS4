@@ -374,4 +374,18 @@ int PS4_SYSV_ABI sys_htonl(u32 v) {
     return static_cast<int>(sceNetHtonl(v));
 }
 
+const char* PS4_SYSV_ABI sys_inet_ntop(s32 af, const void* src, char* dst, u32 size) {
+    const KeepNetErrno keep;
+    const char* result = sceNetInetNtop(af, src, dst, size);
+    if (result == nullptr) {
+        *Libraries::Kernel::__Error() = *sceNetErrnoLoc();
+    }
+    return result;
+}
+
+s32 PS4_SYSV_ABI sys_inet_pton(s32 af, const char* src, void* dst) {
+    const KeepNetErrno keep;
+    return static_cast<s32>(Posix(sceNetInetPton(af, src, dst)));
+}
+
 } // namespace Libraries::Net
