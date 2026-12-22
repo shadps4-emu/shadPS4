@@ -15,6 +15,7 @@
 #include <common/path_util.h>
 #include <pugixml.hpp>
 #include "emulator_settings.h"
+#include "libraries/save_data/save_db.h"
 #include "libraries/system/userservice.h"
 #include "user_manager.h"
 #include "user_settings.h"
@@ -381,6 +382,21 @@ bool HasUnmigratedLegacyData(const std::vector<User>& users) {
         }
     }
 
+    const auto sys_savedata_dir = user_dir_base / "system_data" / "savedata";
+    if (fs::exists(sys_savedata_dir, ec) && !fs::is_symlink(sys_savedata_dir, ec)) {
+        for (const auto& entry : fs::directory_iterator(sys_savedata_dir, ec)) {
+            if (!entry.is_directory(ec) || entry.is_symlink(ec)) {
+                continue;
+            }
+            bool is_hex = false;
+            const auto parsed = ParseProfileDirUid(entry.path().filename().string(), is_hex);
+            if (parsed.has_value() && !IsValidUserId(*parsed) &&
+                DirectoryContainsFiles(entry.path(), ec)) {
+                return true;
+            }
+        }
+    }
+
     return false;
 }
 
@@ -662,6 +678,27 @@ bool UserManager::RunLegacyMigrationIfNeeded() {
         }
     }
 
+    const auto sys_savedata_dir = user_dir_base / "system_data" / "savedata";
+    if (fs::exists(sys_savedata_dir, ec) && !fs::is_symlink(sys_savedata_dir, ec)) {
+        std::vector<std::pair<fs::path, fs::path>> db_pairs;
+        for (const auto& entry : fs::directory_iterator(sys_savedata_dir, ec)) {
+            if (!entry.is_directory(ec) || entry.is_symlink(ec)) {
+                continue;
+            }
+            bool is_hex = false;
+            const auto parsed = ParseProfileDirUid(entry.path().filename().string(), is_hex);
+            if (parsed.has_value() && !IsValidUserId(*parsed)) {
+                const s32 target_uid = resolve_target_uid(*parsed);
+                add_pair_unique(db_pairs, entry.path(),
+                                sys_savedata_dir / FormatUidHex(target_uid));
+            }
+        }
+        for (const auto& [src, dst] : db_pairs) {
+            TransferDirectoryContents(src, dst, user_choice);
+            FinalizeSourceDir(src, dst, user_choice);
+        }
+    }
+
     for (const auto& stale_marker : {
              home_dir / ".savedata_migration.complete",
              home_dir / ".user_data_migration.complete",
@@ -691,6 +728,16 @@ bool UserManager::RunLegacyMigrationIfNeeded() {
     fs::create_directories(home_dir, ec);
     std::ofstream ofs(home_dir / kMigrationMarkerV2);
     ofs << "";
+
+    std::set<u32> rebuild_uids;
+    for (const auto& u : m_users.user) {
+        if (IsValidUserId(u.user_id)) {
+            rebuild_uids.insert(static_cast<u32>(u.user_id));
+        }
+    }
+    for (u32 uid : rebuild_uids) {
+        Libraries::SaveData::SaveDb::RebuildFromDisk(uid);
+    }
     return true;
 }
 
