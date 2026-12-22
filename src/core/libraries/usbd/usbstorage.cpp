@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
-#include <cctype>
 #include <cstring>
 #include <filesystem>
 #include <mutex>
@@ -11,9 +10,13 @@
 #include <unordered_map>
 #include <vector>
 
+#include <fmt/format.h>
+
 #include "common/alignment.h"
 #include "common/logging/log.h"
 #include "common/path_util.h"
+#include "common/singleton.h"
+#include "core/file_sys/fs.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/libs.h"
 #include "usbstorage.h"
@@ -33,6 +36,7 @@ constexpr size_t MaxConcurrentUsbMaps = 4;
 constexpr u64 ORBIS_USB_STORAGE_FEATURE_READ_ONLY = 1ull << 4;
 constexpr u64 ORBIS_USB_STORAGE_FEATURE_FAT = 1ull << 6;
 constexpr u64 ORBIS_USB_STORAGE_FEATURE_EXFAT = 1ull << 7;
+constexpr u64 ORBIS_USB_STORAGE_OPTION_LONG_ID = 1ull << 3;
 
 struct OrbisUsbStorageDeviceInfo {
     u64 capacity;            // +0x00
@@ -99,6 +103,7 @@ struct MapCallbackEntry {
 struct UsbMapEntry {
     u32 device_id;
     std::string directory;
+    std::string mount_point;
 };
 
 static std::mutex g_usb_getdents_mutex;
@@ -116,7 +121,7 @@ static bool UsbDeviceExists(u32 device_id) {
         return false;
     }
     std::error_code ec;
-    return std::filesystem::exists(GetUsbMountPath(device_id), ec);
+    return std::filesystem::is_directory(GetUsbMountPath(device_id), ec);
 }
 
 static bool ValidateUsbDirectory(const char* directory) {
@@ -125,6 +130,18 @@ static bool ValidateUsbDirectory(const char* directory) {
     }
     const std::string_view dir_view{directory};
     return !dir_view.contains("..") && !dir_view.contains("//");
+}
+
+static std::string BuildUsbMountPoint(u32 device_id, std::string_view directory, u64 option_flags) {
+    // Matches libSceUsbStorage.sprx (0xae6b, 0xdb20): "/usb%08x" when bit 3 is set, else
+    // "/usb%02d", followed by the requested path with all slashes after index 0 replaced by '_'.
+    std::string mount_point = (option_flags & ORBIS_USB_STORAGE_OPTION_LONG_ID) != 0
+                                  ? fmt::format("/usb{:08x}", device_id)
+                                  : fmt::format("/usb{:02d}", device_id);
+    std::string suffix{directory};
+    std::replace(suffix.begin(), suffix.end(), '/', '_');
+    mount_point += suffix;
+    return mount_point;
 }
 
 static s32 UpdateMapCallback(std::vector<MapCallbackEntry>& list, u32 device_id,
@@ -163,11 +180,23 @@ static s32 PS4_SYSV_ABI sceUsbStorageInit(void* attr) {
 
 static s32 PS4_SYSV_ABI sceUsbStorageTerm() {
     LOG_DEBUG(Lib_Usbd, "called");
-    std::scoped_lock lk{g_usb_state_mutex};
-    g_device_callbacks.clear();
-    g_map_available_callbacks.clear();
-    g_map_unavailable_callbacks.clear();
-    g_active_usb_maps.clear();
+    std::vector<std::string> mounts_to_unmount;
+    {
+        std::scoped_lock lk{g_usb_state_mutex};
+        mounts_to_unmount.reserve(g_active_usb_maps.size());
+        for (const auto& entry : g_active_usb_maps) {
+            mounts_to_unmount.push_back(entry.mount_point);
+        }
+        g_device_callbacks.clear();
+        g_map_available_callbacks.clear();
+        g_map_unavailable_callbacks.clear();
+        g_active_usb_maps.clear();
+    }
+    if (auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance()) {
+        for (const auto& mp : mounts_to_unmount) {
+            mnt->Unmount(mp);
+        }
+    }
     return ORBIS_OK;
 }
 
@@ -238,11 +267,7 @@ static s32 PS4_SYSV_ABI sceUsbStorageGetDeviceList(u32* device_ids, u32* count) 
         return ORBIS_AUTO_MOUNTER_ERROR_INVAL;
     }
 
-    const auto usb_path = GetUsbMountPath(0);
-    std::error_code ec;
-    const bool usb_exists = std::filesystem::exists(usb_path, ec);
-
-    if (!usb_exists) {
+    if (!UsbDeviceExists(0)) {
         *count = 0;
         LOG_DEBUG(Lib_Usbd, "no USB devices found");
         return ORBIS_OK;
@@ -265,11 +290,6 @@ static s32 PS4_SYSV_ABI sceUsbStorageGetDeviceInfo(u32 device_id, OrbisUsbStorag
 
     const auto usb_path = GetUsbMountPath(device_id);
     std::error_code ec;
-    if (!std::filesystem::exists(usb_path, ec)) {
-        LOG_ERROR(Lib_Usbd, "USB device {} mount path does not exist", device_id);
-        return ORBIS_AUTO_MOUNTER_ERROR_NOENT;
-    }
-
     const auto space = std::filesystem::space(usb_path, ec);
     if (ec) {
         LOG_ERROR(Lib_Usbd, "Could not get free space of USB device {} mount path: {}", device_id,
@@ -334,31 +354,45 @@ static s32 PS4_SYSV_ABI sceUsbStorageRequestMapWSB(u32 device_id, const char* di
         return ORBIS_AUTO_MOUNTER_ERROR_INVAL;
     }
 
+    const auto usb_root = GetUsbMountPath(device_id);
+    const std::string_view rel = std::string_view{directory}.substr(1);
+    const auto host_target = rel.empty() ? usb_root : (usb_root / rel);
+    std::error_code ec;
+    if (!std::filesystem::is_directory(host_target, ec)) {
+        return ORBIS_AUTO_MOUNTER_ERROR_NOENT;
+    }
+
+    const std::string mount_point = BuildUsbMountPoint(device_id, directory, option_flags);
+    auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+    if (!mnt) {
+        return ORBIS_AUTO_MOUNTER_ERROR_NOENT;
+    }
+
     {
         std::scoped_lock lk{g_usb_state_mutex};
-        if (g_active_usb_maps.size() >= MaxConcurrentUsbMaps) {
-            return ORBIS_USB_STORAGE_ERROR_ENFILE;
-        }
-        g_active_usb_maps.push_back({device_id, directory});
-    }
-
-    std::string mount_path = "/mnt/usb" + std::to_string(device_id);
-    if (directory[0] != '\0' && std::strcmp(directory, "/") != 0) {
-        std::string_view sp{directory};
-        if (sp.starts_with("/mnt/usb")) {
-            mount_path = std::string{sp};
-        } else {
-            mount_path += std::string{sp};
+        const bool already_mapped = std::any_of(
+            g_active_usb_maps.begin(), g_active_usb_maps.end(), [&](const UsbMapEntry& entry) {
+                return entry.device_id == device_id && entry.directory == directory &&
+                       entry.mount_point == mount_point;
+            });
+        if (!already_mapped) {
+            if (g_active_usb_maps.size() >= MaxConcurrentUsbMaps) {
+                return ORBIS_USB_STORAGE_ERROR_ENFILE;
+            }
+            g_active_usb_maps.push_back({device_id, directory, mount_point});
         }
     }
 
-    std::strncpy(out_mount_point, mount_path.c_str(), 127);
+    mnt->Mount(host_target, mount_point, /*read_only=*/false);
+
+    std::strncpy(out_mount_point, mount_point.c_str(), 127);
     out_mount_point[127] = '\0';
     if (out_additional_features != nullptr) {
-        *out_additional_features = 0;
+        *out_additional_features = ORBIS_USB_STORAGE_FEATURE_EXFAT;
     }
 
-    LOG_INFO(Lib_Usbd, "mapped device_id {} to '{}'", device_id, mount_path);
+    LOG_INFO(Lib_Usbd, "mapped device_id {} subpath '{}' -> '{}' (host '{}')", device_id, directory,
+             mount_point, host_target.string());
     return ORBIS_OK;
 }
 
@@ -376,14 +410,26 @@ static s32 PS4_SYSV_ABI sceUsbStorageRequestUnmap(u32 device_id, const char* dir
     if (!UsbDeviceExists(device_id)) {
         return ORBIS_AUTO_MOUNTER_ERROR_NODEV;
     }
-    std::scoped_lock lk{g_usb_state_mutex};
-    const auto it = std::find_if(
-        g_active_usb_maps.begin(), g_active_usb_maps.end(), [&](const UsbMapEntry& entry) {
-            return entry.device_id == device_id && entry.directory == directory;
-        });
-    if (it != g_active_usb_maps.end()) {
-        g_active_usb_maps.erase(it);
+
+    std::vector<std::string> removed_mounts;
+    {
+        std::scoped_lock lk{g_usb_state_mutex};
+        for (auto it = g_active_usb_maps.begin(); it != g_active_usb_maps.end();) {
+            if (it->device_id == device_id && it->directory == directory) {
+                removed_mounts.push_back(it->mount_point);
+                it = g_active_usb_maps.erase(it);
+            } else {
+                ++it;
+            }
+        }
     }
+
+    if (auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance()) {
+        for (const auto& mp : removed_mounts) {
+            mnt->Unmount(mp);
+        }
+    }
+
     LOG_INFO(Lib_Usbd, "unmapped device_id {}, directory '{}'", device_id, directory);
     return ORBIS_OK;
 }
@@ -393,16 +439,13 @@ static s32 PS4_SYSV_ABI sceUsbStorageGetdentsOpen(u32 device_id, s32* out_fd, u6
         LOG_ERROR(Lib_Usbd, "null pointer parameter");
         return ORBIS_AUTO_MOUNTER_ERROR_INVAL;
     }
-    if (device_id != 0) {
+    if (!UsbDeviceExists(device_id)) {
         LOG_ERROR(Lib_Usbd, "invalid device_id {}", device_id);
-        return ORBIS_AUTO_MOUNTER_ERROR_NOENT;
+        return ORBIS_AUTO_MOUNTER_ERROR_NODEV;
     }
 
     const auto mount_usb_dir = GetUsbMountPath(device_id);
     std::error_code ec;
-    if (!std::filesystem::exists(mount_usb_dir, ec)) {
-        std::filesystem::create_directories(mount_usb_dir, ec);
-    }
 
     UsbGetdentsState state;
     for (const auto& entry : std::filesystem::directory_iterator(mount_usb_dir, ec)) {
