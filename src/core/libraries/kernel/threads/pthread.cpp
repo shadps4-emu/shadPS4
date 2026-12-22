@@ -269,8 +269,10 @@ void UnblockPthreadCancelSignal();
 #endif
 
 struct PthreadStart {
-    PthreadT thread;
-    std::promise<void> initialized;
+    Pthread* thread;
+    std::mutex mutex{};
+    std::condition_variable cv{};
+    bool initialized{false};
 };
 
 #ifdef WIN32
