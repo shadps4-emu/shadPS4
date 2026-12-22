@@ -26,6 +26,7 @@
 #include "core/libraries/save_data/savedata_error.h"
 #include "core/libraries/system/msgdialog.h"
 #include "core/libraries/system/msgdialog_ui.h"
+#include "core/user_manager.h"
 #include "save_backup.h"
 #include "save_instance.h"
 #include "save_memory.h"
@@ -471,7 +472,7 @@ static Error saveDataMount(const OrbisSaveDataMount2* mount_info,
         }
 
         const auto root_save =
-            EmulatorSettings.GetHomeDir() / std::to_string(mount_info->userId) / "savedata";
+            EmulatorSettings.GetHomeDir() / FormatUidHex(mount_info->userId) / "savedata";
         fs::create_directories(root_save);
         const auto available = fs::space(root_save).available;
 
