@@ -10,6 +10,7 @@
 #include "common/singleton.h"
 #include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
+#include "core/user_manager.h"
 #include "save_backup.h"
 #include "save_instance.h"
 
@@ -48,12 +49,12 @@ namespace Libraries::SaveData {
 
 fs::path SaveInstance::MakeTitleSavePath(Libraries::UserService::OrbisUserServiceUserId user_id,
                                          std::string_view game_serial) {
-    return EmulatorSettings.GetHomeDir() / std::to_string(user_id) / "savedata" / game_serial;
+    return EmulatorSettings.GetHomeDir() / FormatUidHex(user_id) / "savedata" / game_serial;
 }
 
 fs::path SaveInstance::MakeDirSavePath(OrbisUserServiceUserId user_id, std::string_view game_serial,
                                        std::string_view dir_name) {
-    return EmulatorSettings.GetHomeDir() / std::to_string(user_id) / "savedata" / game_serial /
+    return EmulatorSettings.GetHomeDir() / FormatUidHex(user_id) / "savedata" / game_serial /
            dir_name;
 }
 
