@@ -25,6 +25,7 @@
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/system/systemservice.h"
+#include "core/user_settings.h"
 
 namespace Libraries::AppContent {
 
@@ -467,34 +468,34 @@ static void LoadAddonFolder(const std::filesystem::path& addon_path, u32 service
 }
 
 static void LoadLicenses(std::string_view service_id, u32 service_label) {
-    const std::filesystem::path& licenses_dir =
-        Common::FS::GetUserPath(Common::FS::PathType::LicensesDir);
-    std::filesystem::path ridx_path = licenses_dir / fmt::format("{}.idx", service_id);
-    std::filesystem::path rifa_path = licenses_dir / fmt::format("{}.rif", service_id);
+    for (const auto& licenses_dir : UserManagement.GetLicenseDirectories()) {
+        std::filesystem::path ridx_path = licenses_dir / fmt::format("{}.idx", service_id);
+        std::filesystem::path rifa_path = licenses_dir / fmt::format("{}.rif", service_id);
 
-    if (!std::filesystem::exists(ridx_path) || !std::filesystem::exists(rifa_path)) {
-        return;
-    }
-
-    RIF rif;
-    if (!rif.Open(ridx_path, rifa_path)) {
-        LOG_ERROR(Lib_AppContent, "Could not open license file for {}", service_id);
-        return;
-    }
-
-    LOG_INFO(Lib_AppContent, "Checking license {} for additional entitlements", service_id);
-    const auto& entitlements = rif.GetLicenseOnlyEntitlements();
-    for (const auto& entitlement : entitlements) {
-        LOG_INFO(Lib_AppContent, "License-only entitlement {} found for service_label {}",
-                 entitlement.first, service_label);
-        if (!CanAddEntitlement(service_label, entitlement.first)) {
+        if (!std::filesystem::exists(ridx_path) || !std::filesystem::exists(rifa_path)) {
             continue;
         }
-        auto& info = addcont_info[addcont_count++];
-        info.service_label = service_label;
-        entitlement.first.copy(info.entitlement_label, entitlement.first.length());
-        info.status = OrbisAppContentAddcontDownloadStatus::NoExtraData;
-        std::memcpy(info.key.data, entitlement.second.data, sizeof(info.key.data));
+
+        RIF rif;
+        if (!rif.Open(ridx_path, rifa_path)) {
+            LOG_ERROR(Lib_AppContent, "Could not open license file for {}", service_id);
+            continue;
+        }
+
+        LOG_INFO(Lib_AppContent, "Checking license {} for additional entitlements", service_id);
+        const auto& entitlements = rif.GetLicenseOnlyEntitlements();
+        for (const auto& entitlement : entitlements) {
+            LOG_INFO(Lib_AppContent, "License-only entitlement {} found for service_label {}",
+                     entitlement.first, service_label);
+            if (!CanAddEntitlement(service_label, entitlement.first)) {
+                continue;
+            }
+            auto& info = addcont_info[addcont_count++];
+            info.service_label = service_label;
+            entitlement.first.copy(info.entitlement_label, entitlement.first.length());
+            info.status = OrbisAppContentAddcontDownloadStatus::NoExtraData;
+            std::memcpy(info.key.data, entitlement.second.data, sizeof(info.key.data));
+        }
     }
 }
 
