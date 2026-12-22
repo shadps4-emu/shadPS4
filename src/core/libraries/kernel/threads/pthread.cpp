@@ -280,8 +280,8 @@ static DWORD RunThread(void* arg) {
 #else
 static void* RunThread(void* arg) {
 #endif
-    std::unique_ptr<PthreadStart> start{static_cast<PthreadStart*>(arg)};
-    auto* curthread = start->thread;
+    auto* start = static_cast<PthreadStart*>(arg);
+    Pthread* curthread = start->thread;
     g_curthread = curthread;
     g_curhostthread = curthread->GetHostContext();
     Common::SetCurrentThreadName(curthread->GetName().c_str());
