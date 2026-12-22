@@ -3,6 +3,7 @@
 
 #include "common/arch.h"
 #include "common/assert.h"
+#include "common/scope_exit.h"
 #include "common/thread.h"
 #ifdef _WIN32
 #include "common/ntapi.h"
@@ -270,7 +271,7 @@ void UnblockPthreadCancelSignal();
 #endif
 
 struct PthreadStart {
-    Pthread* thread;
+    PthreadT thread;
     std::mutex mutex{};
     std::condition_variable cv{};
     bool initialized{false};
@@ -282,7 +283,7 @@ static DWORD RunThread(void* arg) {
 static void* RunThread(void* arg) {
 #endif
     auto* start = static_cast<PthreadStart*>(arg);
-    Pthread* curthread = start->thread;
+    auto* curthread = start->thread;
     g_curthread = curthread;
     g_curhostthread = curthread->GetHostContext();
     Common::SetCurrentThreadName(curthread->GetName().c_str());
@@ -303,12 +304,13 @@ static void* RunThread(void* arg) {
     auto* const stack_base =
         static_cast<char*>(curthread->attr.stackaddr_attr) + curthread->attr.stacksize_attr;
     {
-        std::scoped_lock lk{start->mutex};
+        std::scoped_lock lock{start->mutex};
         start->initialized = true;
         start->cv.notify_one();
     }
-    curthread->GetLock().lock();
-    curthread->GetLock().unlock();
+    {
+        std::scoped_lock lock{curthread->GetLock()};
+    }
     void* ret = _runOnAnotherStack(curthread->arg, (void*)curthread->start_routine, stack,
                                    curthread->attr.stackaddr_attr, stack_base);
 
@@ -320,6 +322,56 @@ static void* RunThread(void* arg) {
 #else
     return nullptr;
 #endif
+}
+
+static int StartPthread(Pthread* curthread, Pthread* new_thread, PthreadT* thread,
+                        const Cpuset* cpuset) {
+    if (curthread != nullptr) {
+        curthread->critical_count.fetch_add(1, std::memory_order_acq_rel);
+    }
+    SCOPE_EXIT {
+        if (curthread != nullptr) {
+            curthread->critical_count.fetch_sub(1, std::memory_order_acq_rel);
+        }
+    };
+
+    auto* thread_state = ThrState::Instance();
+    auto* host_ctx = new_thread->GetHostContext();
+    host_ctx->native_thr = std::make_unique<Core::NativeThread>();
+
+    PthreadStart start{new_thread};
+    std::unique_lock thread_lock{new_thread->GetLock()};
+    new_thread->refcount = 1;
+    thread_state->Link(curthread, new_thread);
+
+    /* Return the thread pointer early so the new thread can use it. */
+    *thread = new_thread;
+
+    const int ret = host_ctx->native_thr->Create(RunThread, &start);
+    if (ret != 0) {
+        LOG_ERROR(Lib_Kernel, "Failed to create thread with error {}", ret);
+        *thread = nullptr;
+        new_thread->state = PthreadState::Dead;
+        new_thread->tid.store(TidTerminated, std::memory_order_release);
+        new_thread->flags |= ThreadFlags::Detached;
+        new_thread->refcount--;
+        thread_state->active_threads.fetch_sub(1);
+        (void)thread_lock.release();
+        thread_state->TryCollect(new_thread); /* thread lock released */
+        return POSIX_EAGAIN;
+    }
+
+    if (cpuset == nullptr) {
+        thread_lock.unlock();
+    }
+    {
+        std::unique_lock lock{start.mutex};
+        start.cv.wait(lock, [&start] { return start.initialized; });
+    }
+    if (cpuset != nullptr) {
+        new_thread->SetAffinity(cpuset);
+    }
+    return 0;
 }
 
 int PS4_SYSV_ABI posix_pthread_create_name_np(PthreadT* thread, const PthreadAttrT* attr,
@@ -412,33 +464,14 @@ int PS4_SYSV_ABI posix_pthread_create_name_np(PthreadT* thread, const PthreadAtt
         new_thread->flags |= ThreadFlags::Detached;
     }
 
-    /* Add the new thread. */
-    new_thread->refcount = 1;
-    thread_state->Link(curthread, new_thread);
-
-    /* Return thread pointer eariler so that new thread can use it. */
-    (*thread) = new_thread;
-
-    /* Create thread */
-    new_thread->GetHostContext()->native_thr =
-        std::make_unique<Core::NativeThread>(Core::NativeThread());
-    auto* start = new PthreadStart{new_thread, {}};
-    auto initialized = start->initialized.get_future();
-    const int ret = new_thread->GetHostContext()->native_thr->Create(RunThread, start);
-
-    if (ret) {
-        delete start;
-        *thread = nullptr;
-        ASSERT_MSG(ret == 0, "Failed to create thread with error {}", ret);
-        return ret;
+    const Cpuset cpuset{.bits = initial_mask, ._reserved = 0};
+    const int ret =
+        StartPthread(curthread, new_thread, thread, attr_cpuset != nullptr ? &cpuset : nullptr);
+    if (curthread != nullptr && !curthread->CancelPoint().load(std::memory_order_acquire) &&
+        curthread->cancel_async.load(std::memory_order_acquire)) {
+        PthreadTestCancel();
     }
-
-    if (attr_cpuset != nullptr) {
-        const Cpuset cpuset{.bits = initial_mask, ._reserved = 0};
-        new_thread->SetAffinity(&cpuset);
-    }
-    initialized.wait();
-    return 0;
+    return ret;
 }
 
 void InitializePrimaryThread(Core::NativeThread& native_thread, VAddr stack_start,
