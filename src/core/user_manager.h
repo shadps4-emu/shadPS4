@@ -4,6 +4,7 @@
 #pragma once
 #include <cstdio>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 #include <nlohmann/json.hpp>
@@ -92,6 +93,8 @@ public:
     User GetDefaultUser();
     void SetControllerPort(u32 user_id, int port);
     std::vector<User> GetValidUsers() const;
+    std::vector<std::filesystem::path> GetLicenseDirectories(
+        std::optional<s32> user_id = std::nullopt) const;
     LoggedInUsers GetLoggedInUsers() const;
     void LoginUser(User* u, s32 player_index);
     void LogoutUser(User* u);

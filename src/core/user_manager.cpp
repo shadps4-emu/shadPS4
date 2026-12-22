@@ -7,6 +7,7 @@
 #include <fstream>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <SDL3/SDL_messagebox.h>
 #include <common/assert.h>
@@ -740,6 +741,38 @@ std::vector<User> UserManager::GetValidUsers() const {
     }
 
     return result;
+}
+
+std::vector<std::filesystem::path> UserManager::GetLicenseDirectories(
+    std::optional<s32> user_id) const {
+    std::vector<std::filesystem::path> dirs;
+    std::error_code ec;
+    const auto home_dir = EmulatorSettings.GetHomeDir();
+
+    const auto add_dir = [&](const fs::path& dir) {
+        if (fs::is_directory(dir, ec) && std::ranges::find(dirs, dir) == dirs.end()) {
+            dirs.push_back(dir);
+        }
+    };
+
+    if (user_id.has_value() && IsValidUserId(*user_id)) {
+        add_dir(home_dir / FormatUidHex(*user_id) / "license");
+    }
+
+    for (const auto* u : logged_in_users) {
+        if (u != nullptr && IsValidUserId(u->user_id)) {
+            add_dir(home_dir / FormatUidHex(u->user_id) / "license");
+        }
+    }
+
+    for (const auto& u : m_users.user) {
+        if (IsValidUserId(u.user_id)) {
+            add_dir(home_dir / FormatUidHex(u.user_id) / "license");
+        }
+    }
+
+    add_dir(Common::FS::GetUserPath(Common::FS::PathType::LicensesDir));
+    return dirs;
 }
 
 LoggedInUsers UserManager::GetLoggedInUsers() const {
