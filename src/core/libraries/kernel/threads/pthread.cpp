@@ -301,8 +301,13 @@ static void* RunThread(void* arg) {
         (void*)(((size_t)curthread->attr.stackaddr_attr + curthread->attr.stacksize_attr) & (~15));
     auto* const stack_base =
         static_cast<char*>(curthread->attr.stackaddr_attr) + curthread->attr.stacksize_attr;
-    start->initialized.set_value();
-    start.reset();
+    {
+        std::scoped_lock lk{start->mutex};
+        start->initialized = true;
+        start->cv.notify_one();
+    }
+    curthread->GetLock().lock();
+    curthread->GetLock().unlock();
     void* ret = _runOnAnotherStack(curthread->arg, (void*)curthread->start_routine, stack,
                                    curthread->attr.stackaddr_attr, stack_base);
 
