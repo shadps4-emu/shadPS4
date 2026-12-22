@@ -46,6 +46,18 @@ static void WriteJson(const fs::path& p, const json& j) {
     out << std::setw(2) << j;
 }
 
+static void WriteText(const fs::path& p, const std::string& text) {
+    std::ofstream out(p, std::ios::binary);
+    ASSERT_TRUE(out.is_open()) << "Cannot write: " << p;
+    out << text;
+}
+
+static std::string ReadText(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    EXPECT_TRUE(in.is_open()) << "Cannot read: " << p;
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
 static json ReadJson(const fs::path& p) {
     std::ifstream in(p);
     EXPECT_TRUE(in.is_open()) << "Cannot read: " << p;
@@ -381,6 +393,68 @@ TEST_F(EmulatorSettingsTest, LoadEmptyJsonObjectDoesNotCrash) {
     EXPECT_NO_THROW(temp_settings->Load());
 }
 
+// A malformed global config used to crash every launch. Load must recover
+// with defaults and preserve the original bytes in a backup instead.
+TEST_F(EmulatorSettingsTest, LoadTruncatedConfigRecoversWithDefaultsAndBackup) {
+    const std::string corrupt = R"({"General": {"neo_mode": true}, "GPU": {"window_wid)";
+    WriteText(ConfigJson(), corrupt);
+    temp_settings->SetNeo(true);
+    temp_settings->SetWindowWidth(3840u);
+
+    EXPECT_TRUE(temp_settings->Load());
+    EXPECT_FALSE(temp_settings->IsNeo()); // defaults, not the partial file
+    EXPECT_EQ(temp_settings->GetWindowWidth(), 1280u);
+    EXPECT_EQ(ReadText(fs::path(ConfigJson().string() + ".bak")), corrupt);
+    // The recovered config on disk is valid again.
+    EXPECT_NO_THROW(ReadJson(ConfigJson()));
+    // Recovery is idempotent: the next launch loads the repaired file and
+    // does not mint another backup.
+    EXPECT_TRUE(temp_settings->Load());
+    EXPECT_FALSE(fs::exists(fs::path(ConfigJson().string() + ".bak.1")));
+}
+
+TEST_F(EmulatorSettingsTest, LoadNonObjectRootConfigRecoversAndPersists) {
+    // Valid JSON, but not a config object. Recovery must also repair the
+    // file on disk, or every launch would back it up again and settings
+    // would never persist.
+    const std::string corrupt = "[1, 2, 3]";
+    WriteText(ConfigJson(), corrupt);
+
+    EXPECT_TRUE(temp_settings->Load());
+    EXPECT_EQ(ReadText(fs::path(ConfigJson().string() + ".bak")), corrupt);
+    EXPECT_TRUE(ReadJson(ConfigJson()).is_object());
+    EXPECT_TRUE(temp_settings->Load());
+    EXPECT_FALSE(fs::exists(fs::path(ConfigJson().string() + ".bak.1")));
+}
+
+TEST_F(EmulatorSettingsTest, LoadWrongTypedConfigRecoversWithDefaultsAndBackup) {
+    const std::string corrupt = R"({"GPU": {"window_width": "wide"}})";
+    WriteText(ConfigJson(), corrupt);
+
+    EXPECT_TRUE(temp_settings->Load());
+    EXPECT_EQ(temp_settings->GetWindowWidth(), 1280u);
+    EXPECT_EQ(ReadText(fs::path(ConfigJson().string() + ".bak")), corrupt);
+}
+
+TEST_F(EmulatorSettingsTest, LoadEmptyConfigFileRecoversWithDefaultsAndBackup) {
+    WriteText(ConfigJson(), "");
+
+    EXPECT_TRUE(temp_settings->Load());
+    EXPECT_FALSE(temp_settings->IsNeo());
+    EXPECT_TRUE(fs::exists(fs::path(ConfigJson().string() + ".bak")));
+    EXPECT_EQ(ReadText(fs::path(ConfigJson().string() + ".bak")), "");
+}
+
+TEST_F(EmulatorSettingsTest, LoadCorruptConfigDoesNotClobberExistingBackup) {
+    const std::string corrupt = "not json at all";
+    WriteText(ConfigJson(), corrupt);
+    WriteText(fs::path(ConfigJson().string() + ".bak"), "earlier backup");
+
+    EXPECT_TRUE(temp_settings->Load());
+    EXPECT_EQ(ReadText(fs::path(ConfigJson().string() + ".bak")), "earlier backup");
+    EXPECT_EQ(ReadText(fs::path(ConfigJson().string() + ".bak.1")), corrupt);
+}
+
 // tests for per game config
 
 TEST_F(EmulatorSettingsTest, SaveSerialCreatesPerGameFile) {
@@ -447,6 +521,17 @@ TEST_F(EmulatorSettingsTest, LoadSerialTypeMismatch_DoesNotCrash) {
     // base unchanged
     temp_settings->SetConfigMode(ConfigMode::Global);
     EXPECT_EQ(temp_settings->GetWindowWidth(), 1280u);
+}
+
+TEST_F(EmulatorSettingsTest, LoadSerialMalformedFileReturnsFalseAndLeavesFileUntouched) {
+    const std::string corrupt = R"({"General": {"neo_mode": tru)";
+    WriteText(GameConfig("CUSA01234"), corrupt);
+    temp_settings->SetNeo(false);
+
+    EXPECT_FALSE(temp_settings->Load("CUSA01234"));
+    temp_settings->SetConfigMode(ConfigMode::Default);
+    EXPECT_FALSE(temp_settings->IsNeo()); // no partial override applied
+    EXPECT_EQ(ReadText(GameConfig("CUSA01234")), corrupt);
 }
 
 TEST_F(EmulatorSettingsTest, SaveSerialWritesGameSpecificValueWhenOverrideLoaded) {
