@@ -387,10 +387,16 @@ set(KERNEL_LIB src/core/libraries/kernel/coredump/coredump.cpp
                src/core/libraries/kernel/ipc.h
                src/core/libraries/kernel/ipmi.cpp
                src/core/libraries/kernel/ipmi.h
+               src/core/libraries/kernel/mbus.cpp
+               src/core/libraries/kernel/mbus.h
+               src/core/libraries/kernel/syscore.cpp
+               src/core/libraries/kernel/syscore.h
                src/core/libraries/kernel/kernel.cpp
                src/core/libraries/kernel/kernel.h
                src/core/libraries/kernel/memory.cpp
                src/core/libraries/kernel/memory.h
+               src/core/libraries/kernel/regmgr.cpp
+               src/core/libraries/kernel/regmgr.h
                src/core/libraries/kernel/threads.cpp
                src/core/libraries/kernel/threads.h
                src/core/libraries/kernel/time.cpp
@@ -1094,6 +1100,7 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/kernel/errno.h
          src/core/kernel/kernel.cpp
          src/core/kernel/kernel.h
+         src/core/kernel/process.cpp
          src/core/kernel/flexible_pool.h
          src/core/kernel/rmap_splay_tree.h
          src/core/kernel/queue.h
@@ -1121,6 +1128,8 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/thread.h
          src/core/tls.cpp
          src/core/tls.h
+         src/core/console_id.cpp
+         src/core/console_id.h
          src/core/emulator_state.cpp
          src/core/emulator_state.h
          src/core/emulator_settings.cpp

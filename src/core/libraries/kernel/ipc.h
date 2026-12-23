@@ -3,7 +3,6 @@
 
 #pragma once
 
-#include <array>
 #include <atomic>
 #include <filesystem>
 #include <memory>
@@ -149,9 +148,6 @@ private:
 };
 
 void OnShmFileClosed(const std::filesystem::path& host_path);
-
-std::array<u8, 16> GetPersistentOpenPsId();
-std::array<u8, 16> GetPersistentDevKitIdPs(bool is_neo);
 
 void RegisterIpc(HleModuleDefinition& module);
 

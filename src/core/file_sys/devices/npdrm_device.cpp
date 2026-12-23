@@ -4,8 +4,8 @@
 #include <array>
 #include <cstring>
 #include "common/logging/log.h"
+#include "core/console_id.h"
 #include "core/file_sys/devices/npdrm_device.h"
-#include "core/libraries/kernel/ipc.h"
 #include "core/libraries/kernel/orbis_error.h"
 
 namespace Core::Devices {
@@ -97,7 +97,7 @@ KernelError NpdrmDevice::ioctl(u32 cmd, void* args) {
     }
     case GetOpenPsId: {
         auto* req = static_cast<GetOpenPsIdArgs*>(args);
-        req->psid = Libraries::Kernel::GetPersistentOpenPsId();
+        req->psid = Core::GetPersistentOpenPsId();
         req->result = ORBIS_OK;
         return KernelError::Ok;
     }
