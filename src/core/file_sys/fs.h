@@ -12,6 +12,7 @@
 #include <tsl/robin_map.h>
 #include "common/io_file.h"
 #include "common/logging/formatter.h"
+#include "core/file_sys/app_pkg.h"
 #include "core/file_sys/devices/base_device.h"
 #include "core/file_sys/directories/base_directory.h"
 #include "core/file_sys/ifile.h"
@@ -28,10 +29,6 @@ namespace Core::FileSys {
 
 [[nodiscard]] std::optional<std::filesystem::path> ResolveGameRoot(
     const std::filesystem::path& root);
-
-[[nodiscard]] bool ConsumeVirtualPkgVerifyAllowance();
-void ClearVirtualPkgVerifyAllowance();
-[[nodiscard]] std::vector<u8> BuildVirtualPpbmData(u64 total_size);
 
 #ifdef _WIN64
 inline constexpr bool NeedsCaseInsensitiveSearch = false;
@@ -149,23 +146,11 @@ private:
                (path.size() == mount.size() || path[mount.size()] == '/');
     }
 
-    struct VirtualPkgEntry {
-        std::shared_ptr<const std::vector<u8>> data;
-        FileStat stat{};
-        u64 sfo_size{0};
-        s64 sfo_mtime_sec{0};
-    };
-
-    std::shared_ptr<const std::vector<u8>> GetVirtualAppPkg(std::string_view guest_path,
-                                                            FileStat* out_stat = nullptr);
-    std::shared_ptr<const std::vector<u8>> GetVirtualAppFile(std::string_view guest_path,
-                                                             FileStat* out_stat = nullptr);
     std::vector<std::string> CollectChildMountSegments(std::string_view dir);
     std::vector<MntPair> m_mnt_pairs;
     std::vector<std::filesystem::path> m_external_storage_paths;
     std::vector<std::filesystem::path> path_parts;
     tsl::robin_map<std::filesystem::path, std::filesystem::path> path_cache;
-    tsl::robin_map<std::string, VirtualPkgEntry> m_virtual_pkgs;
     std::mutex m_mutex;
 };
 
