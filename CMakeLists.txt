@@ -724,6 +724,7 @@ set(NP_LIBS src/core/libraries/np/np_error.h
             src/core/libraries/np/np_matching2/np_matching2_signaling.h
             src/core/libraries/np/np_types2.h
             src/core/libraries/np/np_trophy.cpp
+            src/core/libraries/np/np_trophy_internal.cpp
             src/core/libraries/np/np_trophy.h
             src/core/libraries/np/trophy_ui.cpp
             src/core/libraries/np/trophy_ui.h
