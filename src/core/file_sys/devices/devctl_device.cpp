@@ -19,4 +19,16 @@ s64 DevctlDevice::read(void* buf, u64 nbytes) {
     return 0;
 }
 
+KernelError DevctlDevice::ioctl(u32 cmd, void* args) {
+    constexpr u32 Fionbio = 0x8004667e;
+    if (cmd == Fionbio) {
+        if (args == nullptr) {
+            return KernelError::Fault;
+        }
+        m_is_nonblock = (*static_cast<const s32*>(args) != 0);
+        return KernelError::Ok;
+    }
+    return KernelError::NotTy;
+}
+
 } // namespace Core::Devices

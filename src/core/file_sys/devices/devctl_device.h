@@ -16,6 +16,10 @@ public:
     ~DevctlDevice() override = default;
 
     s64 read(void* buf, u64 nbytes) override;
+    KernelError ioctl(u32 cmd, void* args) override;
+    bool IsReadReady() const override {
+        return false;
+    }
 
 private:
     bool m_is_nonblock;

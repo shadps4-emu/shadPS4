@@ -35,8 +35,10 @@
 #include "core/file_sys/devices/dipsw_device.h"
 #include "core/file_sys/devices/dmem_device.h"
 #include "core/file_sys/devices/ext_storage_device.h"
+#include "core/file_sys/devices/gbase_device.h"
 #include "core/file_sys/devices/logger.h"
 #include "core/file_sys/devices/nop_device.h"
+#include "core/file_sys/devices/notification_device.h"
 #include "core/file_sys/devices/npdrm_device.h"
 #include "core/file_sys/devices/random_device.h"
 #include "core/file_sys/devices/rng_device.h"
@@ -104,6 +106,12 @@ static std::map<std::string, FactoryDevice> available_device = {
     {"/dev/dipsw", &D::DipswDevice::Create },
     {"/dev/devact",&D::DevactDevice::Create},
     {"/dev/devctl",&D::DevctlDevice::Create},
+    {"/dev/gbase", &D::GbaseDevice::Create },
+    {"/dev/notification0", &D::NotificationDevice::Create},
+    {"/dev/notification1", &D::NotificationDevice::Create},
+    {"/dev/notification2", &D::NotificationDevice::Create},
+    {"/dev/notification3", &D::NotificationDevice::Create},
+    {"/dev/notification4", &D::NotificationDevice::Create},
     {"/dev/npdrm", &D::NpdrmDevice::Create },
     {"/dev/srtc",  &D::SrtcDevice::Create },
     // clang-format on
@@ -710,6 +718,8 @@ s32 PS4_SYSV_ABI close(s32 fd) {
             to_delete->handle.reset();
         } else if (to_delete->type == Core::FileSys::FileType::Equeue) {
             CloseEqueue(fd);
+        } else if (to_delete->type == Core::FileSys::FileType::Device && to_delete->device) {
+            to_delete->device->Close();
         }
         if (to_delete->is_shm) {
             OnShmFileClosed(to_delete->m_host_name);
@@ -1324,15 +1334,17 @@ s64 PS4_SYSV_ABI read(s32 fd, void* buf, u64 nbytes) {
     if (file->type == Core::FileSys::FileType::Socket) {
         return Libraries::Net::KernelRead(fd, buf, nbytes);
     }
-    std::scoped_lock lk{file->m_mutex};
     if (file->type == Core::FileSys::FileType::Device) {
-        s64 result = file->device->read(buf, nbytes);
+        auto device = file->device;
+        s64 result = device->read(buf, nbytes);
         if (result < 0) {
             ErrSceToPosix(result);
             return -1;
         }
         return result;
-    } else if (file->type == Core::FileSys::FileType::Directory) {
+    }
+    std::scoped_lock lk{file->m_mutex};
+    if (file->type == Core::FileSys::FileType::Directory) {
         s64 result = file->directory->read(buf, nbytes);
         if (result < 0) {
             ErrSceToPosix(result);
@@ -3166,9 +3178,12 @@ s32 PS4_SYSV_ABI posix_select(s32 nfds, GuestFdSet* readfds, GuestFdSet* writefd
             }
             continue;
         }
-        // Non-socket file descriptors (regular files, directories, character devices)
-        // are always considered immediately ready without blocking under POSIX.
-        if (want_read) {
+        // Regular files and directories are always ready without blocking; character devices
+        // report read readiness per device (e.g. /dev/devctl and /dev/notification* stay
+        // non-ready while their event queue is empty).
+        const bool read_ready_now = file->type != Core::FileSys::FileType::Device ||
+                                    (file->device && file->device->IsReadReady());
+        if (want_read && read_ready_now) {
             GuestFdSetBit(&read_ready, i);
             ++ready;
         }
@@ -3310,7 +3325,12 @@ s32 PS4_SYSV_ABI posix_poll(OrbisPollFd* fds, u32 nfds, s32 timeout_ms) {
             socket_slots.emplace_back(i, slot);
             continue;
         }
-        const s16 rev = static_cast<s16>(ev & (ORBIS_POLLIN | ORBIS_POLLRDNORM | ORBIS_POLLOUT));
+        s16 allowed = ORBIS_POLLOUT;
+        if (file->type != Core::FileSys::FileType::Device ||
+            (file->device && file->device->IsReadReady())) {
+            allowed |= ORBIS_POLLIN | ORBIS_POLLRDNORM;
+        }
+        const s16 rev = static_cast<s16>(ev & allowed);
         if (rev != 0) {
             fds[i].revents = rev;
             ++ready;

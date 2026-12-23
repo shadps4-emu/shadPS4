@@ -1018,6 +1018,10 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/file_sys/devices/dmem_device.h
          src/core/file_sys/devices/ext_storage_device.cpp
          src/core/file_sys/devices/ext_storage_device.h
+         src/core/file_sys/devices/gbase_device.cpp
+         src/core/file_sys/devices/gbase_device.h
+         src/core/file_sys/devices/notification_device.cpp
+         src/core/file_sys/devices/notification_device.h
          src/core/file_sys/devices/npdrm_device.cpp
          src/core/file_sys/devices/npdrm_device.h
          src/core/file_sys/devices/random_device.cpp

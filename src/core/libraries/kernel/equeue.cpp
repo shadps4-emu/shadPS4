@@ -359,6 +359,11 @@ bool EqueueInternal::CheckIoEvent(EqueueEvent& ev) {
                              0, eof_flag);
                 return true;
             }
+        } else if (file->type == Core::FileSys::FileType::Device) {
+            if (file->device && file->device->IsReadReady()) {
+                ev.TriggerIo(1);
+                return true;
+            }
         }
     } else if (filter == OrbisKernelEvent::Filter::Write) {
         if (file->type == Core::FileSys::FileType::Regular) {
