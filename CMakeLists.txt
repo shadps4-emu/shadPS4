@@ -1140,6 +1140,8 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/user_manager.h
          src/core/user_settings.cpp
          src/core/user_settings.h
+         src/core/vsh.cpp
+         src/core/vsh.h
          ${NET_CORE}
          ${NET_LIB}
 )
