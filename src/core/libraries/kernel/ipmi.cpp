@@ -189,6 +189,7 @@ struct IpmiPendingRequest {
     u32 type{};
     u32 session_kid{};
     s32 client_pid{};
+    s32 client_app_id{};
     std::vector<u8> packet_bytes;
     std::vector<IpmiBufferInfo> client_out_bufs;
     std::shared_ptr<struct IpmiServer> server;
@@ -249,6 +250,7 @@ struct IpmiSession {
     void* user_impl{};
     void* user_data{};
     s32 client_pid{};
+    s32 client_app_id{};
     std::weak_ptr<IpmiServer> server;
     std::weak_ptr<IpmiClient> client;
     std::deque<std::shared_ptr<IpmiPendingRequest>> pending_syncs;
@@ -515,8 +517,10 @@ s32 PS4_SYSV_ABI ipmimgr_call(u32 op, u32 kid, s32* out_ret, void* args, u64 arg
             sess->server = pending->server;
             sess->client = pending->client;
             sess->client_pid = pending->client_pid;
+            sess->client_app_id = pending->client_app_id;
         } else {
             sess->client_pid = Core::CurProc().pid;
+            sess->client_app_id = Core::CurProc().app_id;
         }
         sess->user_impl = req->user_impl;
         if (req->config != nullptr) {
@@ -638,6 +642,7 @@ s32 PS4_SYSV_ABI ipmimgr_call(u32 op, u32 kid, s32* out_ret, void* args, u64 arg
                     sess->server = pending->server;
                     sess->client = pending->client;
                     sess->client_pid = pending->client_pid;
+                    sess->client_app_id = pending->client_app_id;
                 }
             }
             t_last_created_session.reset();
@@ -769,6 +774,7 @@ s32 PS4_SYSV_ABI ipmimgr_call(u32 op, u32 kid, s32* out_ret, void* args, u64 arg
                                     : 0U;
             pending->type = 1;
             pending->client_pid = Core::CurProc().pid;
+            pending->client_app_id = Core::CurProc().app_id;
             pending->server = srv;
             pending->client = cli;
             pending->packet_bytes.assign(0x154 + ud_size, 0);
@@ -1195,6 +1201,19 @@ s32 PS4_SYSV_ABI ipmimgr_call(u32 op, u32 kid, s32* out_ret, void* args, u64 arg
         if (WriteName32(out_name, IpmiMaxNameLen, name) != 0) {
             return -1;
         }
+        *out_ret = 0;
+        return 0;
+    }
+    case 0x463: { // Session getClientAppId
+        if (args == nullptr || args_size < sizeof(s32*)) {
+            return SetPosixErr(POSIX_EINVAL);
+        }
+        std::scoped_lock lk{g_ipmi_mutex};
+        const auto it = g_sessions.find(kid);
+        if (it == g_sessions.end()) {
+            return SetPosixErr(POSIX_ESRCH);
+        }
+        **static_cast<s32**>(args) = it->second->client_app_id;
         *out_ret = 0;
         return 0;
     }
