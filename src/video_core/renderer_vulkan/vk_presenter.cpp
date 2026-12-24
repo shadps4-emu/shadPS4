@@ -480,7 +480,7 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
         free_queue.push(&frame);
     }
 
-    const u32 num_overlay_images = std::max<u32>(num_images, 2);
+    const u32 num_overlay_images = std::max<u32>(num_images + 2, 4);
     overlay_frames.resize(num_overlay_images);
     overlay_present_ticks.assign(num_overlay_images, 0);
     for (u32 i = 0; i < num_overlay_images; i++) {
