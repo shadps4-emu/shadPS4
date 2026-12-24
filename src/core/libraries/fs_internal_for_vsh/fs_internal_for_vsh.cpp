@@ -157,6 +157,8 @@ s32 PS4_SYSV_ABI sceFsMountGamePkg(const OrbisFsMountGamePkgOpt* opt, const char
         src_dir.remove_suffix(8);
     } else if (src_dir.ends_with("/pfs_image.dat")) {
         src_dir.remove_suffix(14);
+    } else if (src_dir.ends_with("/ac.pkg")) {
+        src_dir.remove_suffix(7);
     } else {
         LOG_WARNING(Kernel_Fs, "sceFsMountGamePkg unsupported pkg_path='{}' -> '{}'", *pkg_path,
                     *mp);
