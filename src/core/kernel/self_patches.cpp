@@ -10,6 +10,7 @@
 #include "core/kernel/dynlib.h"
 #include "core/kernel/kernel.h"
 #include "core/kernel/self_patches.h"
+#include "core/libraries/kernel/kernel.h"
 #include "core/loader/dwarf.h"
 
 namespace Core::SelfPatches {
@@ -21,7 +22,8 @@ void SetMainImage(std::string_view name, VAddr image_base, u64 image_size) {
     if (lower_name != "eboot.bin" && !lower_name.ends_with(".elf")) {
         return;
     }
-    if (MemoryPatcher::g_eboot_address != 0 && lower_name != "eboot.bin") {
+    if (MemoryPatcher::g_eboot_address != 0 && lower_name != "eboot.bin" &&
+        Core::PrimaryProc().process_type != Libraries::Kernel::ORBIS_KERNEL_PROCESS_TYPE_SYSTEM) {
         return;
     }
     MemoryPatcher::g_eboot_address = image_base;

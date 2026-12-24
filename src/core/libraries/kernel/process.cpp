@@ -25,6 +25,7 @@
 #include "core/cpu_patches.h"
 #include "core/debug_state.h"
 #include "core/emulator_settings.h"
+#include "core/emulator_state.h"
 #include "core/file_format/psf.h"
 #include "core/file_sys/devices/dipsw_device.h"
 #include "core/file_sys/fs.h"
@@ -67,6 +68,7 @@ static std::optional<s32> g_active_metadata_app_id;
 static Common::ElfInfo::MetadataSnapshot g_vsh_elf_snapshot{};
 static PSF g_vsh_psf_snapshot{};
 static std::string g_vsh_patch_serial_snapshot{};
+static bool g_vsh_auto_patches_snapshot{true};
 static std::mutex g_title_updater_mutex;
 static std::function<void()> g_title_updater;
 
@@ -165,10 +167,14 @@ static void LoadChildProcessMetadata(Core::Proc& child, const std::string& guest
             g_vsh_elf_snapshot = Common::ElfInfo::Instance().SaveMetadata();
             g_vsh_psf_snapshot = *Common::Singleton<PSF>::Instance();
             g_vsh_patch_serial_snapshot = MemoryPatcher::g_game_serial;
+            g_vsh_auto_patches_snapshot = EmulatorState::GetInstance()->IsAutoPatchesLoadEnabled();
         }
         g_active_metadata_app_id = child.app_id;
         *Common::Singleton<PSF>::Instance() = psf;
         MemoryPatcher::g_game_serial = !serial.empty() ? serial : child.cusa_name;
+        // Launcher IPC disables auto-patches for the primary ELF only; VSH-spawned games have no
+        // IPC patch payload and rely on local patch XML files.
+        EmulatorState::GetInstance()->SetAutoPatchesLoadEnabled(true);
 
         auto meta = Common::ElfInfo::Instance().SaveMetadata();
         meta.initialized = true;
@@ -1374,6 +1380,7 @@ void OnProcessExit(s32 pid, s32 app_id) {
             Common::ElfInfo::Instance().RestoreMetadata(g_vsh_elf_snapshot);
             *Common::Singleton<PSF>::Instance() = g_vsh_psf_snapshot;
             MemoryPatcher::g_game_serial = g_vsh_patch_serial_snapshot;
+            EmulatorState::GetInstance()->SetAutoPatchesLoadEnabled(g_vsh_auto_patches_snapshot);
             g_active_metadata_app_id.reset();
             Core::UpdateGuestTscMultiplier();
             metadata_restored = true;
