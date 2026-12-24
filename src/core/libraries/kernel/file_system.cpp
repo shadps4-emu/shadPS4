@@ -3306,8 +3306,7 @@ s32 PS4_SYSV_ABI posix_poll(OrbisPollFd* fds, u32 nfds, s32 timeout_ms) {
         }
         const s16 ev = fds[i].events;
         if (file->type == Core::FileSys::FileType::Socket) {
-            constexpr s16 in_mask =
-                ORBIS_POLLIN | ORBIS_POLLRDNORM | ORBIS_POLLPRI | ORBIS_POLLRDBAND;
+            constexpr s16 in_mask = ORBIS_POLLIN | ORBIS_POLLRDNORM;
             constexpr s16 out_mask = ORBIS_POLLOUT | ORBIS_POLLWRBAND;
             const u32 interest =
                 ((ev & in_mask) != 0 ? Core::Net::Host::EvIn : 0u) |
@@ -3350,8 +3349,7 @@ s32 PS4_SYSV_ABI posix_poll(OrbisPollFd* fds, u32 nfds, s32 timeout_ms) {
             const s16 ev = fds[poll_idx].events;
             s16 rev = 0;
             if (entry.ready & Core::Net::Host::EvIn) {
-                rev |= static_cast<s16>(
-                    ev & (ORBIS_POLLIN | ORBIS_POLLRDNORM | ORBIS_POLLPRI | ORBIS_POLLRDBAND));
+                rev |= static_cast<s16>(ev & (ORBIS_POLLIN | ORBIS_POLLRDNORM));
             }
             if (entry.ready & Core::Net::Host::EvOut) {
                 rev |= static_cast<s16>(ev & (ORBIS_POLLOUT | ORBIS_POLLWRBAND));
