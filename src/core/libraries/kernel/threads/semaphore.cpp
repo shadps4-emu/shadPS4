@@ -327,7 +327,11 @@ static Common::SlotVector<OrbisSemEntry> orbis_sems;
 static std::mutex orbis_sems_mtx;
 
 static Common::SlotId GetOrbisSemaId(OrbisKernelSema sem) {
-    return Common::SlotId{static_cast<u32>(reinterpret_cast<uintptr_t>(sem))};
+    const auto raw = reinterpret_cast<uintptr_t>(sem);
+    if (raw == 0 || raw > std::numeric_limits<u32>::max()) {
+        return Common::SlotId{};
+    }
+    return Common::SlotId{static_cast<u32>(raw - 1)};
 }
 
 static OrbisSemEntry* LookupOrbisSem(OrbisKernelSema sem) {
@@ -356,7 +360,7 @@ s32 PS4_SYSV_ABI sceKernelCreateSema(OrbisKernelSema* sem, const char* pName, u3
         std::unique_lock lock(orbis_sems_mtx);
         const auto id =
             orbis_sems.Insert(std::make_unique<OrbisSem>(initCount, maxCount, pName, attr == 1));
-        *sem = reinterpret_cast<OrbisKernelSema>(static_cast<uintptr_t>(id.index));
+        *sem = reinterpret_cast<OrbisKernelSema>(static_cast<uintptr_t>(id.index) + 1);
     }
 
     return ORBIS_OK;
