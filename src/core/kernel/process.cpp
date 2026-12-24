@@ -92,12 +92,32 @@ std::shared_ptr<Proc> FindProc(s32 pid) {
 std::shared_ptr<Proc> FindProcByAppId(s32 app_id) {
     PrimaryProcHolder();
     std::scoped_lock lk{g_proc_mutex};
+    std::shared_ptr<Proc> live_child;
+    std::shared_ptr<Proc> exited_primary;
+    std::shared_ptr<Proc> exited_child;
     for (const auto& [pid, proc] : g_procs_by_pid) {
-        if (proc->app_id == app_id) {
-            return proc;
+        if (proc->app_id != app_id) {
+            continue;
+        }
+        if (!proc->exited) {
+            if (proc->is_primary_process) {
+                return proc;
+            }
+            if (!live_child) {
+                live_child = proc;
+            }
+        } else if (proc->is_primary_process) {
+            if (!exited_primary) {
+                exited_primary = proc;
+            }
+        } else if (!exited_child) {
+            exited_child = proc;
         }
     }
-    return nullptr;
+    if (live_child) {
+        return live_child;
+    }
+    return exited_primary ? exited_primary : exited_child;
 }
 
 void EraseProc(s32 pid) {
