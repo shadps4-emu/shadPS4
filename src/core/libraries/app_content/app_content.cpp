@@ -6,6 +6,7 @@
 #include <cstring>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -57,6 +58,50 @@ static s32 CurrentAppContentPid() {
 // Folders searched for additional content: the game's own title ID plus the title IDs of any
 // services linked through SERVICE_ID_ADDCONT_ADD_1..7 in the game's param.sfo.
 static std::vector<std::filesystem::path> addon_paths;
+
+constexpr std::string_view IroTagDirName(u32 iro_tag) {
+    switch (iro_tag) {
+    case ORBIS_APP_CONTENT_IRO_TAG_SHARE_FACTORY:
+        return "I00000001";
+    case ORBIS_APP_CONTENT_IRO_TAG_CUSTOM_THEME:
+        return "I00000002";
+    default:
+        return {};
+    }
+}
+
+bool IsValidIroEntitlementId(std::string_view entitlement_id) {
+    return entitlement_id.size() == ORBIS_APP_CONTENT_ENTITLEMENT_ID_SIZE - 1 &&
+           entitlement_id.find_first_of("/\\") == std::string_view::npos;
+}
+
+bool HasIroAddcontFiles(const std::filesystem::path& dir) {
+    std::error_code ec;
+    return std::filesystem::is_directory(dir, ec) &&
+           (std::filesystem::is_regular_file(dir / "theme.xml", ec) ||
+            std::filesystem::is_regular_file(dir / "sce_sys" / "param.sfo", ec));
+}
+
+std::optional<std::filesystem::path> FindIroAddcontDir(std::string_view entitlement_id) {
+    const auto addons_dir = EmulatorSettings.GetAddonInstallDir();
+    for (const auto tag_dir : {"I00000002", "I00000001"}) {
+        const auto dir = addons_dir / tag_dir / entitlement_id;
+        if (HasIroAddcontFiles(dir)) {
+            return dir;
+        }
+    }
+    return std::nullopt;
+}
+
+void FillIroInfo(std::string_view entitlement_id, OrbisAppContentAddcontDownloadStatus status,
+                 OrbisAppContentAddcontInfoIro& out) {
+    out = {};
+    const size_t copy_len =
+        std::min<size_t>(entitlement_id.size(), ORBIS_APP_CONTENT_ENTITLEMENT_ID_SIZE - 1);
+    std::memcpy(out.entitlement_id, entitlement_id.data(), copy_len);
+    out.entitlement_id[copy_len] = '\0';
+    out.status = status;
+}
 
 int PS4_SYSV_ABI _Z5dummyv() {
     LOG_ERROR(Lib_AppContent, "(STUBBED) called");
@@ -193,6 +238,7 @@ int PS4_SYSV_ABI sceAppContentAddcontUnmount(OrbisAppContentMountPoint* mount_po
     if (!path) {
         return ORBIS_APP_CONTENT_ERROR_PARAMETER;
     }
+
     mnt->Unmount(*path);
     return ORBIS_OK;
 }
@@ -693,23 +739,125 @@ int PS4_SYSV_ABI sceAppContentCheckBundleLicenseOnDisc() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceAppContentAddcontEnqueueDownloadByEntitlementId() {
-    LOG_ERROR(Lib_AppContent, "(STUBBED) called");
+int PS4_SYSV_ABI sceAppContentAddcontEnqueueDownloadByEntitlementId(const char* entitlement_id) {
+    if (!is_initialized) {
+        return ORBIS_APP_CONTENT_ERROR_NOT_INITIALIZED;
+    }
+    if (entitlement_id == nullptr) {
+        return ORBIS_APP_CONTENT_ERROR_PARAMETER;
+    }
+    LOG_WARNING(Lib_AppContent, "(STUBBED) called entitlement_id = {}", entitlement_id);
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceAppContentAddcontMountByEntitlementId() {
-    LOG_ERROR(Lib_AppContent, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceAppContentAddcontMountByEntitlementId(const char* entitlement_id,
+                                                          OrbisAppContentMountPoint* mount_point) {
+    if (!is_initialized) {
+        return ORBIS_APP_CONTENT_ERROR_NOT_INITIALIZED;
+    }
+    if (entitlement_id == nullptr || mount_point == nullptr) {
+        return ORBIS_APP_CONTENT_ERROR_PARAMETER;
+    }
+
+    const std::string_view id{entitlement_id,
+                              strnlen(entitlement_id, ORBIS_APP_CONTENT_ENTITLEMENT_ID_SIZE)};
+    if (!IsValidIroEntitlementId(id)) {
+        return ORBIS_APP_CONTENT_ERROR_PARAMETER;
+    }
+
+    const auto host_dir = FindIroAddcontDir(id);
+    if (!host_dir) {
+        LOG_WARNING(Lib_AppContent, "IRO addcont not found for {}", id);
+        return ORBIS_APP_CONTENT_ERROR_NOT_FOUND;
+    }
+
+    auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+    std::scoped_lock lock{g_app_content_mutex};
+
+    constexpr size_t MaxIroMountSlots = 64;
+    for (size_t i = 0; i < MaxIroMountSlots; ++i) {
+        const auto guest = fmt::format("/addcont{}", i);
+        const auto sanitized = Core::FileSys::MntPoints::SanitizeGuestPath(guest);
+        if (!sanitized) {
+            return ORBIS_APP_CONTENT_ERROR_PARAMETER;
+        }
+        const auto* existing = mnt->GetMount(*sanitized);
+        if (existing != nullptr && existing->mount == *sanitized) {
+            continue;
+        }
+        snprintf(mount_point->data, ORBIS_APP_CONTENT_MOUNTPOINT_DATA_MAXSIZE, "/addcont%zu", i);
+        mnt->Mount(*host_dir, *sanitized, true);
+        LOG_INFO(Lib_AppContent, "Mounted IRO {} -> {} ({})", id, mount_point->data,
+                 host_dir->string());
+        return ORBIS_OK;
+    }
+
+    return ORBIS_APP_CONTENT_ERROR_NOT_FOUND;
 }
 
-int PS4_SYSV_ABI sceAppContentGetAddcontInfoByEntitlementId() {
-    LOG_ERROR(Lib_AppContent, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceAppContentGetAddcontInfoByEntitlementId(const char* entitlement_id,
+                                                            OrbisAppContentAddcontInfoIro* info) {
+    if (!is_initialized) {
+        return ORBIS_APP_CONTENT_ERROR_NOT_INITIALIZED;
+    }
+    if (entitlement_id == nullptr || info == nullptr) {
+        return ORBIS_APP_CONTENT_ERROR_PARAMETER;
+    }
+
+    *info = {};
+    const std::string_view id{entitlement_id,
+                              strnlen(entitlement_id, ORBIS_APP_CONTENT_ENTITLEMENT_ID_SIZE)};
+    if (!IsValidIroEntitlementId(id)) {
+        return ORBIS_APP_CONTENT_ERROR_PARAMETER;
+    }
+
+    if (FindIroAddcontDir(id)) {
+        FillIroInfo(id, OrbisAppContentAddcontDownloadStatus::Installed, *info);
+        return ORBIS_OK;
+    }
+
+    return ORBIS_APP_CONTENT_ERROR_NOT_FOUND;
 }
 
-int PS4_SYSV_ABI sceAppContentGetAddcontInfoListByIroTag() {
-    LOG_ERROR(Lib_AppContent, "(STUBBED) called");
+int PS4_SYSV_ABI sceAppContentGetAddcontInfoListByIroTag(u32 iro_tag,
+                                                         OrbisAppContentAddcontInfoIro* list,
+                                                         u32 list_num, u32* hit_num) {
+    if (!is_initialized) {
+        return ORBIS_APP_CONTENT_ERROR_NOT_INITIALIZED;
+    }
+    if (hit_num == nullptr) {
+        return ORBIS_APP_CONTENT_ERROR_PARAMETER;
+    }
+    *hit_num = 0;
+
+    const auto tag_dir = IroTagDirName(iro_tag);
+    if (tag_dir.empty()) {
+        return ORBIS_APP_CONTENT_ERROR_DRM_NO_ENTITLEMENT;
+    }
+
+    std::vector<OrbisAppContentAddcontInfoIro> items;
+    const auto addons_dir = EmulatorSettings.GetAddonInstallDir() / tag_dir;
+    std::error_code ec;
+    if (std::filesystem::is_directory(addons_dir, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(addons_dir, ec)) {
+            if (!HasIroAddcontFiles(entry.path())) {
+                continue;
+            }
+            const auto id = Common::FS::PathToUTF8String(entry.path().filename());
+            if (!IsValidIroEntitlementId(id)) {
+                continue;
+            }
+            OrbisAppContentAddcontInfoIro item{};
+            FillIroInfo(id, OrbisAppContentAddcontDownloadStatus::Installed, item);
+            items.push_back(item);
+        }
+    }
+
+    *hit_num = static_cast<u32>(items.size());
+    if (list != nullptr && list_num > 0) {
+        const u32 count = std::min<u32>(list_num, *hit_num);
+        std::copy_n(items.data(), count, list);
+    }
     return ORBIS_OK;
 }
 
@@ -757,19 +905,19 @@ void RegisterLib(HleModuleDefinition& module) {
     lib.Export<&sceAppContentTemporaryDataMount2>("buYbeLOGWmA");
     lib.Export<&sceAppContentTemporaryDataUnmount>("bcolXMmp6qQ");
 
-    auto& lib_pft = module.AddLibrary("libSceAppContentPft", 1, "libSceAppContent");
+    auto& lib_pft = module.AddLibrary("libSceAppContentPft", 1, "libSceAppContentUtil");
     lib_pft.Export<&sceAppContentGetPftFlag>("xmhnAoxN3Wk");
 
-    auto& lib_bundle = module.AddLibrary("libSceAppContentBundle", 1, "libSceAppContent");
+    auto& lib_bundle = module.AddLibrary("libSceAppContentBundle", 1, "libSceAppContentUtil");
     lib_bundle.Export<&sceAppContentCheckBundleLicenseOnDisc>("xZo2-418Wdo");
 
-    auto& lib_iro = module.AddLibrary("libSceAppContentIro", 1, "libSceAppContent");
+    auto& lib_iro = module.AddLibrary("libSceAppContentIro", 1, "libSceAppContentUtil");
     lib_iro.Export<&sceAppContentAddcontEnqueueDownloadByEntitlementId>("kJmjt81mXKQ");
     lib_iro.Export<&sceAppContentAddcontMountByEntitlementId>("efX3lrPwdKA");
     lib_iro.Export<&sceAppContentGetAddcontInfoByEntitlementId>("z9hgjLd1SGA");
     lib_iro.Export<&sceAppContentGetAddcontInfoListByIroTag>("3wUaDTGmjcQ");
 
-    auto& lib_sc = module.AddLibrary("libSceAppContentSc", 1, "libSceAppContent");
+    auto& lib_sc = module.AddLibrary("libSceAppContentSc", 1, "libSceAppContentUtil");
     lib_sc.Export<&sceAppContentGetDownloadedStoreCountry>("TCqT7kPuGx0");
 };
 

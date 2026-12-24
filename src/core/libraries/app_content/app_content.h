@@ -41,9 +41,12 @@ struct OrbisAppContentMountPoint {
 constexpr int ORBIS_APP_CONTENT_TEMPORARY_DATA_OPTION_NONE = 0;
 constexpr int ORBIS_APP_CONTENT_TEMPORARY_DATA_OPTION_FORMAT = (1 << 0);
 constexpr int ORBIS_NP_UNIFIED_ENTITLEMENT_LABEL_SIZE = 17;
+constexpr int ORBIS_APP_CONTENT_ENTITLEMENT_ID_SIZE = 37;
 constexpr int ORBIS_APP_CONTENT_ENTITLEMENT_KEY_SIZE = 16;
 constexpr int ORBIS_APP_CONTENT_ENTITLEMENT_LABEL_OFFSET = 20;
 constexpr int ORBIS_APP_CONTENT_INFO_LIST_MAX_SIZE = 2500;
+constexpr u32 ORBIS_APP_CONTENT_IRO_TAG_SHARE_FACTORY = 1;
+constexpr u32 ORBIS_APP_CONTENT_IRO_TAG_CUSTOM_THEME = 2;
 
 enum class OrbisAppContentAddcontDownloadStatus : u32 {
     NoExtraData = 0,
@@ -64,6 +67,15 @@ struct OrbisAppContentAddcontInfo {
     OrbisNpUnifiedEntitlementLabel entitlement_label;
     OrbisAppContentAddcontDownloadStatus status;
 };
+
+struct OrbisAppContentAddcontInfoIro {
+    char entitlement_id[ORBIS_APP_CONTENT_ENTITLEMENT_ID_SIZE];
+    char padding[3];
+    OrbisAppContentAddcontDownloadStatus status;
+    u32 appmeta_present;
+    u64 stat_size;
+};
+static_assert(sizeof(OrbisAppContentAddcontInfoIro) == 0x38);
 
 struct OrbisAppContentGetEntitlementKey {
     char data[ORBIS_APP_CONTENT_ENTITLEMENT_KEY_SIZE];
@@ -114,10 +126,14 @@ int PS4_SYSV_ABI sceAppContentTemporaryDataMount2(OrbisAppContentTemporaryDataOp
 int PS4_SYSV_ABI sceAppContentTemporaryDataUnmount(const OrbisAppContentMountPoint* mountPoint);
 int PS4_SYSV_ABI sceAppContentGetPftFlag();
 int PS4_SYSV_ABI sceAppContentCheckBundleLicenseOnDisc();
-int PS4_SYSV_ABI sceAppContentAddcontEnqueueDownloadByEntitlementId();
-int PS4_SYSV_ABI sceAppContentAddcontMountByEntitlementId();
-int PS4_SYSV_ABI sceAppContentGetAddcontInfoByEntitlementId();
-int PS4_SYSV_ABI sceAppContentGetAddcontInfoListByIroTag();
+int PS4_SYSV_ABI sceAppContentAddcontEnqueueDownloadByEntitlementId(const char* entitlement_id);
+int PS4_SYSV_ABI sceAppContentAddcontMountByEntitlementId(const char* entitlement_id,
+                                                          OrbisAppContentMountPoint* mount_point);
+int PS4_SYSV_ABI sceAppContentGetAddcontInfoByEntitlementId(const char* entitlement_id,
+                                                            OrbisAppContentAddcontInfoIro* info);
+int PS4_SYSV_ABI sceAppContentGetAddcontInfoListByIroTag(u32 iro_tag,
+                                                         OrbisAppContentAddcontInfoIro* list,
+                                                         u32 list_num, u32* hit_num);
 int PS4_SYSV_ABI sceAppContentGetDownloadedStoreCountry();
 
 void CleanupProcessAppContent(s32 pid);
