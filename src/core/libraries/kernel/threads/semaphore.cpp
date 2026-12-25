@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <condition_variable>
+#include <cstdint>
 #include <limits>
 #include <list>
 #include <mutex>
@@ -312,7 +313,8 @@ public:
 
 static constexpr u32 MAX_ORBIS_SEMAPHORES = std::numeric_limits<u16>::max();
 
-using OrbisKernelSema = Common::SlotId;
+struct OrbisSemaHandle;
+using OrbisKernelSema = OrbisSemaHandle*;
 
 struct OrbisSemEntry {
     std::shared_mutex mtx;
@@ -324,12 +326,21 @@ struct OrbisSemEntry {
 static Common::SlotVector<OrbisSemEntry> orbis_sems;
 static std::mutex orbis_sems_mtx;
 
+static Common::SlotId GetOrbisSemaId(OrbisKernelSema sem) {
+    const auto raw = reinterpret_cast<uintptr_t>(sem);
+    if (raw == 0 || raw > std::numeric_limits<u32>::max()) {
+        return Common::SlotId{};
+    }
+    return Common::SlotId{static_cast<u32>(raw - 1)};
+}
+
 static OrbisSemEntry* LookupOrbisSem(OrbisKernelSema sem) {
+    const auto id = GetOrbisSemaId(sem);
     std::unique_lock lock(orbis_sems_mtx);
-    if (!orbis_sems.IsAllocated(sem)) {
+    if (!orbis_sems.IsAllocated(id)) {
         return nullptr;
     }
-    OrbisSemEntry* entry = &orbis_sems[sem];
+    OrbisSemEntry* entry = &orbis_sems[id];
     entry->mtx.lock_shared();
     if (entry->sem == nullptr) {
         entry->mtx.unlock_shared();
@@ -347,7 +358,9 @@ s32 PS4_SYSV_ABI sceKernelCreateSema(OrbisKernelSema* sem, const char* pName, u3
 
     {
         std::unique_lock lock(orbis_sems_mtx);
-        *sem = orbis_sems.Insert(std::make_unique<OrbisSem>(initCount, maxCount, pName, attr == 1));
+        const auto id =
+            orbis_sems.Insert(std::make_unique<OrbisSem>(initCount, maxCount, pName, attr == 1));
+        *sem = reinterpret_cast<OrbisKernelSema>(static_cast<uintptr_t>(id.index) + 1);
     }
 
     return ORBIS_OK;
@@ -402,13 +415,14 @@ s32 PS4_SYSV_ABI sceKernelDeleteSema(OrbisKernelSema sem) {
     orbis_sem->sem->Delete();
     orbis_sem->mtx.unlock_shared();
 
+    const auto id = GetOrbisSemaId(sem);
     std::unique_lock lock(orbis_sems_mtx);
-    if (orbis_sems.IsAllocated(sem)) {
+    if (orbis_sems.IsAllocated(id)) {
         {
-            std::unique_lock sem_lock(orbis_sems[sem].mtx);
-            orbis_sems[sem].sem.reset();
+            std::unique_lock sem_lock(orbis_sems[id].mtx);
+            orbis_sems[id].sem.reset();
         }
-        orbis_sems.Erase(sem);
+        orbis_sems.Erase(id);
     }
 
     return ORBIS_OK;
