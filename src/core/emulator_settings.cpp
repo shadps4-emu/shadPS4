@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iomanip>
 #include <map>
+#include <stdexcept>
 #include <common/path_util.h>
 #include <common/scm_rev.h>
 #include <toml.hpp>
@@ -21,6 +22,37 @@ using json = nlohmann::json;
 // ── Singleton storage ─────────────────────────────────────────────────
 std::shared_ptr<EmulatorSettingsImpl> EmulatorSettingsImpl::s_instance = nullptr;
 std::mutex EmulatorSettingsImpl::s_mutex;
+
+namespace {
+
+// Preserve a config file that failed to load before defaults overwrite it.
+// Picks the first free name (config.json.bak, config.json.bak.1, ...) so an
+// earlier backup is never clobbered. Returns the backup path, or an empty
+// path if the file could not be copied.
+std::filesystem::path PreserveUnreadableConfig(const std::filesystem::path& path) {
+    for (int suffix = 0; suffix < 100; ++suffix) {
+        std::filesystem::path backup = path;
+        backup += suffix == 0 ? ".bak" : ".bak." + std::to_string(suffix);
+        std::error_code ec;
+        if (std::filesystem::exists(backup, ec)) {
+            continue;
+        }
+        if (std::filesystem::copy_file(path, backup, ec)) {
+            return backup;
+        }
+        if (ec == std::errc::file_exists) {
+            continue; // Another process claimed this name; try the next one.
+        }
+        LOG_ERROR(Config, "Failed to preserve unreadable config {} as {}: {}", path.string(),
+                  backup.string(), ec.message());
+        return {};
+    }
+    LOG_ERROR(Config, "Failed to preserve unreadable config {}: no free backup name",
+              path.string());
+    return {};
+}
+
+} // namespace
 
 // ── nlohmann helpers for std::filesystem::path ───────────────────────
 namespace nlohmann {
@@ -319,6 +351,12 @@ bool EmulatorSettingsImpl::Save(const std::string& serial) {
                     existing = json::object();
                 }
             }
+            if (!existing.is_object()) {
+                // Valid JSON but not a config (e.g. an array or a number):
+                // there are no keys to preserve, and merging into it would
+                // throw, leaving the bad file in place forever.
+                existing = json::object();
+            }
 
             // Merge: update each section's known keys, but leave unknown keys intact
             for (auto& [section, val] : j.items()) {
@@ -367,15 +405,20 @@ bool EmulatorSettingsImpl::Load(const std::string& serial) {
     // A newly loaded profile replaces, rather than extends, the previous profile.
     ClearGameSpecificOverrides();
 
+    std::filesystem::path load_path;
     try {
         if (serial.empty()) {
             // ── Global config ──────────────────────────────────────────
             const auto userDir = Common::FS::GetUserPath(Common::FS::PathType::UserDir);
             const auto configPath = userDir / "config.json";
+            load_path = configPath;
 
             if (std::ifstream in{configPath}; in.good()) {
                 json gj;
                 in >> gj;
+                if (!gj.is_object()) {
+                    throw std::runtime_error("config root is not a JSON object");
+                }
 
                 auto mergeGroup = [&gj](auto& group, const char* section) {
                     if (!gj.contains(section))
@@ -442,6 +485,7 @@ bool EmulatorSettingsImpl::Load(const std::string& serial) {
             // base configuration.
             const auto gamePath =
                 Common::FS::GetUserPath(Common::FS::PathType::CustomConfigs) / (serial + ".json");
+            load_path = gamePath;
 
             if (!std::filesystem::exists(gamePath)) {
                 return false;
@@ -454,6 +498,9 @@ bool EmulatorSettingsImpl::Load(const std::string& serial) {
 
             json gj;
             in >> gj;
+            if (!gj.is_object()) {
+                throw std::runtime_error("config root is not a JSON object");
+            }
 
             std::vector<std::string> changed;
 
@@ -498,8 +545,27 @@ bool EmulatorSettingsImpl::Load(const std::string& serial) {
             return true;
         }
     } catch (const std::exception& e) {
-        UNREACHABLE_MSG("Error loading settings: {}", e.what());
-        return false;
+        if (!serial.empty()) {
+            // A broken per-game config must not take the whole emulator down.
+            // The file is left untouched so the user can fix it by hand, and
+            // any overrides applied before the failure are rolled back.
+            LOG_ERROR(Config, "Error loading game config {}: {}. Ignoring it.",
+                      load_path.string(), e.what());
+            ClearGameSpecificOverrides();
+            return false;
+        }
+        // A broken global config used to crash every launch until the user
+        // found and deleted it by hand. Preserve the original bytes, then
+        // recover with defaults instead. Even if preserving fails, recovery
+        // still wins over a startup crash loop.
+        LOG_ERROR(Config, "Error loading settings from {}: {}. Recovering with defaults.",
+                  load_path.string(), e.what());
+        if (const auto backup = PreserveUnreadableConfig(load_path); !backup.empty()) {
+            LOG_ERROR(Config, "Unreadable config preserved as {}", backup.string());
+        }
+        SetDefaultValues();
+        Save();
+        return true;
     }
 }
 
