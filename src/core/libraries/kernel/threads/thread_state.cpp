@@ -26,6 +26,13 @@ HostThreadContext* GetHostThreadContext(Pthread* thread) {
     return ThrState::Instance()->GetHostContext(thread);
 }
 
+std::shared_ptr<HostThreadContext> GetHostThreadContextShared(Pthread* thread) {
+    if (thread == nullptr) {
+        return nullptr;
+    }
+    return ThrState::Instance()->GetHostContextShared(thread);
+}
+
 Core::Tcb* TcbCtor(Pthread* thread, int initial);
 void TcbDtor(Core::Tcb* oldtls);
 
@@ -48,17 +55,27 @@ void ThreadState::Collect(Pthread* curthread) {
         std::scoped_lock lk{thread_list_lock};
         for (auto it = gc_list.begin(); it != gc_list.end();) {
             Pthread* td = *it;
-            if (td->tid != TidTerminated) {
+            if (td->tid.load(std::memory_order_acquire) != TidTerminated) {
                 ++it;
                 continue;
             }
-            std::scoped_lock wait_lock{td->GetHostContext()->join_wait_mutex};
-            FreeStack(&td->attr);
             work_list.push_back(td);
             it = gc_list.erase(it);
         }
     }
     for (Pthread* td : work_list) {
+        if (auto td_ctx = GetHostContextShared(td)) {
+            {
+                std::scoped_lock wait_lock{td_ctx->join_wait_mutex};
+            }
+            if (td_ctx->native_thr) {
+                td_ctx->native_thr->Join();
+            }
+        }
+        {
+            std::scoped_lock lk{thread_list_lock};
+            FreeStack(&td->attr);
+        }
         Free(curthread, td);
     }
 }
@@ -67,7 +84,7 @@ void ThreadState::TryCollect(Pthread* thread) {
     SCOPE_EXIT {
         thread->GetLock().unlock();
     };
-    if (!thread->ShouldCollect()) {
+    if (!thread->ShouldCollect() || True(thread->tlflags & ThreadListFlags::InGcList)) {
         return;
     }
 
@@ -76,7 +93,9 @@ void ThreadState::TryCollect(Pthread* thread) {
     std::scoped_lock lk{thread_list_lock};
     thread->GetLock().lock();
     thread->refcount--;
-    if (thread->ShouldCollect()) {
+    if (thread->ShouldCollect() && False(thread->tlflags & ThreadListFlags::InGcList)) {
+        thread->tlflags &= ~ThreadListFlags::InTdList;
+        thread->tlflags |= ThreadListFlags::InGcList;
         threads.erase(thread);
         gc_list.push_back(thread);
     }
@@ -120,7 +139,7 @@ Pthread* ThreadState::Alloc(Pthread* curthread) {
         // The primary thread's TLS is built by libkernel startup after
         // _malloc_init, rather than during host thread allocation.
         thread->tcb = tcb;
-        auto ctx = std::make_unique<HostThreadContext>();
+        auto ctx = std::make_shared<HostThreadContext>();
         ctx->sleepqueue = new SleepQueue{};
         {
             std::scoped_lock lk{host_ctx_lock};
@@ -148,6 +167,7 @@ void ThreadState::Free(Pthread* curthread, Pthread* thread) {
         auto it = host_contexts.find(thread);
         if (it != host_contexts.end()) {
             sleepqueue = it->second->sleepqueue;
+            it->second->sleepqueue = nullptr;
             host_contexts.erase(it);
         }
     }
