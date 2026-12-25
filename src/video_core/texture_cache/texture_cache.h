@@ -160,6 +160,7 @@ public:
         TouchImage(image);
         TrackImage(image_id);
         RefreshImage(image);
+        RefreshStencil(image);
     }
 
     /// Resolves overlap between existing cache image and pending merged image
@@ -177,6 +178,9 @@ public:
 
     /// Reuploads image contents.
     void RefreshImage(Image& image);
+
+    /// Uploads the stencil plane of a depth image if it was written through a buffer.
+    void RefreshStencil(Image& image);
 
     /// Retrieves the sampler that matches the provided S# descriptor.
     [[nodiscard]] vk::Sampler GetSampler(const AmdGpu::Sampler& sampler,
