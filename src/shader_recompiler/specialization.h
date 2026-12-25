@@ -158,8 +158,7 @@ struct StageSpecialization {
                      });
 
         // Initialize runtime_info fields that rely on analysis in tessellation passes
-        if (info->sw_stage == SwStage::TessellationControl ||
-            info->sw_stage == SwStage::TessellationEval) {
+        if (runtime_info.NeedsTessConstants()) {
             TessellationDataConstantBuffer tess_constants{};
             info->ReadTessConstantBuffer(tess_constants);
             runtime_info.InitFromTessConstants(tess_constants);
