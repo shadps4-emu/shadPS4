@@ -63,7 +63,7 @@ public:
         if (!devices || count == 0 || count > 8) {
             LOG_ERROR(Lib_AudioOut, "invalid arguments: devices={}, count={}",
                       static_cast<const void*>(devices), count);
-            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_PARAMETER;
+            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_ARGUMENT;
         }
 
         std::scoped_lock lock(m_mutex);
@@ -74,13 +74,13 @@ public:
             if (dev.serial_number_len > 255) {
                 LOG_ERROR(Lib_AudioOut, "device[{}] serial_number_len {} > 255", i,
                           dev.serial_number_len);
-                return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_PARAMETER;
+                return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_ARGUMENT;
             }
             size_t str_len = strnlen(dev.serial_number, sizeof(dev.serial_number));
             if (str_len > dev.serial_number_len) {
                 LOG_ERROR(Lib_AudioOut, "device[{}] strlen {} > serial_number_len {}", i, str_len,
                           dev.serial_number_len);
-                return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_PARAMETER;
+                return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_ARGUMENT;
             }
             std::string serial(dev.serial_number, str_len);
             LOG_INFO(Lib_AudioOut, "registered USB device_id {} with serial '{}'", dev.device_id,
@@ -95,7 +95,7 @@ public:
         std::scoped_lock lock(m_mutex);
         if (m_in_transaction.load()) {
             LOG_ERROR(Lib_AudioOut, "BeginTransaction: already in transaction");
-            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_ALREADY_IN_TRANSACTION;
+            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_TOO_MANY_ENTRY;
         }
         m_in_transaction = true;
         return ORBIS_OK;
@@ -105,7 +105,7 @@ public:
         std::scoped_lock lock(m_mutex);
         if (!m_in_transaction.load()) {
             LOG_ERROR(Lib_AudioOut, "EndTransaction: not in transaction");
-            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_NOT_IN_TRANSACTION;
+            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_NOT_EXIST;
         }
         m_in_transaction = false;
         m_tracklist_version++;
@@ -119,12 +119,12 @@ public:
     s32 CreateTrackList(u32 tracklist_id) {
         if (tracklist_id > 99) {
             LOG_ERROR(Lib_AudioOut, "CreateTrackList: invalid tracklist_id={}", tracklist_id);
-            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_PARAMETER;
+            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_ARGUMENT;
         }
         std::scoped_lock lock(m_mutex);
         if (!m_in_transaction.load()) {
             LOG_ERROR(Lib_AudioOut, "CreateTrackList: not in transaction");
-            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_NOT_IN_TRANSACTION;
+            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_NOT_EXIST;
         }
         m_tracklists[tracklist_id].clear();
         return ORBIS_OK;
@@ -133,12 +133,12 @@ public:
     s32 RemoveTrackList(u32 tracklist_id) {
         if (tracklist_id > 99) {
             LOG_ERROR(Lib_AudioOut, "RemoveTrackList: invalid tracklist_id={}", tracklist_id);
-            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_PARAMETER;
+            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_ARGUMENT;
         }
         std::scoped_lock lock(m_mutex);
         if (!m_in_transaction.load()) {
             LOG_ERROR(Lib_AudioOut, "RemoveTrackList: not in transaction");
-            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_NOT_IN_TRANSACTION;
+            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_NOT_EXIST;
         }
         m_tracklists.erase(tracklist_id);
         if (tracklist_id == 0) {
@@ -151,12 +151,12 @@ public:
         if (tracklist_id > 99 || track_index > 3999) {
             LOG_ERROR(Lib_AudioOut, "InsertTrackEntry: invalid tracklist_id={} or track_index={}",
                       tracklist_id, track_index);
-            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_PARAMETER;
+            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_ARGUMENT;
         }
         std::scoped_lock lock(m_mutex);
         if (!m_in_transaction.load()) {
             LOG_ERROR(Lib_AudioOut, "InsertTrackEntry: not in transaction");
-            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_NOT_IN_TRANSACTION;
+            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_NOT_EXIST;
         }
         auto& list = m_tracklists[tracklist_id];
         if (track_index < list.size()) {
@@ -171,12 +171,12 @@ public:
         if (tracklist_id > 99 || track_index > 3999) {
             LOG_ERROR(Lib_AudioOut, "RemoveTrackEntry: invalid tracklist_id={} or track_index={}",
                       tracklist_id, track_index);
-            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_PARAMETER;
+            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_ARGUMENT;
         }
         std::scoped_lock lock(m_mutex);
         if (!m_in_transaction.load()) {
             LOG_ERROR(Lib_AudioOut, "RemoveTrackEntry: not in transaction");
-            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_NOT_IN_TRANSACTION;
+            return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_NOT_EXIST;
         }
         auto it = m_tracklists.find(tracklist_id);
         if (it != m_tracklists.end() && track_index < it->second.size()) {
@@ -798,7 +798,7 @@ static s32 PS4_SYSV_ABI sceMusicPlayerServiceInitialize3(size_t pool_size, void*
     if (pool_size < 0x200000 || !pool_addr) {
         LOG_ERROR(Lib_AudioOut, "invalid arguments: pool_size={:#x}, pool_addr={}", pool_size,
                   pool_addr);
-        return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_PARAMETER;
+        return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_ARGUMENT;
     }
     return ORBIS_OK;
 }
@@ -825,7 +825,7 @@ static s32 SetTrackListInternal(s32 player_id, const void* tracks, u32 count, u3
                                 size_t track_entry_size) {
     if (!tracks || count == 0) {
         LOG_ERROR(Lib_AudioOut, "invalid arguments: tracks={}, count={}", tracks, count);
-        return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_PARAMETER;
+        return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_ARGUMENT;
     }
 
     const auto* base = reinterpret_cast<const u8*>(tracks);
@@ -918,7 +918,7 @@ static s32 PS4_SYSV_ABI sceMusicPlayerServiceSetAudioVolume(s32 volume) {
     LOG_INFO(Lib_AudioOut, "volume={}", volume);
     if (volume < 0 || volume > 25) {
         LOG_ERROR(Lib_AudioOut, "invalid volume={}", volume);
-        return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_PARAMETER;
+        return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_ARGUMENT;
     }
     MusicPlayerManager::Instance().SetVolume(volume);
     return ORBIS_OK;
@@ -938,7 +938,7 @@ static s32 PS4_SYSV_ABI sceMusicPlayerServiceSetShuffle(u32 mode) {
     LOG_INFO(Lib_AudioOut, "mode={}", mode);
     if (mode > 1) {
         LOG_ERROR(Lib_AudioOut, "invalid mode={}", mode);
-        return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_PARAMETER;
+        return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_ARGUMENT;
     }
     MusicPlayerManager::Instance().SetShuffle(mode);
     return ORBIS_OK;
@@ -948,7 +948,7 @@ static s32 PS4_SYSV_ABI sceMusicPlayerServiceSetRepeatMode(u32 mode) {
     LOG_INFO(Lib_AudioOut, "mode={}", mode);
     if (mode > 2) {
         LOG_ERROR(Lib_AudioOut, "invalid mode={}", mode);
-        return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_PARAMETER;
+        return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_ARGUMENT;
     }
     MusicPlayerManager::Instance().SetRepeatMode(mode);
     return ORBIS_OK;
@@ -957,7 +957,7 @@ static s32 PS4_SYSV_ABI sceMusicPlayerServiceSetRepeatMode(u32 mode) {
 static s32 PS4_SYSV_ABI
 sceMusicPlayerServiceGetPlayStatusExtension(OrbisMusicPlayerPlayStatusExtension* status) {
     if (!status || status->size != 0x48) {
-        return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_PARAMETER;
+        return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_ARGUMENT;
     }
 
     auto& mgr = MusicPlayerManager::Instance();
@@ -1000,7 +1000,7 @@ sceMusicPlayerServiceGetPlayStatusExtension(OrbisMusicPlayerPlayStatusExtension*
 static s32 PS4_SYSV_ABI
 sceMusicPlayerServiceGetCurrentPlayStatus(SceMusicPlayerServicePlayStatus* status) {
     if (!status) {
-        return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_PARAMETER;
+        return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_ARGUMENT;
     }
     auto& mgr = MusicPlayerManager::Instance();
 
@@ -1024,7 +1024,7 @@ sceMusicPlayerServiceGetCurrentPlayStatus(SceMusicPlayerServicePlayStatus* statu
 static s32 PS4_SYSV_ABI sceMusicPlayerServiceReceiveEvent(void* buffer) {
     if (!buffer) {
         LOG_ERROR(Lib_AudioOut, "invalid buffer");
-        return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_PARAMETER;
+        return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_ARGUMENT;
     }
     u8* buf = static_cast<u8*>(buffer);
     auto& mgr = MusicPlayerManager::Instance();
@@ -1038,7 +1038,7 @@ static s32 PS4_SYSV_ABI sceMusicPlayerServiceReceiveEvent(void* buffer) {
         *reinterpret_cast<u32*>(buf + 0x28) = ev.track_index;
         return ORBIS_OK;
     }
-    return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_TIMED_OUT;
+    return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_NO_EVENT;
 }
 
 static s32 PS4_SYSV_ABI sceMusicPlayerServiceGetPlaybackResults(void* a, void* b) {
@@ -1075,7 +1075,7 @@ static s32 PS4_SYSV_ABI sceMusicPlayerServiceInsertTrackEntry(u32 tracklist_id, 
                                                               const void* track_entry) {
     if (!track_entry) {
         LOG_ERROR(Lib_AudioOut, "InsertTrackEntry: null track_entry");
-        return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_PARAMETER;
+        return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_ARGUMENT;
     }
     const char* uri_str = reinterpret_cast<const char*>(track_entry);
     LOG_INFO(Lib_AudioOut, "called: tracklist_id={}, track_index={}, uri={}", tracklist_id,
@@ -1091,77 +1091,46 @@ static s32 PS4_SYSV_ABI sceMusicPlayerServiceRemoveTrackEntry(u32 tracklist_id, 
 static s32 PS4_SYSV_ABI sceMusicPlayerServiceGetTrackListVersion(s32 player_id, u64* version) {
     if (!version) {
         LOG_ERROR(Lib_AudioOut, "GetTrackListVersion: null version pointer");
-        return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_PARAMETER;
+        return ORBIS_MUSIC_PLAYER_SERVICE_ERROR_INVALID_ARGUMENT;
     }
     *version = MusicPlayerManager::Instance().GetTrackListVersion();
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("WypjBw-l+pE", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceInitialize);
-    LIB_FUNCTION("xT55MQDY9lg", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceInitialize2);
-    LIB_FUNCTION("sY8beqtqGv0", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceInitialize3);
-    LIB_FUNCTION("uZXjTVsS-hU", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceTerminate);
-    LIB_FUNCTION("JlbWOi1Webo", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceSetUsbStorageDeviceInfo);
-    LIB_FUNCTION("-JE2KLnsg9I", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceRemoveAllData);
-    LIB_FUNCTION("4cuKd4S83xw", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceSetTrackList);
-    LIB_FUNCTION("iawJpYIQM7s", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceSetTrackList2);
-    LIB_FUNCTION("KblnYfZ5AGM", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServicePlay);
-    LIB_FUNCTION("kMb+qpZTQ18", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServicePlayStartByTime);
-    LIB_FUNCTION("7Ayp3diNYnk", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceStop);
-    LIB_FUNCTION("fIii6-0Adxc", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServicePause);
-    LIB_FUNCTION("DLXiDjC1D1A", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceUnpause);
-    LIB_FUNCTION("M76dl-GnCs8", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceNextTrack);
-    LIB_FUNCTION("NuJT-nmTqrI", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServicePreviousTrack);
-    LIB_FUNCTION("5LhFvqzrcug", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceSeek);
-    LIB_FUNCTION("tMgpmzMA4Zc", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceSetAudioVolume);
-    LIB_FUNCTION("3KChwrxsVPg", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceGetAudioVolume);
-    LIB_FUNCTION("DMvAm4HFKg0", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceSetShuffle);
-    LIB_FUNCTION("+uCwAp6KYtQ", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceSetRepeatMode);
-    LIB_FUNCTION("TVe6T-UKcoc", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceGetPlayStatusExtension);
-    LIB_FUNCTION("CNsRsR5a+qc", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceGetCurrentPlayStatus);
-    LIB_FUNCTION("Py0XtCoi5IU", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceReceiveEvent);
-    LIB_FUNCTION("1+KpQYgv1zk", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceGetPlaybackResults);
-    LIB_FUNCTION("wHKiDjNLQwI", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceGetTrackInfo);
-    LIB_FUNCTION("AbiIaBA50I0", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceBeginTransaction);
-    LIB_FUNCTION("7SOVShNUDXo", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceEndTransaction);
-    LIB_FUNCTION("mW3EHwAVHPA", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceCreateTrackList);
-    LIB_FUNCTION("EF1lpApBn4s", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceRemoveTrackList);
-    LIB_FUNCTION("R1SLegxzCGU", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceInsertTrackEntry);
-    LIB_FUNCTION("QEIJRZErmxQ", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceRemoveTrackEntry);
-    LIB_FUNCTION("qYbmAxRGuq8", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceGetTrackListVersion);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceMusicPlayerService", 1, "libSceMusicPlayerService");
+    lib.Export<&sceMusicPlayerServiceInitialize>("WypjBw-l+pE");
+    lib.Export<&sceMusicPlayerServiceInitialize2>("xT55MQDY9lg");
+    lib.Export<&sceMusicPlayerServiceInitialize3>("sY8beqtqGv0");
+    lib.Export<&sceMusicPlayerServiceTerminate>("uZXjTVsS-hU");
+    lib.Export<&sceMusicPlayerServiceSetUsbStorageDeviceInfo>("JlbWOi1Webo");
+    lib.Export<&sceMusicPlayerServiceRemoveAllData>("-JE2KLnsg9I");
+    lib.Export<&sceMusicPlayerServiceSetTrackList>("4cuKd4S83xw");
+    lib.Export<&sceMusicPlayerServiceSetTrackList2>("iawJpYIQM7s");
+    lib.Export<&sceMusicPlayerServicePlay>("KblnYfZ5AGM");
+    lib.Export<&sceMusicPlayerServicePlayStartByTime>("kMb+qpZTQ18");
+    lib.Export<&sceMusicPlayerServiceStop>("7Ayp3diNYnk");
+    lib.Export<&sceMusicPlayerServicePause>("fIii6-0Adxc");
+    lib.Export<&sceMusicPlayerServiceUnpause>("DLXiDjC1D1A");
+    lib.Export<&sceMusicPlayerServiceNextTrack>("M76dl-GnCs8");
+    lib.Export<&sceMusicPlayerServicePreviousTrack>("NuJT-nmTqrI");
+    lib.Export<&sceMusicPlayerServiceSeek>("5LhFvqzrcug");
+    lib.Export<&sceMusicPlayerServiceSetAudioVolume>("tMgpmzMA4Zc");
+    lib.Export<&sceMusicPlayerServiceGetAudioVolume>("3KChwrxsVPg");
+    lib.Export<&sceMusicPlayerServiceSetShuffle>("DMvAm4HFKg0");
+    lib.Export<&sceMusicPlayerServiceSetRepeatMode>("+uCwAp6KYtQ");
+    lib.Export<&sceMusicPlayerServiceGetPlayStatusExtension>("TVe6T-UKcoc");
+    lib.Export<&sceMusicPlayerServiceGetCurrentPlayStatus>("CNsRsR5a+qc");
+    lib.Export<&sceMusicPlayerServiceReceiveEvent>("Py0XtCoi5IU");
+    lib.Export<&sceMusicPlayerServiceGetPlaybackResults>("1+KpQYgv1zk");
+    lib.Export<&sceMusicPlayerServiceGetTrackInfo>("wHKiDjNLQwI");
+    lib.Export<&sceMusicPlayerServiceBeginTransaction>("AbiIaBA50I0");
+    lib.Export<&sceMusicPlayerServiceEndTransaction>("7SOVShNUDXo");
+    lib.Export<&sceMusicPlayerServiceCreateTrackList>("mW3EHwAVHPA");
+    lib.Export<&sceMusicPlayerServiceRemoveTrackList>("EF1lpApBn4s");
+    lib.Export<&sceMusicPlayerServiceInsertTrackEntry>("R1SLegxzCGU");
+    lib.Export<&sceMusicPlayerServiceRemoveTrackEntry>("QEIJRZErmxQ");
+    lib.Export<&sceMusicPlayerServiceGetTrackListVersion>("qYbmAxRGuq8");
 }
 
 bool IsBgmPlaying() {

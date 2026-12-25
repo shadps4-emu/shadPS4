@@ -6,8 +6,8 @@
 #include "common/enum.h"
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::SystemGesture {
@@ -35,5 +35,5 @@ int PS4_SYSV_ABI sceSystemGestureUpdatePrimitiveTouchRecognizer();
 int PS4_SYSV_ABI sceSystemGestureUpdateTouchRecognizer();
 int PS4_SYSV_ABI sceSystemGestureUpdateTouchRecognizerRectangle();
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::SystemGesture

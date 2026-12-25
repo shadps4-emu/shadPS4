@@ -94,10 +94,10 @@ static s32 PthreadSemWait(PthreadSem* sem, const OrbisKernelTimespec* abstime, u
 
             // This is the host equivalent of entering a cancellation-point umtx wait. Resetting
             // the predicate and publishing the waiter are serialized with sem_post.
-            curthread->cancel_point = true;
+            curthread->CancelPoint() = true;
             curthread->ClearWake();
             if (curthread->ShouldCancel()) {
-                curthread->cancel_point = false;
+                curthread->CancelPoint() = false;
                 cancel_before_wait = true;
             } else {
                 sem->waiters.push_back(curthread);
@@ -133,7 +133,7 @@ static s32 PthreadSemWait(PthreadSem* sem, const OrbisKernelTimespec* abstime, u
             ScopedPthreadCritical critical{curthread};
             std::scoped_lock lock{sem->wait_mutex};
             sem->waiters.remove(curthread);
-            curthread->cancel_point = false;
+            curthread->CancelPoint() = false;
         }
 
         // A post racing the timeout wins if its token is still available, as in libkernel's
@@ -245,7 +245,7 @@ public:
                 priority = g_curthread->attr.prio;
             }
 
-            thr_name = g_curthread->name;
+            thr_name = g_curthread->GetName();
         }
 
         [[nodiscard]] s32 GetResult() const {
@@ -314,7 +314,29 @@ static constexpr u32 MAX_ORBIS_SEMAPHORES = std::numeric_limits<u16>::max();
 
 using OrbisKernelSema = Common::SlotId;
 
-static Common::SlotVector<OrbisSem> orbis_sems;
+struct OrbisSemEntry {
+    std::shared_mutex mtx;
+    std::unique_ptr<OrbisSem> sem;
+
+    OrbisSemEntry(std::unique_ptr<OrbisSem> sem_) : sem{std::move(sem_)} {}
+};
+
+static Common::SlotVector<OrbisSemEntry> orbis_sems;
+static std::mutex orbis_sems_mtx;
+
+static OrbisSemEntry* LookupOrbisSem(OrbisKernelSema sem) {
+    std::unique_lock lock(orbis_sems_mtx);
+    if (!orbis_sems.IsAllocated(sem)) {
+        return nullptr;
+    }
+    OrbisSemEntry* entry = &orbis_sems[sem];
+    entry->mtx.lock_shared();
+    if (entry->sem == nullptr) {
+        entry->mtx.unlock_shared();
+        return nullptr;
+    }
+    return entry;
+}
 
 s32 PS4_SYSV_ABI sceKernelCreateSema(OrbisKernelSema* sem, const char* pName, u32 attr,
                                      s32 initCount, s32 maxCount, const void* pOptParam) {
@@ -322,47 +344,73 @@ s32 PS4_SYSV_ABI sceKernelCreateSema(OrbisKernelSema* sem, const char* pName, u3
         LOG_ERROR(Lib_Kernel, "Semaphore creation parameters are invalid!");
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
-    *sem = orbis_sems.Insert(initCount, maxCount, pName, attr == 1);
+
+    {
+        std::unique_lock lock(orbis_sems_mtx);
+        *sem = orbis_sems.Insert(std::make_unique<OrbisSem>(initCount, maxCount, pName, attr == 1));
+    }
+
     return ORBIS_OK;
 }
 
 s32 PS4_SYSV_ABI sceKernelWaitSema(OrbisKernelSema sem, s32 needCount, u32* pTimeout) {
-    if (!orbis_sems.IsAllocated(sem)) {
+    auto orbis_sem = LookupOrbisSem(sem);
+    if (orbis_sem == nullptr) {
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
-    return orbis_sems[sem].Wait(true, needCount, pTimeout);
+    const auto result = orbis_sem->sem->Wait(true, needCount, pTimeout);
+    orbis_sem->mtx.unlock_shared();
+    return result;
 }
 
 s32 PS4_SYSV_ABI sceKernelSignalSema(OrbisKernelSema sem, s32 signalCount) {
-    if (!orbis_sems.IsAllocated(sem)) {
+    auto orbis_sem = LookupOrbisSem(sem);
+    if (orbis_sem == nullptr) {
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
-    if (!orbis_sems[sem].Signal(signalCount)) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
-    }
-    return ORBIS_OK;
+    const auto result = orbis_sem->sem->Signal(signalCount);
+    orbis_sem->mtx.unlock_shared();
+    return result ? ORBIS_OK : ORBIS_KERNEL_ERROR_EINVAL;
 }
 
 s32 PS4_SYSV_ABI sceKernelPollSema(OrbisKernelSema sem, s32 needCount) {
-    if (!orbis_sems.IsAllocated(sem)) {
+    auto orbis_sem = LookupOrbisSem(sem);
+    if (orbis_sem == nullptr) {
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
-    return orbis_sems[sem].Wait(false, needCount, nullptr);
+    const auto result = orbis_sem->sem->Wait(false, needCount, nullptr);
+    orbis_sem->mtx.unlock_shared();
+    return result;
 }
 
 s32 PS4_SYSV_ABI sceKernelCancelSema(OrbisKernelSema sem, s32 setCount, s32* pNumWaitThreads) {
-    if (!orbis_sems.IsAllocated(sem)) {
+    auto orbis_sem = LookupOrbisSem(sem);
+    if (orbis_sem == nullptr) {
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
-    return orbis_sems[sem].Cancel(setCount, pNumWaitThreads);
+    const auto result = orbis_sem->sem->Cancel(setCount, pNumWaitThreads);
+    orbis_sem->mtx.unlock_shared();
+    return result;
 }
 
 s32 PS4_SYSV_ABI sceKernelDeleteSema(OrbisKernelSema sem) {
-    if (!orbis_sems.IsAllocated(sem)) {
+    auto orbis_sem = LookupOrbisSem(sem);
+    if (orbis_sem == nullptr) {
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
-    orbis_sems[sem].Delete();
-    orbis_sems.Erase(sem);
+
+    orbis_sem->sem->Delete();
+    orbis_sem->mtx.unlock_shared();
+
+    std::unique_lock lock(orbis_sems_mtx);
+    if (orbis_sems.IsAllocated(sem)) {
+        {
+            std::unique_lock sem_lock(orbis_sems[sem].mtx);
+            orbis_sems[sem].sem.reset();
+        }
+        orbis_sems.Erase(sem);
+    }
+
     return ORBIS_OK;
 }
 
@@ -443,7 +491,7 @@ s32 PS4_SYSV_ABI posix_sem_post(PthreadSem** sem) {
         // libkernel wakes every waiter after incrementing the value. Only waiters that win the
         // value CAS return; the rest publish themselves again and continue waiting.
         for (Pthread* waiter : (*sem)->waiters) {
-            waiter->wake_sema.release();
+            waiter->Wake();
         }
         (*sem)->waiters.clear();
     }
@@ -536,44 +584,47 @@ s32 PS4_SYSV_ABI scePthreadSemGetvalue(PthreadSem** sem, s32* sval) {
     return ORBIS_OK;
 }
 
-void RegisterSemaphore(Core::Loader::SymbolsResolver* sym) {
+void RegisterSemaphore(HleModuleDefinition& module) {
+    module.AddLibrary("libkernel", 1, "libkernel");
+    module.AddLibrary("libScePosix", 1, "libkernel");
     orbis_sems.ResizeDestructive(MAX_ORBIS_SEMAPHORES);
 
     // Orbis
-    LIB_FUNCTION("188x57JYp0g", "libkernel", 1, "libkernel", sceKernelCreateSema);
-    LIB_FUNCTION("Zxa0VhQVTsk", "libkernel", 1, "libkernel", sceKernelWaitSema);
-    LIB_FUNCTION("4czppHBiriw", "libkernel", 1, "libkernel", sceKernelSignalSema);
-    LIB_FUNCTION("12wOHk8ywb0", "libkernel", 1, "libkernel", sceKernelPollSema);
-    LIB_FUNCTION("4DM06U2BNEY", "libkernel", 1, "libkernel", sceKernelCancelSema);
-    LIB_FUNCTION("R1Jvn8bSCW8", "libkernel", 1, "libkernel", sceKernelDeleteSema);
+    auto& lib = module.AddLibrary("libkernel", 1, "libkernel");
+    lib.Export<&sceKernelCreateSema>("188x57JYp0g");
+    lib.Export<&sceKernelWaitSema>("Zxa0VhQVTsk");
+    lib.Export<&sceKernelSignalSema>("4czppHBiriw");
+    lib.Export<&sceKernelPollSema>("12wOHk8ywb0");
+    lib.Export<&sceKernelCancelSema>("4DM06U2BNEY");
+    lib.Export<&sceKernelDeleteSema>("R1Jvn8bSCW8");
 
     // Posix
-    LIB_FUNCTION("pDuPEf3m4fI", "libScePosix", 1, "libkernel", posix_sem_init);
-    LIB_FUNCTION("cDW233RAwWo", "libScePosix", 1, "libkernel", posix_sem_destroy);
-    LIB_FUNCTION("YCV5dGGBcCo", "libScePosix", 1, "libkernel", posix_sem_wait);
-    LIB_FUNCTION("WBWzsRifCEA", "libScePosix", 1, "libkernel", posix_sem_trywait);
-    LIB_FUNCTION("w5IHyvahg-o", "libScePosix", 1, "libkernel", posix_sem_timedwait);
-    LIB_FUNCTION("4SbrhCozqQU", "libScePosix", 1, "libkernel", posix_sem_reltimedwait_np);
-    LIB_FUNCTION("IKP8typ0QUk", "libScePosix", 1, "libkernel", posix_sem_post);
-    LIB_FUNCTION("Bq+LRV-N6Hk", "libScePosix", 1, "libkernel", posix_sem_getvalue);
+    lib.Export<&posix_sem_init>("pDuPEf3m4fI");
+    lib.Export<&posix_sem_destroy>("cDW233RAwWo");
+    lib.Export<&posix_sem_wait>("YCV5dGGBcCo");
+    lib.Export<&posix_sem_trywait>("WBWzsRifCEA");
+    lib.Export<&posix_sem_timedwait>("w5IHyvahg-o");
+    lib.Export<&posix_sem_reltimedwait_np>("4SbrhCozqQU");
+    lib.Export<&posix_sem_post>("IKP8typ0QUk");
+    lib.Export<&posix_sem_getvalue>("Bq+LRV-N6Hk");
+    lib.Export<&posix_sem_setname>("-wUggz2S5yk");
+    lib.Export<&scePthreadSemInit>("GEnUkDZoUwY");
+    lib.Export<&scePthreadSemDestroy>("Vwc+L05e6oE");
+    lib.Export<&scePthreadSemWait>("C36iRE0F5sE");
+    lib.Export<&scePthreadSemTrywait>("H2a+IN9TP0E");
+    lib.Export<&scePthreadSemTimedwait>("fjN6NQHhK8k");
+    lib.Export<&scePthreadSemPost>("aishVAiFaYM");
+    lib.Export<&scePthreadSemGetvalue>("DjpBvGlaWbQ");
 
-    LIB_FUNCTION("pDuPEf3m4fI", "libkernel", 1, "libkernel", posix_sem_init);
-    LIB_FUNCTION("cDW233RAwWo", "libkernel", 1, "libkernel", posix_sem_destroy);
-    LIB_FUNCTION("YCV5dGGBcCo", "libkernel", 1, "libkernel", posix_sem_wait);
-    LIB_FUNCTION("WBWzsRifCEA", "libkernel", 1, "libkernel", posix_sem_trywait);
-    LIB_FUNCTION("w5IHyvahg-o", "libkernel", 1, "libkernel", posix_sem_timedwait);
-    LIB_FUNCTION("4SbrhCozqQU", "libkernel", 1, "libkernel", posix_sem_reltimedwait_np);
-    LIB_FUNCTION("IKP8typ0QUk", "libkernel", 1, "libkernel", posix_sem_post);
-    LIB_FUNCTION("Bq+LRV-N6Hk", "libkernel", 1, "libkernel", posix_sem_getvalue);
-    LIB_FUNCTION("-wUggz2S5yk", "libkernel", 1, "libkernel", posix_sem_setname);
-
-    LIB_FUNCTION("GEnUkDZoUwY", "libkernel", 1, "libkernel", scePthreadSemInit);
-    LIB_FUNCTION("Vwc+L05e6oE", "libkernel", 1, "libkernel", scePthreadSemDestroy);
-    LIB_FUNCTION("C36iRE0F5sE", "libkernel", 1, "libkernel", scePthreadSemWait);
-    LIB_FUNCTION("H2a+IN9TP0E", "libkernel", 1, "libkernel", scePthreadSemTrywait);
-    LIB_FUNCTION("fjN6NQHhK8k", "libkernel", 1, "libkernel", scePthreadSemTimedwait);
-    LIB_FUNCTION("aishVAiFaYM", "libkernel", 1, "libkernel", scePthreadSemPost);
-    LIB_FUNCTION("DjpBvGlaWbQ", "libkernel", 1, "libkernel", scePthreadSemGetvalue);
+    auto& lib_posix = module.AddLibrary("libScePosix", 1, "libkernel");
+    lib_posix.Export<&posix_sem_init>("pDuPEf3m4fI");
+    lib_posix.Export<&posix_sem_destroy>("cDW233RAwWo");
+    lib_posix.Export<&posix_sem_wait>("YCV5dGGBcCo");
+    lib_posix.Export<&posix_sem_trywait>("WBWzsRifCEA");
+    lib_posix.Export<&posix_sem_timedwait>("w5IHyvahg-o");
+    lib_posix.Export<&posix_sem_reltimedwait_np>("4SbrhCozqQU");
+    lib_posix.Export<&posix_sem_post>("IKP8typ0QUk");
+    lib_posix.Export<&posix_sem_getvalue>("Bq+LRV-N6Hk");
 }
 
 } // namespace Libraries::Kernel

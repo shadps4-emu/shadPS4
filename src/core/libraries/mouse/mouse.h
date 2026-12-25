@@ -7,8 +7,8 @@
 #include "common/ring_buffer_queue.h"
 #include "core/libraries/system/userservice.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Mouse {
@@ -56,5 +56,5 @@ s32 PS4_SYSV_ABI sceMouseSetHandType();
 s32 PS4_SYSV_ABI sceMouseSetPointerSpeed();
 s32 PS4_SYSV_ABI sceMouseSetProcessPrivilege();
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Mouse

@@ -3,6 +3,9 @@
 
 #include "font_data.h"
 
+#include "imgui_fonts/notosans_bold.ttf.g.cpp"
+#include "imgui_fonts/notosans_light.ttf.g.cpp"
+#include "imgui_fonts/notosans_medium.ttf.g.cpp"
 #include "imgui_fonts/notosans_regular.ttf.g.cpp"
 #include "imgui_fonts/notosansarabic_regular.ttf.g.cpp"
 #include "imgui_fonts/notosanscjk_regular.ttc.g.cpp"

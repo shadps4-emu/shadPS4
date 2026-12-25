@@ -5,9 +5,10 @@
 
 #include "common/types.h"
 #include "core/libraries/np/np_types.h"
+#include "core/libraries/np/np_web_api/np_web_api.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Np::NpWebApi2 {
@@ -98,5 +99,7 @@ using OrbisNpWebApi2PushEventPushContextCallback = void PS4_SYSV_ABI (*)(
     const char* data, u64 data_len, const OrbisNpWebApi2PushEventExtdData* extd_data,
     u64 extd_data_num, void* user_arg);
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void EnqueuePushEvent(const NpWebApi::PushEventInput& ev);
+
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Np::NpWebApi2

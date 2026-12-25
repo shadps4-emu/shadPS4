@@ -5,10 +5,10 @@
 
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::LibcInternal {
-void RegisterlibSceLibcInternalMath(Core::Loader::SymbolsResolver* sym);
+void RegisterlibSceLibcInternalMath(HleModuleDefinition& module);
 } // namespace Libraries::LibcInternal

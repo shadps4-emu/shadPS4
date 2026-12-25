@@ -10,8 +10,8 @@
 #include <sys/signal.h>
 #endif
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Kernel {
@@ -162,6 +162,6 @@ s32 PS4_SYSV_ABI posix_sigdelset(Sigset* s, s32 sig);
 s32 PS4_SYSV_ABI posix_sigismember(Sigset const* s, s32 sig);
 bool PS4_SYSV_ABI posix_sigisemptyset(Sigset* s);
 
-void RegisterException(Core::Loader::SymbolsResolver* sym);
+void RegisterException(HleModuleDefinition& module);
 
 } // namespace Libraries::Kernel

@@ -4,10 +4,15 @@
 #pragma once
 
 #include <filesystem>
+#include <mutex>
 #include <optional>
 
 #include <core/libraries/system/userservice.h>
 #include "common/types.h"
+
+namespace Libraries {
+struct HleModuleDefinition;
+}
 
 namespace Libraries::SaveData {
 
@@ -40,19 +45,25 @@ struct BackupRequest {
     std::filesystem::path save_path{};
 };
 
+void RegisterImports(HleModuleDefinition& module);
+
 // No problem calling this function if the backup thread is already running
 void StartThread();
 
-void StopThread();
+void StopThread(bool from_guest = false);
 
 bool NewRequest(Libraries::UserService::OrbisUserServiceUserId user_id, std::string_view title_id,
                 std::string_view dir_name, OrbisSaveDataEventType origin);
 
 bool Restore(const std::filesystem::path& save_path);
 
+std::unique_lock<std::mutex> LockForWrite();
+
 WorkerStatus GetWorkerStatus();
 
 bool IsBackupExecutingFor(const std::filesystem::path& save_path);
+
+bool HasPendingEvents();
 
 std::filesystem::path MakeBackupPath(const std::filesystem::path& save_path);
 

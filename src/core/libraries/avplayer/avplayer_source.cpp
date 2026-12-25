@@ -5,12 +5,12 @@
 #include "common/singleton.h"
 #include "common/thread.h"
 #include "core/file_sys/fs.h"
+#include "core/kernel/kernel.h"
 #include "core/libraries/avplayer/avplayer_error.h"
 #include "core/libraries/avplayer/avplayer_file_streamer.h"
 #include "core/libraries/avplayer/avplayer_handle_streamer.h"
 #include "core/libraries/avplayer/avplayer_source.h"
 #include "core/libraries/videodec/video_utils.h"
-#include "core/memory.h"
 
 #include <magic_enum/magic_enum.hpp>
 
@@ -47,10 +47,57 @@ static bool IsStreamSupported(AVStream* stream) {
            codec_id == AV_CODEC_ID_AAC;
 }
 
+static constexpr size_t AvSourceThreadStackSize = 1_MB;
+
+static void StartPthread(Kernel::PthreadT& thread, std::stop_source& stop,
+                         Kernel::PthreadEntryFunc entry, void* arg) {
+    stop = std::stop_source{};
+    Kernel::PthreadAttrT attr{};
+    g_libkernel->posix_pthread_attr_init(&attr);
+    g_libkernel->posix_pthread_attr_setstacksize(&attr, AvSourceThreadStackSize);
+    g_libkernel->posix_pthread_create(&thread, &attr, entry, arg);
+    g_libkernel->posix_pthread_attr_destroy(&attr);
+}
+
+static void JoinPthread(Kernel::PthreadT& thread) {
+    if (thread) {
+        g_libkernel->posix_pthread_join(thread, nullptr);
+        thread = nullptr;
+    }
+}
+
+static void StopPthread(Kernel::PthreadT& thread, std::stop_source& stop) {
+    if (thread) {
+        stop.request_stop();
+        JoinPthread(thread);
+    }
+    stop = std::stop_source{};
+}
+
+void* PS4_SYSV_ABI AvPlayerSource::DemuxerThreadEntry(void* arg) {
+    auto* self = static_cast<AvPlayerSource*>(arg);
+    self->DemuxerThread(self->m_demuxer_stop.get_token());
+    return nullptr;
+}
+
+void* PS4_SYSV_ABI AvPlayerSource::VideoDecoderThreadEntry(void* arg) {
+    auto* self = static_cast<AvPlayerSource*>(arg);
+    self->VideoDecoderThread(self->m_video_decoder_stop.get_token());
+    return nullptr;
+}
+
+void* PS4_SYSV_ABI AvPlayerSource::AudioDecoderThreadEntry(void* arg) {
+    auto* self = static_cast<AvPlayerSource*>(arg);
+    self->AudioDecoderThread(self->m_audio_decoder_stop.get_token());
+    return nullptr;
+}
+
 AvPlayerSource::AvPlayerSource(AvPlayerStateCallback& state) : m_state(state) {}
 
 AvPlayerSource::~AvPlayerSource() {
-    Stop();
+    if (HasRunningThreads()) {
+        Stop();
+    }
 }
 
 bool AvPlayerSource::Init(const AvPlayerInitData& init_data, std::string_view path) {
@@ -314,9 +361,9 @@ bool AvPlayerSource::Start() {
             m_audio_buffers.Push(GuestBuffer(m_memory_replacement, 0x10, size, false));
         }
     }
-    m_demuxer_thread.Run([this](std::stop_token stop) { this->DemuxerThread(stop); });
-    m_video_decoder_thread.Run([this](std::stop_token stop) { this->VideoDecoderThread(stop); });
-    m_audio_decoder_thread.Run([this](std::stop_token stop) { this->AudioDecoderThread(stop); });
+    StartPthread(m_demuxer_thread, m_demuxer_stop, DemuxerThreadEntry, this);
+    StartPthread(m_video_decoder_thread, m_video_decoder_stop, VideoDecoderThreadEntry, this);
+    StartPthread(m_audio_decoder_thread, m_audio_decoder_stop, AudioDecoderThreadEntry, this);
     m_start_time = std::chrono::high_resolution_clock::now();
     return true;
 }
@@ -333,9 +380,9 @@ bool AvPlayerSource::Stop() {
         m_up_data_streamer->Reset();
     }
 
-    m_video_decoder_thread.Stop();
-    m_audio_decoder_thread.Stop();
-    m_demuxer_thread.Stop();
+    StopPthread(m_video_decoder_thread, m_video_decoder_stop);
+    StopPthread(m_audio_decoder_thread, m_audio_decoder_stop);
+    StopPthread(m_demuxer_thread, m_demuxer_stop);
 
     m_current_audio_frame.reset();
     m_current_video_frame.reset();
@@ -355,6 +402,10 @@ bool AvPlayerSource::Stop() {
 
     m_is_paused = false;
     m_is_eof = false;
+    m_pause_jump_frame_pending = false;
+    m_jump_complete_pending = false;
+    m_video_skip_until = std::nullopt;
+    m_audio_skip_until = std::nullopt;
 
     return true;
 }
@@ -367,6 +418,99 @@ void AvPlayerSource::Pause() {
 void AvPlayerSource::Resume() {
     m_pause_duration += std::chrono::high_resolution_clock::now() - m_pause_time;
     m_is_paused = false;
+    m_pause_jump_frame_pending = false;
+}
+
+bool AvPlayerSource::JumpToTime(u64 time) {
+    std::unique_lock lock(m_state_mutex);
+
+    if (!HasRunningThreads()) {
+        LOG_ERROR(Lib_AvPlayer, "Could not jump to {} ms. Playback is not running.", time);
+        return false;
+    }
+    if (m_duration != 0 && time > m_duration) {
+        LOG_ERROR(Lib_AvPlayer, "Could not jump to {} ms. Source duration is {} ms.", time,
+                  m_duration);
+        return false;
+    }
+
+    LOG_INFO(Lib_AvPlayer, "Jumping to {} ms", time);
+
+    // Worker threads must not report EOF to the state machine while they are being restarted.
+    m_is_jumping = true;
+    StopPthread(m_video_decoder_thread, m_video_decoder_stop);
+    StopPthread(m_audio_decoder_thread, m_audio_decoder_stop);
+    StopPthread(m_demuxer_thread, m_demuxer_stop);
+
+    // Keep the guest buffers: frames that were never delivered go back to the free lists.
+    while (auto frame = m_video_frames.Pop()) {
+        m_video_buffers.Push(std::move(frame->buffer));
+    }
+    while (auto frame = m_audio_frames.Pop()) {
+        m_audio_buffers.Push(std::move(frame->buffer));
+    }
+    m_video_packets.Clear();
+    m_audio_packets.Clear();
+
+    bool result = true;
+    // Enabled stream indices already are FFmpeg stream indices (see EnableStream).
+    const auto ffmpeg_index = m_video_stream_index.has_value() ? m_video_stream_index.value()
+                                                               : m_audio_stream_index.value();
+    const auto stream = m_avformat_context->streams[ffmpeg_index];
+    const auto timestamp = av_rescale_q(s64(time), AVRational{1, 1000}, stream->time_base);
+    if (av_seek_frame(m_avformat_context.get(), ffmpeg_index, timestamp, AVSEEK_FLAG_BACKWARD) <
+        0) {
+        LOG_ERROR(Lib_AvPlayer, "Could not seek the source to {} ms.", time);
+        result = false;
+    } else {
+        // The seek lands on a key frame before the requested time. Decoded frames that precede
+        // the requested time are dropped by the decoder threads.
+        if (m_video_stream_index.has_value()) {
+            m_video_skip_until = time;
+        }
+        if (m_audio_stream_index.has_value()) {
+            m_audio_skip_until = time;
+        }
+    }
+    if (m_video_codec_context != nullptr) {
+        avcodec_flush_buffers(m_video_codec_context.get());
+    }
+    if (m_audio_codec_context != nullptr) {
+        avcodec_flush_buffers(m_audio_codec_context.get());
+    }
+
+    // Playback clock continues from the requested time.
+    const auto now = std::chrono::high_resolution_clock::now();
+    const auto reference = m_is_paused ? m_pause_time : now;
+    m_start_time = reference - std::chrono::milliseconds(time);
+    m_pause_duration = {};
+    if (m_audio_stream_index.has_value()) {
+        m_last_audio_ts = time;
+        m_last_data_time = reference;
+    } else {
+        m_last_audio_ts.reset();
+        m_last_data_time.reset();
+    }
+
+    // While paused the player still delivers the first frame after the jump, so that
+    // the game can show the new position.
+    m_pause_jump_frame_pending = m_is_paused.load();
+    // The game is notified once the first data after the jump has been delivered.
+    m_jump_complete_pending = result;
+    m_is_eof = false;
+
+    StartPthread(m_demuxer_thread, m_demuxer_stop, DemuxerThreadEntry, this);
+    StartPthread(m_video_decoder_thread, m_video_decoder_stop, VideoDecoderThreadEntry, this);
+    StartPthread(m_audio_decoder_thread, m_audio_decoder_stop, AudioDecoderThreadEntry, this);
+    m_is_jumping = false;
+
+    // A paused audio-only source has no frame to deliver, so the jump is already complete.
+    if (result && m_is_paused && !m_video_stream_index.has_value() &&
+        m_jump_complete_pending.exchange(false)) {
+        m_state.OnWarning(ORBIS_AVPLAYER_ERROR_WAR_JUMP_COMPLETE);
+    }
+
+    return result;
 }
 
 bool AvPlayerSource::GetVideoData(AvPlayerFrameInfo& video_info) {
@@ -384,7 +528,13 @@ bool AvPlayerSource::GetVideoData(AvPlayerFrameInfo& video_info) {
 }
 
 bool AvPlayerSource::GetVideoData(AvPlayerFrameInfoEx& video_info) {
-    if (!IsActive() || m_is_paused) {
+    if (!IsActive()) {
+        return false;
+    }
+
+    // A paused player only delivers the frame that follows a jump.
+    const bool is_jump_frame = m_is_paused && m_pause_jump_frame_pending;
+    if (m_is_paused && !is_jump_frame) {
         return false;
     }
 
@@ -394,7 +544,7 @@ bool AvPlayerSource::GetVideoData(AvPlayerFrameInfoEx& video_info) {
 
     const auto current_time = CurrentTime();
     const auto& new_frame = m_video_frames.Front();
-    if (m_state.GetSyncMode() == AvPlayerAvSyncMode::Default) {
+    if (!is_jump_frame && m_state.GetSyncMode() == AvPlayerAvSyncMode::Default) {
         if (new_frame.info.timestamp > current_time) {
             return false;
         }
@@ -410,6 +560,12 @@ bool AvPlayerSource::GetVideoData(AvPlayerFrameInfoEx& video_info) {
     video_info = frame->info;
 
     m_current_video_frame = std::move(frame);
+    if (is_jump_frame) {
+        m_pause_jump_frame_pending = false;
+    }
+    if (m_jump_complete_pending.exchange(false)) {
+        m_state.OnWarning(ORBIS_AVPLAYER_ERROR_WAR_JUMP_COMPLETE);
+    }
     return true;
 }
 
@@ -440,6 +596,9 @@ bool AvPlayerSource::GetAudioData(AvPlayerFrameInfo& audio_info) {
     audio_info.details.audio.size = frame->info.details.audio.size;
     audio_info.details.audio.channel_count = frame->info.details.audio.channel_count;
     m_current_audio_frame = std::move(frame);
+    if (!m_video_stream_index.has_value() && m_jump_complete_pending.exchange(false)) {
+        m_state.OnWarning(ORBIS_AVPLAYER_ERROR_WAR_JUMP_COMPLETE);
+    }
     return true;
 }
 
@@ -576,6 +735,8 @@ void AvPlayerSource::DemuxerThread(std::stop_token stop) {
                 if (m_is_looping) {
                     LOG_INFO(Lib_AvPlayer, "EOF reached in demuxer. Looping the source...");
                     m_state.OnWarning(ORBIS_AVPLAYER_ERROR_WAR_LOOPING_BACK);
+                    m_video_skip_until = std::nullopt;
+                    m_audio_skip_until = std::nullopt;
                     avio_seek(m_avformat_context->pb, 0, SEEK_SET);
                     if (m_video_stream_index.has_value()) {
                         const auto index = m_streams[m_video_stream_index.value()].ffmpeg_index;
@@ -619,12 +780,14 @@ void AvPlayerSource::DemuxerThread(std::stop_token stop) {
     m_video_buffers_cv.Notify();
     m_audio_buffers_cv.Notify();
 
-    m_video_decoder_thread.Join();
-    m_audio_decoder_thread.Join();
-    m_state.OnEOF();
+    JoinPthread(m_video_decoder_thread);
+    JoinPthread(m_audio_decoder_thread);
+    if (!m_is_jumping) {
+        m_state.OnEOF();
+    }
 
     LOG_INFO(Lib_AvPlayer, "Demuxer Thread exited normally");
-    m_demuxer_thread.Join();
+    JoinPthread(m_demuxer_thread);
 }
 
 AvPlayerSource::AVFramePtr AvPlayerSource::ConvertVideoFrame(const AVFrame& frame) {
@@ -673,6 +836,25 @@ static u64 FrameTimestampMillis(const AVFrame& frame, AVRational time_base) {
 
     const auto millis = av_rescale_q(timestamp, time_base, AVRational{1, 1000});
     return millis > 0 ? u64(millis) : 0;
+}
+
+// Returns true for frames decoded after a jump that precede the requested time.
+static bool IsFrameBeforeJumpTarget(const AVFrame& frame, AVRational time_base,
+                                    std::atomic<std::optional<u64>>& skip_until) {
+    const auto target = skip_until.load();
+    if (!target.has_value()) {
+        return false;
+    }
+    if (frame.best_effort_timestamp == AV_NOPTS_VALUE && frame.pts == AV_NOPTS_VALUE &&
+        frame.pkt_dts == AV_NOPTS_VALUE) {
+        skip_until = std::nullopt;
+        return false;
+    }
+    if (FrameTimestampMillis(frame, time_base) < target.value()) {
+        return true;
+    }
+    skip_until = std::nullopt;
+    return false;
 }
 
 Frame AvPlayerSource::PrepareVideoFrame(GuestBuffer buffer, const AVFrame& frame) {
@@ -759,6 +941,11 @@ void AvPlayerSource::VideoDecoderThread(std::stop_token stop) {
                     return;
                 }
             } else {
+                const auto time_base =
+                    m_avformat_context->streams[m_video_stream_index.value()]->time_base;
+                if (IsFrameBeforeJumpTarget(*up_frame, time_base, m_video_skip_until)) {
+                    continue;
+                }
                 auto buffer = m_video_buffers.Pop();
                 if (!buffer.has_value()) {
                     // Video buffers queue was cleared. This means that player was stopped.
@@ -780,7 +967,7 @@ void AvPlayerSource::VideoDecoderThread(std::stop_token stop) {
     }
 
     LOG_INFO(Lib_AvPlayer, "Video Decoder Thread exited normally");
-    m_video_decoder_thread.Join();
+    JoinPthread(m_video_decoder_thread);
 }
 
 AvPlayerSource::AVFramePtr AvPlayerSource::ConvertAudioFrame(const AVFrame& frame) {
@@ -882,6 +1069,11 @@ void AvPlayerSource::AudioDecoderThread(std::stop_token stop) {
                     return;
                 }
             } else {
+                const auto time_base =
+                    m_avformat_context->streams[m_audio_stream_index.value()]->time_base;
+                if (IsFrameBeforeJumpTarget(*up_frame, time_base, m_audio_skip_until)) {
+                    continue;
+                }
                 auto buffer = m_audio_buffers.Pop();
                 if (!buffer.has_value()) {
                     // Audio buffers queue was cleared. This means that player was stopped.
@@ -899,12 +1091,12 @@ void AvPlayerSource::AudioDecoderThread(std::stop_token stop) {
     }
 
     LOG_INFO(Lib_AvPlayer, "Audio Decoder Thread exited normally");
-    m_audio_decoder_thread.Join();
+    JoinPthread(m_audio_decoder_thread);
 }
 
 bool AvPlayerSource::HasRunningThreads() const {
-    return m_demuxer_thread.Joinable() || m_video_decoder_thread.Joinable() ||
-           m_audio_decoder_thread.Joinable();
+    return m_demuxer_thread != nullptr || m_video_decoder_thread != nullptr ||
+           m_audio_decoder_thread != nullptr;
 }
 
 } // namespace Libraries::AvPlayer

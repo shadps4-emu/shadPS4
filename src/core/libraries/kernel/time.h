@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -11,8 +11,8 @@ namespace Common {
 class NativeClock;
 }
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Kernel {
@@ -71,6 +71,7 @@ Common::NativeClock* GetClock();
 } // namespace Dev
 
 u64 PS4_SYSV_ABI sceKernelGetTscFrequency();
+u64 PS4_SYSV_ABI sceKernelGetCpuFrequency();
 u64 PS4_SYSV_ABI sceKernelGetProcessTime();
 u64 PS4_SYSV_ABI sceKernelGetProcessTimeCounter();
 u64 PS4_SYSV_ABI sceKernelGetProcessTimeCounterFrequency();
@@ -88,6 +89,15 @@ s32 PS4_SYSV_ABI posix_clock_settime(s32 clock_id, OrbisKernelTimespec* tp);
 s32 PS4_SYSV_ABI posix_settimeofday(OrbisKernelTimeval* _tv, OrbisKernelTimezone* _tz);
 s32 PS4_SYSV_ABI sceKernelSettimeofday(OrbisKernelTimeval* _tv, OrbisKernelTimezone* _tz);
 
-void RegisterTime(Core::Loader::SymbolsResolver* sym);
+void RegisterTime(HleModuleDefinition& module);
 
 } // namespace Libraries::Kernel
+
+namespace Core {
+
+void InitializeGuestClock();
+u64 GetGuestProcessTime();
+u64 ReadGuestTsc();
+void SleepGuestHost(u32 microseconds);
+
+} // namespace Core

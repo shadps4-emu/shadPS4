@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -170,12 +170,12 @@ enum class MrtSwizzle : u8 {
 static constexpr u32 MaxColorBuffers = 8;
 
 struct PsColorBuffer {
-    AmdGpu::DataFormat data_format : 6;
-    AmdGpu::NumberFormat num_format : 4;
-    AmdGpu::NumberConversion num_conversion : 3;
-    AmdGpu::ShaderExportFormat export_format : 4;
-    u32 blend_self_scale : 1;
-    AmdGpu::CompMapping swizzle;
+    u16 swizzle;
+    u16 num_class : 2;
+    u16 num_conversion : 4;
+    u16 export_format : 4;
+    u16 blend_self_scale : 1;
+    u16 needs_unorm_fixup : 1;
 
     bool operator==(const PsColorBuffer& other) const = default;
 };
@@ -211,6 +211,17 @@ struct HwFragmentRuntimeInfo {
     u32 clip_distance_emulation : 1;
     u32 depth_before_shader : 1;
     u32 : 12;
+    u32 alpha_to_mask_enable : 1;
+    u32 coverage_to_mask_enable : 1;
+    u32 alpha_to_mask_eqaa_disable : 1;
+    u32 alpha_to_mask_num_samples : 3;
+    u32 msaa_num_samples : 3;
+    u32 alpha_to_mask_offsets : 12;
+    AmdGpu::ShaderExportFormat mrt0_export_format : 4;
+    u32 aa_mask_per_pixel : 1;
+    u32 mask_export_num_samples : 3;
+    u32 : 3;
+    std::array<u16, 4> aa_mask;
 
     bool operator==(const HwFragmentRuntimeInfo& other) const noexcept {
         return std::ranges::equal(color_buffers, other.color_buffers) &&
@@ -221,6 +232,15 @@ struct HwFragmentRuntimeInfo {
                dual_source_blending == other.dual_source_blending &&
                clip_distance_emulation == other.clip_distance_emulation &&
                depth_before_shader == other.depth_before_shader &&
+               alpha_to_mask_enable == other.alpha_to_mask_enable &&
+               coverage_to_mask_enable == other.coverage_to_mask_enable &&
+               alpha_to_mask_eqaa_disable == other.alpha_to_mask_eqaa_disable &&
+               alpha_to_mask_num_samples == other.alpha_to_mask_num_samples &&
+               msaa_num_samples == other.msaa_num_samples &&
+               alpha_to_mask_offsets == other.alpha_to_mask_offsets &&
+               mrt0_export_format == other.mrt0_export_format &&
+               aa_mask_per_pixel == other.aa_mask_per_pixel && aa_mask == other.aa_mask &&
+               mask_export_num_samples == other.mask_export_num_samples &&
                std::ranges::equal(inputs.begin(), inputs.begin() + num_inputs, other.inputs.begin(),
                                   other.inputs.begin() + num_inputs);
     }
@@ -230,9 +250,11 @@ struct HwComputeRuntimeInfo {
     u32 shared_memory_size;
     std::array<u32, 3> workgroup_size;
     std::array<bool, 3> tgid_enable;
+    bool tg_size_en;
 
     bool operator==(const HwComputeRuntimeInfo& other) const noexcept {
-        return workgroup_size == other.workgroup_size && tgid_enable == other.tgid_enable;
+        return workgroup_size == other.workgroup_size && tgid_enable == other.tgid_enable &&
+               tg_size_en == other.tg_size_en;
     }
 };
 

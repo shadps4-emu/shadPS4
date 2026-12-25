@@ -9,8 +9,8 @@
 #include "common/types.h"
 #include "userservice.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::SystemService {
@@ -23,7 +23,45 @@ enum class OrbisSystemServiceParamId {
     Summertime = 5,
     SystemName = 6,
     GameParentalLevel = 7,
+
+    // Closed Caption Settings
+    ClosedCaptionDisplay = 100,
+    ClosedCaptionEnabled = 101,
+    ClosedCaptionTextSize = 102,
+    ClosedCaptionFont = 103,
+    ClosedCaptionTextColor = 104,
+    ClosedCaptionTextOpacity = 105,
+    ClosedCaptionEdgeType = 106,
+    ClosedCaptionEdgeColor = 107,
+    ClosedCaptionBackgroundColor = 108,
+    ClosedCaptionBackgroundOpacity = 109,
+    ClosedCaptionWindowColor = 110,
+    ClosedCaptionWindowOpacity = 111,
+
+    // Accessibility Settings
+    AccessibilityHighContrast = 200,
+    AccessibilityInvertColors = 201,
+    AccessibilityLargeText = 202,
+    AccessibilityBoldText = 203,
+    AccessibilityZoom = 204,
+
+    // Controller Settings
+    CustomButtonAssignments = 300,
+
     EnterButtonAssign = 1000,
+};
+
+enum class OrbisSystemServiceActivationType : u32 {
+    Mpeg2 = 0,
+    Hevc = 3,
+    HevcSoft = 4,
+};
+
+enum class OrbisSystemServiceActivationStatus : s32 {
+    None = 0,
+    Processing = 1,
+    Activated = 2,
+    Failed = 3,
 };
 
 enum class OrbisSystemParamDateFormat {
@@ -225,25 +263,26 @@ int PS4_SYSV_ABI sceLncUtilUnregisterCdlgSharedMemoryName();
 int PS4_SYSV_ABI sceLncUtilUnregisterDaemon();
 int PS4_SYSV_ABI sceLncUtilUnregisterShellUI();
 int PS4_SYSV_ABI sceSystemServiceActivateHevcSoft();
-int PS4_SYSV_ABI sceSystemServiceActivateHevcSoftAbort();
-int PS4_SYSV_ABI sceSystemServiceActivateHevcSoftGetStatus();
-int PS4_SYSV_ABI sceSystemServiceActivateHevcSoftInit();
-int PS4_SYSV_ABI sceSystemServiceActivateHevcSoftIsActivated();
-int PS4_SYSV_ABI sceSystemServiceActivateHevcSoftStart();
-int PS4_SYSV_ABI sceSystemServiceActivateHevcSoftTerm();
+int PS4_SYSV_ABI sceSystemServiceActivateHevcSoftAbort(int handle);
+int PS4_SYSV_ABI sceSystemServiceActivateHevcSoftGetStatus(int handle, int* status, int* result);
+int PS4_SYSV_ABI sceSystemServiceActivateHevcSoftInit(int* handle);
+int PS4_SYSV_ABI sceSystemServiceActivateHevcSoftIsActivated(bool* is_activated);
+int PS4_SYSV_ABI sceSystemServiceActivateHevcSoftStart(int handle);
+int PS4_SYSV_ABI sceSystemServiceActivateHevcSoftTerm(int handle);
 int PS4_SYSV_ABI sceShellCoreUtilAccessibilityZoomLock();
 int PS4_SYSV_ABI sceShellCoreUtilAccessibilityZoomUnlock();
 int PS4_SYSV_ABI sceShellCoreUtilAcquireBgmCpuBudget();
 int PS4_SYSV_ABI sceShellCoreUtilAcquireRemotePlayCpuBudget();
 int PS4_SYSV_ABI sceShellCoreUtilAcquireSharePlayCpuBudget();
-int PS4_SYSV_ABI sceShellCoreUtilActivateAbort();
-int PS4_SYSV_ABI sceShellCoreUtilActivateGetStatus();
-int PS4_SYSV_ABI sceShellCoreUtilActivateInit();
-int PS4_SYSV_ABI sceShellCoreUtilActivateIsActivated();
-int PS4_SYSV_ABI sceShellCoreUtilActivateRecordActivation();
-int PS4_SYSV_ABI sceShellCoreUtilActivateStart();
-int PS4_SYSV_ABI sceShellCoreUtilActivateStartAsync();
-int PS4_SYSV_ABI sceShellCoreUtilActivateTerm();
+int PS4_SYSV_ABI sceShellCoreUtilActivateAbort(int handle);
+int PS4_SYSV_ABI sceShellCoreUtilActivateGetStatus(int handle, int* status, int* result);
+int PS4_SYSV_ABI sceShellCoreUtilActivateInit(OrbisSystemServiceActivationType type, int* handle);
+int PS4_SYSV_ABI sceShellCoreUtilActivateIsActivated(OrbisSystemServiceActivationType type,
+                                                     bool* is_activated);
+int PS4_SYSV_ABI sceShellCoreUtilActivateRecordActivation(OrbisSystemServiceActivationType type);
+int PS4_SYSV_ABI sceShellCoreUtilActivateStart(int handle);
+int PS4_SYSV_ABI sceShellCoreUtilActivateStartAsync(int handle);
+int PS4_SYSV_ABI sceShellCoreUtilActivateTerm(int handle);
 int PS4_SYSV_ABI sceShellCoreUtilChangeRunLevel();
 int PS4_SYSV_ABI sceShellCoreUtilChangeToStaffModeForIDU();
 int PS4_SYSV_ABI sceShellCoreUtilCheckerAbort();
@@ -444,7 +483,7 @@ int PS4_SYSV_ABI sceShellCoreUtilUnmountDownloadDataForShellUI();
 int PS4_SYSV_ABI sceShellCoreUtilUnmountHddForBackup();
 int PS4_SYSV_ABI sceShellCoreUtilUnmountHddForRestore();
 int PS4_SYSV_ABI sceShellCoreUtilWriteSmrHddDummyData();
-int PS4_SYSV_ABI Func_1E5CA5A71FA7F028();
+int PS4_SYSV_ABI sceShellCoreUtilNpDebugSpecialNotification();
 int PS4_SYSV_ABI Func_6D43644F75C38346();
 int PS4_SYSV_ABI Func_739FB849CB28F445();
 int PS4_SYSV_ABI Func_B20628FF35C74111();
@@ -533,21 +572,21 @@ int PS4_SYSV_ABI sceSystemServiceTurnOffScreenSaver();
 int PS4_SYSV_ABI Func_9031A344CB540F1A();
 int PS4_SYSV_ABI Func_A9D4CF2568EAB837();
 int PS4_SYSV_ABI sceSystemServiceLaunchWebApp();
-int PS4_SYSV_ABI Func_B8495C766861FDCF();
+int PS4_SYSV_ABI sceSystemServicePushEventToWebApp();
 int PS4_SYSV_ABI sceSystemServiceGetDbgExecutablePath();
 int PS4_SYSV_ABI sceSystemServiceActivateHevc();
-int PS4_SYSV_ABI sceSystemServiceActivateHevcAbort();
-int PS4_SYSV_ABI sceSystemServiceActivateHevcGetStatus();
-int PS4_SYSV_ABI sceSystemServiceActivateHevcInit();
-int PS4_SYSV_ABI sceSystemServiceActivateHevcIsActivated();
-int PS4_SYSV_ABI sceSystemServiceActivateHevcStart();
-int PS4_SYSV_ABI sceSystemServiceActivateHevcTerm();
-int PS4_SYSV_ABI sceSystemServiceActivateMpeg2Abort();
-int PS4_SYSV_ABI sceSystemServiceActivateMpeg2GetStatus();
-int PS4_SYSV_ABI sceSystemServiceActivateMpeg2Init();
-int PS4_SYSV_ABI sceSystemServiceActivateMpeg2IsActivated();
-int PS4_SYSV_ABI sceSystemServiceActivateMpeg2Start();
-int PS4_SYSV_ABI sceSystemServiceActivateMpeg2Term();
+int PS4_SYSV_ABI sceSystemServiceActivateHevcAbort(int handle);
+int PS4_SYSV_ABI sceSystemServiceActivateHevcGetStatus(int handle, int* status, int* result);
+int PS4_SYSV_ABI sceSystemServiceActivateHevcInit(int* handle);
+int PS4_SYSV_ABI sceSystemServiceActivateHevcIsActivated(bool* is_activated);
+int PS4_SYSV_ABI sceSystemServiceActivateHevcStart(int handle);
+int PS4_SYSV_ABI sceSystemServiceActivateHevcTerm(int handle);
+int PS4_SYSV_ABI sceSystemServiceActivateMpeg2Abort(int handle);
+int PS4_SYSV_ABI sceSystemServiceActivateMpeg2GetStatus(int handle, int* status, int* result);
+int PS4_SYSV_ABI sceSystemServiceActivateMpeg2Init(int* handle);
+int PS4_SYSV_ABI sceSystemServiceActivateMpeg2IsActivated(bool* is_activated);
+int PS4_SYSV_ABI sceSystemServiceActivateMpeg2Start(int handle);
+int PS4_SYSV_ABI sceSystemServiceActivateMpeg2Term(int handle);
 int PS4_SYSV_ABI sceSystemStateMgrCancelShutdownTimer();
 int PS4_SYSV_ABI sceSystemStateMgrEnterMediaPlaybackMode();
 int PS4_SYSV_ABI sceSystemStateMgrEnterStandby();
@@ -603,10 +642,10 @@ int PS4_SYSV_ABI sceSystemServiceLaunchUdsApp();
 int PS4_SYSV_ABI sceSystemServiceLoadExecVideoServiceWebApp();
 int PS4_SYSV_ABI sceSystemServiceDisableVoiceRecognition();
 int PS4_SYSV_ABI sceSystemServiceReenableVoiceRecognition();
-int PS4_SYSV_ABI Func_6B1CDB955F0EBD65();
-int PS4_SYSV_ABI Func_CB5E885E225F69F0();
+int PS4_SYSV_ABI sceSystemServiceDisableYouTubeAccountLinkNotification();
+int PS4_SYSV_ABI sceSystemServiceEnableYouTubeAccountLinkNotification();
 
 void PushSystemServiceEvent(const OrbisSystemServiceEvent& event);
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::SystemService

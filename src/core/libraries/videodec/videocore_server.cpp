@@ -28,7 +28,7 @@ public:
                         OrbisVideoCoreCallback cb, u32* out_resource_id, bool is_be_wrapper) {
         if (!param || !cb || !out_resource_id) {
             LOG_ERROR(Lib_Videodec, "Invalid arguments passed to VideoCore acquire");
-            return ORBIS_VIDEO_CORE_ERROR_INVALID_ARGUMENT;
+            return ORBIS_VIDEOCORE_ERROR_CODE_INVALID_PARAM;
         }
 
         std::unique_lock lock(mutex);
@@ -54,16 +54,16 @@ public:
                  is_be_wrapper ? "BeWrapper" : "Standard", resource_id);
 
         if (resource_id == 0) {
-            return is_be_wrapper ? ORBIS_VIDEO_CORE_ERROR_BE_WRAPPER_RESOURCE_NOT_FOUND
-                                 : ORBIS_VIDEO_CORE_ERROR_RESOURCE_NOT_FOUND;
+            return is_be_wrapper ? ORBIS_VIDEOCORE_ERROR_CODE_UNUSABLE_THIS_API
+                                 : ORBIS_VIDEOCORE_ERROR_CODE_NOT_EXIST_RESOURCE_HANDLE;
         }
 
         std::unique_lock lock(mutex);
         auto it = resources.find(resource_id);
         if (it == resources.end()) {
             LOG_ERROR(Lib_Videodec, "Resource id={} not found", resource_id);
-            return is_be_wrapper ? ORBIS_VIDEO_CORE_ERROR_BE_WRAPPER_RESOURCE_NOT_FOUND
-                                 : ORBIS_VIDEO_CORE_ERROR_RESOURCE_NOT_FOUND;
+            return is_be_wrapper ? ORBIS_VIDEOCORE_ERROR_CODE_UNUSABLE_THIS_API
+                                 : ORBIS_VIDEOCORE_ERROR_CODE_NOT_EXIST_RESOURCE_HANDLE;
         }
 
         if (it->second.is_be_wrapper != is_be_wrapper) {
@@ -71,8 +71,8 @@ public:
                       "Resource id={} type mismatch: requested is_be_wrapper={}, resource "
                       "is_be_wrapper={}",
                       resource_id, is_be_wrapper, it->second.is_be_wrapper);
-            return is_be_wrapper ? ORBIS_VIDEO_CORE_ERROR_BE_WRAPPER_RESOURCE_NOT_FOUND
-                                 : ORBIS_VIDEO_CORE_ERROR_RESOURCE_NOT_FOUND;
+            return is_be_wrapper ? ORBIS_VIDEOCORE_ERROR_CODE_UNUSABLE_THIS_API
+                                 : ORBIS_VIDEOCORE_ERROR_CODE_NOT_EXIST_RESOURCE_HANDLE;
         }
 
         resources.erase(it);
@@ -106,15 +106,13 @@ s32 PS4_SYSV_ABI sceVideoCoreReleaseDecoderResourceForBeWrapper(u32 resource_id)
     return VideoCoreResourceManager::Instance().ReleaseResource(resource_id, true);
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("vDenqj6dzGk", "libSceVideoCoreServerInterface", 1,
-                 "libSceVideoCoreServerInterface", sceVideoCoreAcquireDecoderResourceForBeWrapper);
-    LIB_FUNCTION("dlG8cpQGq64", "libSceVideoCoreServerInterface", 1,
-                 "libSceVideoCoreServerInterface", sceVideoCoreReleaseDecoderResourceForBeWrapper);
-    LIB_FUNCTION("9eP06So7cfY", "libSceVideoCoreServerInterface", 1,
-                 "libSceVideoCoreServerInterface", sceVideoCoreAcquireDecoderResource);
-    LIB_FUNCTION("k2ZyhP7QdaA", "libSceVideoCoreServerInterface", 1,
-                 "libSceVideoCoreServerInterface", sceVideoCoreReleaseDecoderResource);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib =
+        module.AddLibrary("libSceVideoCoreServerInterface", 1, "libSceVideoCoreServerInterface");
+    lib.Export<&sceVideoCoreAcquireDecoderResourceForBeWrapper>("vDenqj6dzGk");
+    lib.Export<&sceVideoCoreReleaseDecoderResourceForBeWrapper>("dlG8cpQGq64");
+    lib.Export<&sceVideoCoreAcquireDecoderResource>("9eP06So7cfY");
+    lib.Export<&sceVideoCoreReleaseDecoderResource>("k2ZyhP7QdaA");
 }
 
 } // namespace Libraries::VideoCoreServer

@@ -48,6 +48,9 @@ public:
     void DefineAmdPerVertexAttribs();
     void DefineWorkgroupIndex();
 
+    void InitEmulatedWorkgroupIndex();
+    void InitEmulatedWorkgroupId();
+
     [[nodiscard]] Id DefineInput(Id type, std::optional<u32> location = std::nullopt,
                                  std::optional<spv::BuiltIn> builtin = std::nullopt) {
         const Id input_id{DefineVariable(type, builtin, spv::StorageClass::Input)};
@@ -172,14 +175,6 @@ public:
         return final_result;
     }
 
-    Id EmitSharedMemoryAccess(const Id result_type, const Id shared_mem, const Id index) {
-        if (std::popcount(static_cast<u32>(info.shared_types)) > 1) {
-            return OpAccessChain(result_type, shared_mem, u32_zero_value, index);
-        }
-        // Workgroup layout struct omitted.
-        return OpAccessChain(result_type, shared_mem, index);
-    }
-
     Id EmitFlatbufferLoad(Id flatbuf_offset) {
         const auto& flatbuf_buffer{buffers[flatbuf_index]};
         ASSERT(flatbuf_buffer.binding >= 0 && flatbuf_buffer.buffer_type == BufferType::Flatbuf);
@@ -230,10 +225,6 @@ public:
     Id u64_one_value{};
     Id u64_zero_value{};
 
-    Id shared_u16{};
-    Id shared_u32{};
-    Id shared_u64{};
-
     Id input_u32{};
     Id input_f32{};
     Id input_s32{};
@@ -278,18 +269,11 @@ public:
     Id local_invocation_id{};
     Id local_invocation_index{};
     Id invocation_id{};
+    Id subgroup_id{};
     Id subgroup_local_invocation_id{};
     Id subgroup_lt_mask{};
     Id image_u32{};
     Id image_f32{};
-
-    Id shared_memory_u16{};
-    Id shared_memory_u32{};
-    Id shared_memory_u64{};
-
-    Id shared_memory_u16_type{};
-    Id shared_memory_u32_type{};
-    Id shared_memory_u64_type{};
 
     Id bary_coord{};
     Id bary_coord_smooth{};
@@ -328,6 +312,53 @@ public:
         NumClass,
     };
 
+    static inline PointerSize GetPointerSize(PointerType pointer_type) {
+        switch (pointer_type) {
+        case PointerType::U8:
+            return PointerSize::B8;
+        case PointerType::U16:
+            return PointerSize::B16;
+        case PointerType::U32:
+        case PointerType::F32:
+            return PointerSize::B32;
+        case PointerType::U64:
+        case PointerType::F64:
+            return PointerSize::B64;
+        default:
+            UNREACHABLE();
+        }
+    }
+
+    struct SharedSpv {
+        Id id;
+        Id element_type;
+    };
+
+    struct SharedDefinition {
+        std::array<SharedSpv, u32(PointerType::NumAlias)> aliases;
+
+        template <class Self>
+        auto& Alias(this Self& self, PointerType alias) {
+            return self.aliases[u32(alias)];
+        }
+    };
+
+    SharedDefinition shared_guest_def;
+    SharedDefinition shared_scratch_def;
+
+    Id EmitSharedMemoryAccess(const Id offset, PointerType pointer_type, bool is_scratch = false) {
+        const PointerSize pointer_size = GetPointerSize(pointer_type);
+        const Id shift_id{ConstU32(static_cast<u32>(pointer_size))};
+        const Id index{OpShiftRightLogical(U32[1], offset, shift_id)};
+        const SharedDefinition& def = is_scratch ? shared_scratch_def : shared_guest_def;
+        auto [shared_mem, result_type] = def.Alias(pointer_type);
+        if (info.uses_aliased_shared_memory) {
+            return OpAccessChain(result_type, shared_mem, u32_zero_value, index);
+        }
+        // Workgroup layout struct omitted.
+        return OpAccessChain(result_type, shared_mem, index);
+    }
+
     struct BufferSpv {
         Id id;
         Id pointer_type;
@@ -349,6 +380,16 @@ public:
             return self.offsets[u32(size)];
         }
     };
+
+    Id EmitBufferAccess(u32 handle, Id address, PointerType pointer_type) {
+        const auto& buffer = buffers[handle];
+        const PointerSize pointer_size = EmitContext::GetPointerSize(pointer_type);
+        if (const Id offset = buffer.Offset(pointer_size); Sirit::ValidId(offset)) {
+            address = OpIAdd(U32[1], address, offset);
+        }
+        const auto [id, spv_pointer_type] = buffer.Alias(pointer_type);
+        return OpAccessChain(spv_pointer_type, id, u32_zero_value, address);
+    }
 
     Bindings& binding;
     boost::container::small_vector<Id, 16> buf_type_ids;
@@ -393,19 +434,31 @@ public:
     Id read_const{};
     Id read_const_dynamic{};
 
+    // For ordered count
+    Id emulated_workgroup_id{};
+    Id current_counter_var{};
+    // used only when the shader contains any ds_ordered_count with release==0
+    Id holding_ordered_counter_flag{};
+    // generate permutations based on instruction flags: [add, swap] x release -> function id
+    std::map<std::pair<OrderedCount::Op, bool>, Id> ordered_count_functions;
+
+    u32 ordered_count_utility_buffer_binding{};
+    u32 gds_buffer_binding{};
+
 private:
     void DefineArithmeticTypes();
     void DefineInterfaces();
     void DefineInputs();
     void DefineVertexBlock();
     void DefineOutputs();
+    void DefinePrivateVars();
     void DefinePushDataBlock();
     void DefineBuffers();
     void DefineImagesAndSamplers();
     void DefineSharedMemory();
     void DefineFunctions();
 
-    SpirvAttribute GetAttributeInfo(AmdGpu::NumberFormat fmt, Id id, u32 num_components,
+    SpirvAttribute GetAttributeInfo(AmdGpu::NumberClass num_class, Id id, u32 num_components,
                                     bool output, bool loaded = false, bool array = false);
 
     BufferSpv DefineBuffer(bool is_written, bool is_coherent, u32 elem_shift,
@@ -419,6 +472,8 @@ private:
     Id DefineReadConst(bool dynamic);
 
     Id GetBufferSize(u32 sharp_idx);
+
+    void DefineOrderedCountFunction(OrderedCount::Op op, bool acquire_only);
 };
 
 } // namespace Shader::Backend::SPIRV

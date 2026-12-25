@@ -23,8 +23,8 @@ public:
 
     ~NopDevice() override = default;
 
-    s32 ioctl(u64 cmd, Common::VaCtx* args) override {
-        return 0;
+    KernelError ioctl(u32 cmd, void* args) override {
+        return KernelError::Ok;
     }
 
     s64 write(const void* buf, u64 nbytes) override {

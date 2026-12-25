@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <array>
@@ -157,6 +157,17 @@ void IREmitter::SetVectorReg(IR::VectorReg reg, const U32F32& value) {
     Inst(Opcode::SetVectorRegister, reg, value_typed);
 }
 
+U32 IREmitter::VMovRelS(IR::VectorReg reg, const U32& m0) {
+    ASSERT(reg < IR::VectorReg::Max);
+    return Inst<U32>(Opcode::VMovRelS, reg, m0);
+}
+
+void IREmitter::VMovRelD(IR::VectorReg reg, const U32& value, const U32& m0) {
+    ASSERT(reg < IR::VectorReg::Max);
+    const U32 value_typed = value.Type() == Type::F32 ? BitCast<U32>(F32{value}) : U32{value};
+    Inst(Opcode::VMovRelD, reg, value_typed, m0);
+}
+
 Value IREmitter::GetVirtualReg(IR::VirtualReg reg) {
     return Inst(Opcode::GetVirtualRegister, reg);
 }
@@ -280,33 +291,55 @@ void IREmitter::SetPatch(Patch patch, const F32& value) {
     Inst(Opcode::SetPatch, patch, value);
 }
 
-Value IREmitter::LoadShared(int bit_size, bool is_signed, const U32& offset, bool is_gds) {
+Value IREmitter::LoadShared(int bit_size, bool is_signed, const U32& offset, bool is_gds,
+                            bool is_scratch) {
+    SharedMemory::Flags flags{is_gds, is_scratch};
     switch (bit_size) {
     case 16:
-        return Inst<U16>(Opcode::LoadSharedU16, Flags{is_gds}, offset);
+        return Inst<U16>(Opcode::LoadSharedU16, Flags{flags}, offset);
     case 32:
-        return Inst<U32>(Opcode::LoadSharedU32, Flags{is_gds}, offset);
+        return Inst<U32>(Opcode::LoadSharedU32, Flags{flags}, offset);
     case 64:
-        return Inst<U64>(Opcode::LoadSharedU64, Flags{is_gds}, offset);
+        return Inst<U64>(Opcode::LoadSharedU64, Flags{flags}, offset);
     default:
         UNREACHABLE_MSG("Invalid bit size {}", bit_size);
     }
 }
 
-void IREmitter::WriteShared(int bit_size, const Value& value, const U32& offset, bool is_gds) {
+void IREmitter::WriteShared(int bit_size, const Value& value, const U32& offset, bool is_gds,
+                            bool is_scratch) {
+    SharedMemory::Flags flags{is_gds, is_scratch};
     switch (bit_size) {
     case 16:
-        Inst(Opcode::WriteSharedU16, Flags{is_gds}, offset, value);
+        Inst(Opcode::WriteSharedU16, Flags{flags}, offset, value);
         break;
     case 32:
-        Inst(Opcode::WriteSharedU32, Flags{is_gds}, offset, value);
+        Inst(Opcode::WriteSharedU32, Flags{flags}, offset, value);
         break;
     case 64:
-        Inst(Opcode::WriteSharedU64, Flags{is_gds}, offset, value);
+        Inst(Opcode::WriteSharedU64, Flags{flags}, offset, value);
         break;
     default:
         UNREACHABLE_MSG("Invalid bit size {}", bit_size);
     }
+}
+
+U32 IREmitter::LoadSharedU32Scratch(const U32& offset) {
+    return U32{LoadShared(32, false, offset, false, true)};
+}
+
+U64 IREmitter::LoadSharedU64Scratch(const U32& offset) {
+    return U64{LoadShared(64, false, offset, false, true)};
+}
+
+void IREmitter::WriteSharedU32Scratch(const U32& value, const U32& offset) {
+    WriteShared(32, value, offset, false, true);
+}
+
+void IREmitter::PredicatedWriteSharedU32(const Value& value, const U32& offset, const U1& cond,
+                                         bool is_scratch) {
+    SharedMemory::Flags flags{false, is_scratch};
+    Inst(Opcode::PredicatedWriteSharedU32, Flags{flags}, offset, value, cond);
 }
 
 U32U64 IREmitter::SharedAtomicIAdd(const U32& address, const U32U64& data, bool is_gds) {
@@ -343,6 +376,24 @@ U32U64 IREmitter::SharedAtomicIMax(const U32& address, const U32U64& data, bool 
     case Type::U64:
         return Inst<U64>(is_signed ? Opcode::SharedAtomicSMax64 : Opcode::SharedAtomicUMax64,
                          Flags{is_gds}, address, data);
+    default:
+        ThrowInvalidType(data.Type());
+    }
+}
+
+F32F64 IREmitter::SharedAtomicFMax(const U32& address, const F32F64& data, bool is_gds) {
+    switch (data.Type()) {
+    case Type::F32:
+        return Inst<F32>(Opcode::SharedAtomicFMax32, Flags{is_gds}, address, data);
+    default:
+        ThrowInvalidType(data.Type());
+    }
+}
+
+F32F64 IREmitter::SharedAtomicFMin(const U32& address, const F32F64& data, bool is_gds) {
+    switch (data.Type()) {
+    case Type::F32:
+        return Inst<F32>(Opcode::SharedAtomicFMin32, Flags{is_gds}, address, data);
     default:
         ThrowInvalidType(data.Type());
     }
@@ -641,12 +692,22 @@ U32 IREmitter::DataConsume(const U32& gds_dw_offset) {
     return Inst<U32>(Opcode::DataConsume, gds_dw_offset, GetExec());
 }
 
+U32 IREmitter::OrderedCount(const U32& value, const U32& gds_offset, const U32& append_term,
+                            const U1& elected, const U1& is_active, OrderedCount::Flags flags) {
+    return Inst<U32>(Opcode::OrderedCount, Flags{flags}, value, gds_offset, append_term, elected,
+                     is_active);
+}
+
 U32 IREmitter::LaneId() {
     return Inst<U32>(Opcode::LaneId);
 }
 
-U32 IREmitter::WarpId() {
-    return Inst<U32>(Opcode::WarpId);
+U32 IREmitter::WaveId() {
+    return Inst<U32>(Opcode::WaveId);
+}
+
+U32 IREmitter::SubgroupId() {
+    return Inst<U32>(Opcode::SubgroupId);
 }
 
 U32 IREmitter::QuadBroadcast(const U32& value, const U32& index) {
@@ -661,8 +722,16 @@ U32 IREmitter::ShuffleXor(const U32& value, const U32& mask) {
     return Inst<U32>(Opcode::ShuffleXor, value, mask);
 }
 
+U1 IREmitter::ElectOrLane0(const U1& exec) {
+    return Inst<U1>(Opcode::ElectOrLane0, exec);
+}
+
 U32 IREmitter::ReadFirstLane(const U32& value) {
     return Inst<U32>(Opcode::ReadFirstLane, value);
+}
+
+U32 IREmitter::OrderedCountEpilogue(const U32& value, const U1& elected) {
+    return Inst<U32>(Opcode::OrderedCountEpilogue, value, elected);
 }
 
 U32 IREmitter::ReadLane(const U32& value, const U32& lane) {

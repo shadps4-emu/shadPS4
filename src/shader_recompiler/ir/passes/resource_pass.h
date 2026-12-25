@@ -1,10 +1,11 @@
-// SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
 
 #include <boost/container/small_vector.hpp>
 
+#include "shader_recompiler/ir/microinstruction.h"
 #include "shader_recompiler/ir/opcodes.h"
 #include "shader_recompiler/ir/value.h"
 
@@ -99,10 +100,12 @@ inline bool IsDataRingInstruction(const IR::Inst& inst) {
     case IR::Opcode::SharedAtomicUMin64:
     case IR::Opcode::SharedAtomicSMin32:
     case IR::Opcode::SharedAtomicSMin64:
+    case IR::Opcode::SharedAtomicFMin32:
     case IR::Opcode::SharedAtomicUMax32:
     case IR::Opcode::SharedAtomicUMax64:
     case IR::Opcode::SharedAtomicSMax32:
     case IR::Opcode::SharedAtomicSMax64:
+    case IR::Opcode::SharedAtomicFMax32:
     case IR::Opcode::SharedAtomicAnd32:
     case IR::Opcode::SharedAtomicAnd64:
     case IR::Opcode::SharedAtomicOr32:

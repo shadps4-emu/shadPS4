@@ -5,8 +5,8 @@
 
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Np::NpParty {
@@ -43,5 +43,5 @@ s32 PS4_SYSV_ABI sceNpPartyShowInvitationListA();
 s32 PS4_SYSV_ABI sceNpPartyTerminate();
 s32 PS4_SYSV_ABI sceNpPartyUnregisterPrivateHandler();
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Np::NpParty

@@ -12,24 +12,24 @@ namespace Libraries::CompanionUtil {
 u32 PS4_SYSV_ABI getEvent(sceCompanionUtilContext* ctx, sceCompanionUtilEvent* outEvent,
                           s32 param_3) {
     if (outEvent == 0) {
-        return ORBIS_COMPANION_UTIL_INVALID_ARGUMENT;
+        return ORBIS_COMPANION_UTIL_ERROR_INVALID_PARAM;
     }
 
     if (ctx == nullptr) {
-        return ORBIS_COMPANION_UTIL_INVALID_POINTER;
+        return ORBIS_COMPANION_UTIL_ERROR_NOT_INITIALIZED;
     }
 
     uint8_t* base = ctx->blob;
     int flag = *reinterpret_cast<int*>(base + 0x178);
     if (flag == 0) {
-        return ORBIS_COMPANION_UTIL_NO_EVENT;
+        return ORBIS_COMPANION_UTIL_ERROR_NO_EVENT;
     }
 
     return ORBIS_COMPANION_UTIL_OK;
 }
 
 s32 PS4_SYSV_ABI sceCompanionUtilGetEvent(sceCompanionUtilEvent* outEvent) {
-    u32 ret = ORBIS_COMPANION_UTIL_NO_EVENT;
+    u32 ret = ORBIS_COMPANION_UTIL_ERROR_NO_EVENT;
 
     LOG_DEBUG(Lib_CompanionUtil, "(STUBBED) called ret: {:#x}", ret);
     return ret;
@@ -55,17 +55,13 @@ s32 PS4_SYSV_ABI sceCompanionUtilTerminate() {
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("cE5Msy11WhU", "libSceCompanionUtil", 1, "libSceCompanionUtil",
-                 sceCompanionUtilGetEvent);
-    LIB_FUNCTION("MaVrz79mT5o", "libSceCompanionUtil", 1, "libSceCompanionUtil",
-                 sceCompanionUtilGetRemoteOskEvent);
-    LIB_FUNCTION("xb1xlIhf0QY", "libSceCompanionUtil", 1, "libSceCompanionUtil",
-                 sceCompanionUtilInitialize);
-    LIB_FUNCTION("IPN-FRSrafk", "libSceCompanionUtil", 1, "libSceCompanionUtil",
-                 sceCompanionUtilOptParamInitialize);
-    LIB_FUNCTION("H1fYQd5lFAI", "libSceCompanionUtil", 1, "libSceCompanionUtil",
-                 sceCompanionUtilTerminate);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceCompanionUtil", 1, "libSceCompanionUtil");
+    lib.Export<&sceCompanionUtilGetEvent>("cE5Msy11WhU");
+    lib.Export<&sceCompanionUtilGetRemoteOskEvent>("MaVrz79mT5o");
+    lib.Export<&sceCompanionUtilInitialize>("xb1xlIhf0QY");
+    lib.Export<&sceCompanionUtilOptParamInitialize>("IPN-FRSrafk");
+    lib.Export<&sceCompanionUtilTerminate>("H1fYQd5lFAI");
 };
 
 } // namespace Libraries::CompanionUtil

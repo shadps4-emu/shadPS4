@@ -35,7 +35,7 @@ VoiceState g_state;
 
 s32 CheckPort(u32 port_id) {
     if (!g_state.initialized) {
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     if (port_id >= ORBIS_VOICE_MAX_PORT) {
         return ORBIS_VOICE_ERROR_PORT_INVALID;
@@ -52,7 +52,7 @@ s32 InitInternal(const OrbisVoiceInitParam* param) {
     std::scoped_lock lock{g_state.mutex};
     if (g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is already initialized");
-        return ORBIS_VOICE_ERROR_ALREADY_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_INITIALIZED;
     }
     if (param == nullptr) {
         LOG_ERROR(Lib_Voice, "Invalid argument: param is null");
@@ -70,7 +70,7 @@ s32 PS4_SYSV_ABI sceVoiceConnectIPortToOPort(u32 in_port_id, u32 out_port_id) {
     std::scoped_lock lock{g_state.mutex};
     if (!g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is not initialized");
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     if (in_port_id >= ORBIS_VOICE_MAX_PORT || out_port_id >= ORBIS_VOICE_MAX_PORT) {
         LOG_ERROR(Lib_Voice, "Invalid port: in_port_id = {}, out_port_id = {}", in_port_id,
@@ -90,7 +90,7 @@ s32 PS4_SYSV_ABI sceVoiceCreatePort(s32* port_id, const OrbisVoicePortParam* par
     std::scoped_lock lock{g_state.mutex};
     if (!g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is not initialized");
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     if (port_id == nullptr || param == nullptr) {
         LOG_ERROR(Lib_Voice, "Invalid argument: port_id is null or param is null");
@@ -132,7 +132,7 @@ s32 PS4_SYSV_ABI sceVoiceDisconnectIPortFromOPort(u32 in_port_id, u32 out_port_i
     std::scoped_lock lock{g_state.mutex};
     if (!g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is not initialized");
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     if (in_port_id >= ORBIS_VOICE_MAX_PORT || out_port_id >= ORBIS_VOICE_MAX_PORT) {
         LOG_ERROR(Lib_Voice, "Invalid port: in_port_id = {}, out_port_id = {}", in_port_id,
@@ -152,7 +152,7 @@ s32 PS4_SYSV_ABI sceVoiceEnd() {
     std::scoped_lock lock{g_state.mutex};
     if (!g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is not initialized");
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     g_state.initialized = false;
     g_state.ports = {};
@@ -297,7 +297,7 @@ s32 PS4_SYSV_ABI sceVoiceGetResourceInfo(OrbisVoiceResourceInfo* info) {
     std::scoped_lock lock{g_state.mutex};
     if (!g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is not initialized");
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     if (info == nullptr) {
         LOG_ERROR(Lib_Voice, "Invalid argument: info is null");
@@ -358,7 +358,7 @@ s32 PS4_SYSV_ABI sceVoicePausePortAll() {
     std::scoped_lock lock{g_state.mutex};
     if (!g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is not initialized");
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     return ORBIS_OK;
 }
@@ -431,7 +431,7 @@ s32 PS4_SYSV_ABI sceVoiceResumePortAll() {
     std::scoped_lock lock{g_state.mutex};
     if (!g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is not initialized");
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     return ORBIS_OK;
 }
@@ -475,7 +475,7 @@ s32 PS4_SYSV_ABI sceVoiceSetMuteFlagAll(bool mute) {
     std::scoped_lock lock{g_state.mutex};
     if (!g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is not initialized");
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     for (Port& port : g_state.ports) {
         port.muted = mute;
@@ -510,7 +510,7 @@ s32 PS4_SYSV_ABI sceVoiceStart(const OrbisVoiceStartParam* param) {
     std::scoped_lock lock{g_state.mutex};
     if (!g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is not initialized");
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     if (param == nullptr || param->memory == nullptr) {
         LOG_ERROR(Lib_Voice, "Invalid argument: param is null or param->memory is null");
@@ -524,7 +524,7 @@ s32 PS4_SYSV_ABI sceVoiceStop() {
     std::scoped_lock lock{g_state.mutex};
     if (!g_state.initialized) {
         LOG_ERROR(Lib_Voice, "Voice is not initialized");
-        return ORBIS_VOICE_ERROR_NOT_INIT;
+        return ORBIS_VOICE_ERROR_LIBVOICE_NOT_INIT;
     }
     return ORBIS_OK;
 }
@@ -589,37 +589,38 @@ s32 PS4_SYSV_ABI sceVoiceWriteToIPort(u32 port_id, const void* data, u32* size, 
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("oV9GAdJ23Gw", "libSceVoice", 1, "libSceVoice", sceVoiceConnectIPortToOPort);
-    LIB_FUNCTION("nXpje5yNpaE", "libSceVoice", 1, "libSceVoice", sceVoiceCreatePort);
-    LIB_FUNCTION("b7kJI+nx2hg", "libSceVoice", 1, "libSceVoice", sceVoiceDeletePort);
-    LIB_FUNCTION("ajVj3QG2um4", "libSceVoice", 1, "libSceVoice", sceVoiceDisconnectIPortFromOPort);
-    LIB_FUNCTION("Oo0S5PH7FIQ", "libSceVoice", 1, "libSceVoice", sceVoiceEnd);
-    LIB_FUNCTION("cJLufzou6bc", "libSceVoice", 1, "libSceVoice", sceVoiceGetBitRate);
-    LIB_FUNCTION("Pc4z1QjForU", "libSceVoice", 1, "libSceVoice", sceVoiceGetMuteFlag);
-    LIB_FUNCTION("elcxZTEfHZM", "libSceVoice", 1, "libSceVoice", sceVoiceGetPortAttr);
-    LIB_FUNCTION("CrLqDwWLoXM", "libSceVoice", 1, "libSceVoice", sceVoiceGetPortInfo);
-    LIB_FUNCTION("Z6QV6j7igvE", "libSceVoice", 1, "libSceVoice", sceVoiceGetResourceInfo);
-    LIB_FUNCTION("jjkCjneOYSs", "libSceVoice", 1, "libSceVoice", sceVoiceGetVolume);
-    LIB_FUNCTION("9TrhuGzberQ", "libSceVoice", 1, "libSceVoice", sceVoiceInit);
-    LIB_FUNCTION("IPHvnM5+g04", "libSceVoice", 1, "libSceVoice", sceVoiceInitHQ);
-    LIB_FUNCTION("x0slGBQW+wY", "libSceVoice", 1, "libSceVoice", sceVoicePausePort);
-    LIB_FUNCTION("Dinob0yMRl8", "libSceVoice", 1, "libSceVoice", sceVoicePausePortAll);
-    LIB_FUNCTION("cQ6DGsQEjV4", "libSceVoice", 1, "libSceVoice", sceVoiceReadFromOPort);
-    LIB_FUNCTION("udAxvCePkUs", "libSceVoice", 1, "libSceVoice", sceVoiceResetPort);
-    LIB_FUNCTION("gAgN+HkiEzY", "libSceVoice", 1, "libSceVoice", sceVoiceResumePort);
-    LIB_FUNCTION("jbkJFmOZ9U0", "libSceVoice", 1, "libSceVoice", sceVoiceResumePortAll);
-    LIB_FUNCTION("TexwmOHQsDg", "libSceVoice", 1, "libSceVoice", sceVoiceSetBitRate);
-    LIB_FUNCTION("gwUynkEgNFY", "libSceVoice", 1, "libSceVoice", sceVoiceSetMuteFlag);
-    LIB_FUNCTION("oUha0S-Ij9Q", "libSceVoice", 1, "libSceVoice", sceVoiceSetMuteFlagAll);
-    LIB_FUNCTION("clyKUyi3RYU", "libSceVoice", 1, "libSceVoice", sceVoiceSetThreadsParams);
-    LIB_FUNCTION("QBFoAIjJoXQ", "libSceVoice", 1, "libSceVoice", sceVoiceSetVolume);
-    LIB_FUNCTION("54phPH2LZls", "libSceVoice", 1, "libSceVoice", sceVoiceStart);
-    LIB_FUNCTION("Ao2YNSA7-Qo", "libSceVoice", 1, "libSceVoice", sceVoiceStop);
-    LIB_FUNCTION("jSZNP7xJrcw", "libSceVoice", 1, "libSceVoice", sceVoiceUpdatePort);
-    LIB_FUNCTION("hg9T73LlRiU", "libSceVoice", 1, "libSceVoice", sceVoiceVADAdjustment);
-    LIB_FUNCTION("wFeAxEeEi-8", "libSceVoice", 1, "libSceVoice", sceVoiceVADSetVersion);
-    LIB_FUNCTION("YeJl6yDlhW0", "libSceVoice", 1, "libSceVoice", sceVoiceWriteToIPort);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceVoice", 1, "libSceVoice");
+    lib.Export<&sceVoiceConnectIPortToOPort>("oV9GAdJ23Gw");
+    lib.Export<&sceVoiceCreatePort>("nXpje5yNpaE");
+    lib.Export<&sceVoiceDeletePort>("b7kJI+nx2hg");
+    lib.Export<&sceVoiceDisconnectIPortFromOPort>("ajVj3QG2um4");
+    lib.Export<&sceVoiceEnd>("Oo0S5PH7FIQ");
+    lib.Export<&sceVoiceGetBitRate>("cJLufzou6bc");
+    lib.Export<&sceVoiceGetMuteFlag>("Pc4z1QjForU");
+    lib.Export<&sceVoiceGetPortAttr>("elcxZTEfHZM");
+    lib.Export<&sceVoiceGetPortInfo>("CrLqDwWLoXM");
+    lib.Export<&sceVoiceGetResourceInfo>("Z6QV6j7igvE");
+    lib.Export<&sceVoiceGetVolume>("jjkCjneOYSs");
+    lib.Export<&sceVoiceInit>("9TrhuGzberQ");
+    lib.Export<&sceVoiceInitHQ>("IPHvnM5+g04");
+    lib.Export<&sceVoicePausePort>("x0slGBQW+wY");
+    lib.Export<&sceVoicePausePortAll>("Dinob0yMRl8");
+    lib.Export<&sceVoiceReadFromOPort>("cQ6DGsQEjV4");
+    lib.Export<&sceVoiceResetPort>("udAxvCePkUs");
+    lib.Export<&sceVoiceResumePort>("gAgN+HkiEzY");
+    lib.Export<&sceVoiceResumePortAll>("jbkJFmOZ9U0");
+    lib.Export<&sceVoiceSetBitRate>("TexwmOHQsDg");
+    lib.Export<&sceVoiceSetMuteFlag>("gwUynkEgNFY");
+    lib.Export<&sceVoiceSetMuteFlagAll>("oUha0S-Ij9Q");
+    lib.Export<&sceVoiceSetThreadsParams>("clyKUyi3RYU");
+    lib.Export<&sceVoiceSetVolume>("QBFoAIjJoXQ");
+    lib.Export<&sceVoiceStart>("54phPH2LZls");
+    lib.Export<&sceVoiceStop>("Ao2YNSA7-Qo");
+    lib.Export<&sceVoiceUpdatePort>("jSZNP7xJrcw");
+    lib.Export<&sceVoiceVADAdjustment>("hg9T73LlRiU");
+    lib.Export<&sceVoiceVADSetVersion>("wFeAxEeEi-8");
+    lib.Export<&sceVoiceWriteToIPort>("YeJl6yDlhW0");
 };
 
 } // namespace Libraries::Voice

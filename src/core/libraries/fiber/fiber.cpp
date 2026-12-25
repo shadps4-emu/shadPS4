@@ -9,8 +9,8 @@
 #include "common/elf_info.h"
 #include "common/logging/log.h"
 #include "core/libraries/fiber/fiber_error.h"
+#include "core/libraries/kernel/threads.h"
 #include "core/libraries/kernel/threads/pthread.h"
-#include "core/libraries/kernel/threads/thread_state.h"
 #include "core/libraries/libs.h"
 #include "core/tls.h"
 
@@ -40,17 +40,11 @@ static std::mutex fiber_stacks_mutex;
 static std::map<VAddr, FiberStack> fiber_stacks;
 
 static void* AllocateStack(u64 size) {
-    Kernel::PthreadAttr attr{.stacksize_attr = size};
-    const int ret = Kernel::ThrState::Instance()->CreateStack(&attr);
-    ASSERT_MSG(ret == 0, "Unable to allocate a fiber stack with size = 0x{:x}", size);
-    return attr.stackaddr_attr;
+    return Kernel::AllocateSystemStack(size);
 }
 
 static void FreeStack(void* stack, u64 size) {
-    auto* thread_state = Kernel::ThrState::Instance();
-    Kernel::PthreadAttr attr{.stackaddr_attr = stack, .stacksize_attr = size};
-    std::scoped_lock lk{thread_state->thread_list_lock};
-    thread_state->FreeStack(&attr);
+    Kernel::FreeSystemStack(stack, size);
 }
 #endif
 
@@ -621,30 +615,23 @@ s32 PS4_SYSV_ABI sceFiberSwitch(OrbisFiber* fiber, u64 arg_on_run_to, u64* arg_o
     return sceFiberSwitchImpl(fiber, nullptr, 0, arg_on_run_to, arg_on_run);
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("hVYD7Ou2pCQ", "libSceFiber", 1, "libSceFiber", sceFiberInitialize);
-    LIB_FUNCTION("7+OJIpko9RY", "libSceFiber", 1, "libSceFiber",
-                 sceFiberInitializeImpl); // _sceFiberInitializeWithInternalOptionImpl
-    LIB_FUNCTION("asjUJJ+aa8s", "libSceFiber", 1, "libSceFiber", sceFiberOptParamInitialize);
-    LIB_FUNCTION("JeNX5F-NzQU", "libSceFiber", 1, "libSceFiber", sceFiberFinalize);
-
-    LIB_FUNCTION("a0LLrZWac0M", "libSceFiber", 1, "libSceFiber", sceFiberRun);
-    LIB_FUNCTION("PFT2S-tJ7Uk", "libSceFiber", 1, "libSceFiber", sceFiberSwitch);
-    LIB_FUNCTION("p+zLIOg27zU", "libSceFiber", 1, "libSceFiber", sceFiberGetSelf);
-    LIB_FUNCTION("B0ZX2hx9DMw", "libSceFiber", 1, "libSceFiber", sceFiberReturnToThread);
-
-    LIB_FUNCTION("avfGJ94g36Q", "libSceFiber", 1, "libSceFiber",
-                 sceFiberRunImpl); // _sceFiberAttachContextAndRun
-    LIB_FUNCTION("ZqhZFuzKT6U", "libSceFiber", 1, "libSceFiber",
-                 sceFiberSwitchImpl); // _sceFiberAttachContextAndSwitch
-
-    LIB_FUNCTION("uq2Y5BFz0PE", "libSceFiber", 1, "libSceFiber", sceFiberGetInfo);
-    LIB_FUNCTION("Lcqty+QNWFc", "libSceFiber", 1, "libSceFiber", sceFiberStartContextSizeCheck);
-    LIB_FUNCTION("Kj4nXMpnM8Y", "libSceFiber", 1, "libSceFiber", sceFiberStopContextSizeCheck);
-    LIB_FUNCTION("JzyT91ucGDc", "libSceFiber", 1, "libSceFiber", sceFiberRename);
-
-    LIB_FUNCTION("0dy4JtMUcMQ", "libSceFiber", 1, "libSceFiber",
-                 sceFiberGetThreadFramePointerAddress);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceFiber", 1, "libSceFiber");
+    lib.Export<&sceFiberInitialize>("hVYD7Ou2pCQ");
+    lib.Export<&sceFiberInitializeImpl>("7+OJIpko9RY");
+    lib.Export<&sceFiberOptParamInitialize>("asjUJJ+aa8s");
+    lib.Export<&sceFiberFinalize>("JeNX5F-NzQU");
+    lib.Export<&sceFiberRun>("a0LLrZWac0M");
+    lib.Export<&sceFiberSwitch>("PFT2S-tJ7Uk");
+    lib.Export<&sceFiberGetSelf>("p+zLIOg27zU");
+    lib.Export<&sceFiberReturnToThread>("B0ZX2hx9DMw");
+    lib.Export<&sceFiberRunImpl>("avfGJ94g36Q");
+    lib.Export<&sceFiberSwitchImpl>("ZqhZFuzKT6U");
+    lib.Export<&sceFiberGetInfo>("uq2Y5BFz0PE");
+    lib.Export<&sceFiberStartContextSizeCheck>("Lcqty+QNWFc");
+    lib.Export<&sceFiberStopContextSizeCheck>("Kj4nXMpnM8Y");
+    lib.Export<&sceFiberRename>("JzyT91ucGDc");
+    lib.Export<&sceFiberGetThreadFramePointerAddress>("0dy4JtMUcMQ");
 }
 
 } // namespace Libraries::Fiber

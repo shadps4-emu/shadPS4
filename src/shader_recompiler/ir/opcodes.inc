@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //     opcode name,                                         return type,    arg1 type,      arg2 type,      arg3 type,      arg4 type,      arg4 type,      ...
@@ -33,6 +33,7 @@ OPCODE(LoadSharedU32,                                       U32,            U32,
 OPCODE(LoadSharedU64,                                       U64,            U32,                                                                            )
 OPCODE(WriteSharedU16,                                      Void,           U32,            U16,                                                            )
 OPCODE(WriteSharedU32,                                      Void,           U32,            U32,                                                            )
+OPCODE(PredicatedWriteSharedU32,                            Void,           U32,            U32,             U1,                                            )
 OPCODE(WriteSharedU64,                                      Void,           U32,            U64,                                                            )
 
 // Shared atomic operations
@@ -48,6 +49,8 @@ OPCODE(SharedAtomicSMax32,                                  U32,            U32,
 OPCODE(SharedAtomicSMax64,                                  U64,            U32,            U64,                                                            )
 OPCODE(SharedAtomicUMax32,                                  U32,            U32,            U32,                                                            )
 OPCODE(SharedAtomicUMax64,                                  U64,            U32,            U64,                                                            )
+OPCODE(SharedAtomicFMax32,                                  F32,            U32,            F32,                                                            )
+OPCODE(SharedAtomicFMin32,                                  F32,            U32,            F32,                                                            )
 OPCODE(SharedAtomicInc32,                                   U32,            U32,                                                                            )
 OPCODE(SharedAtomicInc64,                                   U64,            U32,                                                                            )
 OPCODE(SharedAtomicDec32,                                   U32,            U32,                                                                            )
@@ -67,6 +70,8 @@ OPCODE(GetScalarRegister,                                   U32,            Scal
 OPCODE(SetScalarRegister,                                   Void,           ScalarReg,      U32,                                                            )
 OPCODE(GetVectorRegister,                                   U32,            VectorReg,                                                                      )
 OPCODE(SetVectorRegister,                                   Void,           VectorReg,      U32,                                                            )
+OPCODE(VMovRelS,                                            U32,            VectorReg,      U32,                                                            )
+OPCODE(VMovRelD,                                            Void,           VectorReg,      U32,            U32,                                            )
 OPCODE(GetVirtualRegister,                                  Opaque,         VirtualReg,                                                                     )
 OPCODE(SetVirtualRegister,                                  Void,           VirtualReg,     Opaque,                                                         )
 OPCODE(GetGotoVariable,                                     U1,             U32,                                                                            )
@@ -105,6 +110,7 @@ OPCODE(UndefU32x2,                                          U32x2,              
 OPCODE(UndefU32x3,                                          U32x3,                                                                                            )
 OPCODE(UndefU32x4,                                          U32x4,                                                                                            )
 OPCODE(UndefF32,                                            F32,                                                                                            )
+OPCODE(UndefF32x2,                                          F32x2,                                                                                          )
 OPCODE(UndefU64,                                            U64,                                                                                            )
 
 // Buffer operations
@@ -457,11 +463,14 @@ OPCODE(CubeFaceMajorAxis,                                   F32,            F32,
 
 // Warp operations
 OPCODE(LaneId,                                              U32,                                                                                            )
-OPCODE(WarpId,                                              U32,                                                                                            )
+OPCODE(WaveId,                                              U32,                                                                                            )
+OPCODE(SubgroupId,                                          U32,                                                                                            )
 OPCODE(QuadBroadcast,                                       U32,            U32,            U32                                                             )
 OPCODE(Shuffle,                                             U32,            U32,            U32                                                             )
 OPCODE(ShuffleXor,                                          U32,            U32,            U32,                                                            )
+OPCODE(ElectOrLane0,                                        U1,             U1,                                                                             )
 OPCODE(ReadFirstLane,                                       U32,            U32,                                                                            )
+OPCODE(OrderedCountEpilogue,                                U32,            U32,            U1,                                                             )
 OPCODE(ReadLane,                                            U32,            U32,            U32                                                             )
 OPCODE(WriteLane,                                           U32,            U32,            U32,            U32                                             )
 OPCODE(Ballot,                                              U64,            U1,                                                                             )
@@ -469,6 +478,7 @@ OPCODE(BallotFindLsb,                                       U32,            U64,
 OPCODE(InverseBallot,                                       U1,             U64,                                                                            )
 OPCODE(DataAppend,                                          U32,            U32,            U1                                                              )
 OPCODE(DataConsume,                                         U32,            U32,            U1                                                              )
+OPCODE(OrderedCount,                                        U32,            U32,            U32,            U32,            U1,              U1             )
 OPCODE(GroupAny,                                            U1,             U1,                                                                             )
 
 // Time operations
