@@ -13,6 +13,15 @@
 #include "instructions.hpp"
 #include "translator.hpp"
 
+// DS instructions on the memory a thread group shares, at v1 + 4.
+constexpr u64 DsAtV1(u32 opcode, u32 vdata, u32 vdst = 0) {
+    return u64{0xd8000004U | (opcode << 18)} | (u64{1U | (vdata << 8) | (vdst << 24)} << 32);
+}
+constexpr u64 DsWriteB32V2 = DsAtV1(13, 2);
+constexpr u64 DsMinF32V3 = DsAtV1(18, 3);
+constexpr u64 DsMaxF32V3 = DsAtV1(19, 3);
+constexpr u64 DsReadB32V0 = DsAtV1(54, 0);
+
 class GcnTest : public ::testing::Test {
 protected:
     void SetUp() override {}
@@ -809,4 +818,80 @@ TEST_F(GcnTest, floor_f64_literal_is_high_dword) {
     ASSERT_TRUE(result_hi.has_value());
     EXPECT_EQ(*result_lo, 0U);
     EXPECT_EQ(*result_hi, 0xc0080000U);
+}
+
+// DS_MIN_F32 and DS_MAX_F32 change shared memory and return nothing.
+TEST_F(GcnTest, ds_min_max_f32) {
+    auto runner = gcn_test::Runner::instance().value();
+    const auto mov = [](VOperand8 dst, SOperand9 src) {
+        return u64{VOP1(OpcodeVOP1::V_MOV_B32, dst, src).Get()};
+    };
+    struct Case {
+        u64 atomic;
+        SOperand9 operand;
+        float expected;
+    };
+    for (const auto& [atomic, operand, expected] : {Case{DsMinF32V3, SOperand9::ConstNeg1p0, -1.0f},
+                                                    Case{DsMaxF32V3, SOperand9::Const2p0, 2.0f}}) {
+        const std::array<u64, 7> keeps_v0{
+            mov(VOperand8::V1, SOperand9::Const0),
+            mov(VOperand8::V2, SOperand9::Const1p0),
+            mov(VOperand8::V3, operand),
+            DsWriteB32V2,
+            mov(VOperand8::V0, SOperand9::Const4p0),
+            atomic,
+            mov(VOperand8::V2, SOperand9::V0),
+        };
+        const auto v0 = runner->run<float>(TranslateToSpirv(keeps_v0), std::array{0U, 0U, 0U, 0U});
+        ASSERT_TRUE(v0.has_value());
+        EXPECT_EQ(*v0, 4.0f);
+
+        auto reads_memory = keeps_v0;
+        reads_memory.back() = DsReadB32V0;
+        const auto memory =
+            runner->run<float>(TranslateToSpirv(reads_memory), std::array{0U, 0U, 0U, 0U});
+        ASSERT_TRUE(memory.has_value());
+        EXPECT_EQ(*memory, expected);
+    }
+}
+
+// Devices with float atomics on shared memory get them on floats, and not on integers.
+TEST_F(GcnTest, ds_min_max_f32_types) {
+    const std::array<u64, 2> atomics{DsMinF32V3, DsMaxF32V3};
+    const auto spirv = TranslateToSpirv(atomics, true);
+    ASSERT_GT(spirv.size(), 5U);
+
+    std::unordered_map<u32, u32> pointees;     // by pointer type
+    std::unordered_map<u32, u32> access_types; // by access chain
+    u32 f32_id{};
+    u32 num_atomics{};
+    for (size_t offset = 5; offset < spirv.size();) {
+        const u32* words = &spirv[offset];
+        const u32 word_count = words[0] >> 16;
+        ASSERT_NE(word_count, 0U);
+        ASSERT_LE(offset + word_count, spirv.size());
+        switch (static_cast<spv::Op>(words[0] & 0xffffU)) {
+        case spv::Op::OpTypeFloat:
+            if (words[2] == 32U) {
+                f32_id = words[1];
+            }
+            break;
+        case spv::Op::OpTypePointer:
+            pointees.emplace(words[1], words[3]);
+            break;
+        case spv::Op::OpAccessChain:
+            access_types.emplace(words[2], words[1]);
+            break;
+        case spv::Op::OpAtomicFMinEXT:
+        case spv::Op::OpAtomicFMaxEXT:
+            ++num_atomics;
+            EXPECT_EQ(words[1], f32_id);
+            EXPECT_EQ(pointees.at(access_types.at(words[3])), f32_id);
+            break;
+        default:
+            break;
+        }
+        offset += word_count;
+    }
+    EXPECT_EQ(num_atomics, 2U);
 }
