@@ -25,6 +25,11 @@ AjmContext::AjmContext() {
     worker_thread = std::jthread([this](std::stop_token stop) { this->WorkerThread(stop); });
 }
 
+AjmContext::~AjmContext() {
+    worker_thread.request_stop();
+    worker_thread.join();
+}
+
 bool AjmContext::IsRegistered(AjmCodecType type) const {
     return registered_codecs[std::to_underlying(type)];
 }

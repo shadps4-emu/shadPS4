@@ -22,6 +22,7 @@ namespace Libraries::Ajm {
 class AjmContext {
 public:
     AjmContext();
+    ~AjmContext();
 
     s32 InstanceCreate(AjmCodecType codec_type, AjmInstanceFlags flags, u32* out_instance_id);
     s32 InstanceDestroy(u32 instance_id);

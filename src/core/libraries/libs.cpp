@@ -141,7 +141,7 @@ static constexpr HleSysModule HLE_LIBRARIES[] = {
     {"libSceNpManager.sprx", Libraries::Np::NpManager::RegisterLib},
     {"libSceNpMatching2.sprx", Libraries::Np::NpMatching2::RegisterLib},
     {"libSceNpSignaling.sprx", Libraries::Np::NpSignaling::RegisterLib},
-    {"libSceNpScore.sprx", Libraries::Np::NpScore::RegisterLib},
+    {"libSceNpScoreRanking.sprx", Libraries::Np::NpScore::RegisterLib},
     {"libSceNpTrophy.sprx", Libraries::Np::NpTrophy::RegisterLib},
     {"libSceNpWebApi.sprx", Libraries::Np::NpWebApi::RegisterLib},
     {"libSceNpWebApi2.sprx", Libraries::Np::NpWebApi2::RegisterLib},

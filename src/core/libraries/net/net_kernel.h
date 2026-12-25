@@ -46,12 +46,14 @@ int PS4_SYSV_ABI sys_socketclose(OrbisNetId s);
 int PS4_SYSV_ABI sys_send(OrbisNetId s, const void* buf, u64 len, int flags);
 int PS4_SYSV_ABI sys_sendto(OrbisNetId s, const void* buf, u64 len, int flags,
                             const OrbisNetSockaddr* addr, u32 addrlen);
-int PS4_SYSV_ABI sys_sendmsg(OrbisNetId s, const OrbisNetMsghdr* msg, int flags);
+s64 PS4_SYSV_ABI sys_sendmsg(OrbisNetId s, const OrbisNetMsghdr* msg, int flags);
 s64 PS4_SYSV_ABI sys_recv(OrbisNetId s, void* buf, u64 len, int flags);
 s64 PS4_SYSV_ABI sys_recvfrom(OrbisNetId s, void* buf, u64 len, int flags, OrbisNetSockaddr* addr,
                               u32* paddrlen);
 s64 PS4_SYSV_ABI sys_recvmsg(OrbisNetId s, OrbisNetMsghdr* msg, int flags);
 int PS4_SYSV_ABI sys_htons(u16 v);
 int PS4_SYSV_ABI sys_htonl(u32 v);
+const char* PS4_SYSV_ABI sys_inet_ntop(s32 af, const void* src, char* dst, u32 size);
+s32 PS4_SYSV_ABI sys_inet_pton(s32 af, const char* src, void* dst);
 
 } // namespace Libraries::Net

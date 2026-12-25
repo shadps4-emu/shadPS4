@@ -18,7 +18,24 @@ public:
     static std::shared_ptr<const ImeDictionary> Load(const std::filesystem::path& directory,
                                                      ImeKbVariant variant);
     static std::shared_ptr<const ImeDictionary> LoadApplication(const std::filesystem::path& path);
-    std::vector<std::u16string> Find(std::u16string_view reading) const;
+    void ForEachCandidate(std::u16string_view reading, auto&& visit) const {
+        if (reading.empty()) {
+            return;
+        }
+        auto entry = words.lower_bound(reading);
+        const bool exact = entry != words.end() && entry->first == reading;
+        for (; entry != words.end() && entry->first.starts_with(reading); ++entry) {
+            for (const auto& word : entry->second) {
+                if (!visit(word)) {
+                    return;
+                }
+            }
+            if (exact) {
+                return;
+            }
+        }
+    }
+
     bool Empty() const;
 
 private:

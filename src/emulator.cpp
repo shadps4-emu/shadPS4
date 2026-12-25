@@ -44,6 +44,7 @@
 #include "core/kernel/kernel.h"
 #include "core/kernel/self.h"
 #include "core/kernel/self_patches.h"
+#include "core/libraries/ime/ime.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
@@ -53,7 +54,6 @@
 #include "core/libraries/np/np_handler/np_handler.h"
 #include "core/libraries/np/np_trophy.h"
 #include "core/libraries/save_data/save_backup.h"
-#include "core/libraries/usbd/usbstorage.h"
 #include "core/user_settings.h"
 #include "emulator.h"
 #include "video_core/cache_storage.h"
@@ -146,6 +146,7 @@ void Emulator::Shutdown() {
     if (exit_done) {
         return;
     }
+    Libraries::Ime::SaveImeKeyboardPreference();
     Common::Log::Flush();
     Libraries::SaveData::Backup::StopThread();
     Storage::DataBase::Instance().Close();
@@ -694,11 +695,6 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         std::filesystem::create_directory(mount_download_dir);
     }
     mnt->Mount(mount_download_dir, "/download0");
-
-    const auto mount_usb_dir = Libraries::UsbStorage::GetUsbMountPath();
-    std::error_code ec_usb;
-    std::filesystem::create_directories(mount_usb_dir, ec_usb);
-    mnt->Mount(mount_usb_dir, "/mnt/usb0");
 
     const auto& mount_captures_dir = Common::FS::GetUserPath(Common::FS::PathType::CapturesDir);
     if (!std::filesystem::exists(mount_captures_dir)) {

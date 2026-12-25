@@ -647,5 +647,14 @@ int PS4_SYSV_ABI sceSystemServiceEnableYouTubeAccountLinkNotification();
 
 void PushSystemServiceEvent(const OrbisSystemServiceEvent& event);
 
+struct ApplicationActivity {
+    u64 deactivations;
+    bool background;
+};
+
+ApplicationActivity GetApplicationActivity();
+void SetApplicationBackground(bool background);
+void SetApplicationSuspended(bool suspended);
+
 void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::SystemService
