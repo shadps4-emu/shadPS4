@@ -24,6 +24,8 @@ enum class ImeFrontend : u8 {
 
 std::recursive_mutex& GetImeMutex();
 bool IsRegisteredImeUser(s32 user_id);
+bool IsImeGuestMemory(const void* ptr, std::size_t size, bool writable = false);
+Error GetImePanelSize(const OrbisImeParam& param, u32& width, u32& height);
 OrbisImeLanguage GetImeInputLanguages(OrbisImeLanguage supported_languages,
                                       OrbisImeOption options = OrbisImeOption::DEFAULT,
                                       s32 user_id = -1);
@@ -31,6 +33,7 @@ std::vector<ImeKbVariant> GetImeInputKeyboards(OrbisImeLanguage languages, Orbis
                                                s32 user_id);
 std::string GetLastImeKeyboard(s32 user_id);
 void RememberImeKeyboard(s32 user_id, const ImeKbLayoutSelection& selection);
+void SaveImeKeyboardPreference();
 bool TryAcquireImeFrontend(ImeFrontend frontend);
 void ReleaseImeFrontend(ImeFrontend frontend);
 

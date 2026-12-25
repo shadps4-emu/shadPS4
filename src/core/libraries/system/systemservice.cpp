@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <atomic>
 #include <cstdlib>
+#include <utility>
 #include "common/elf_info.h"
 #include "common/singleton.h"
 #include "core/emulator_settings.h"
@@ -19,6 +21,42 @@ bool g_splash_status{true};
 std::queue<OrbisSystemServiceEvent> g_event_queue;
 std::mutex g_event_queue_mutex;
 s32 g_sdk_version{};
+
+namespace {
+
+std::atomic<u64> application_transitions = 0;
+bool application_background = false;
+bool application_suspended = false;
+
+void PublishApplicationActivity() {
+    const u64 transitions = application_transitions.load(std::memory_order_relaxed);
+    if ((application_background || application_suspended) != (transitions % 2 != 0)) {
+        application_transitions.store(transitions + 1, std::memory_order_release);
+    }
+}
+
+} // namespace
+
+ApplicationActivity GetApplicationActivity() {
+    const u64 transitions = application_transitions.load(std::memory_order_acquire);
+    return {(transitions + 1) / 2, transitions % 2 != 0};
+}
+
+void SetApplicationBackground(bool background) {
+    std::scoped_lock lock(g_event_queue_mutex);
+    application_background = background;
+    PublishApplicationActivity();
+}
+
+void SetApplicationSuspended(bool suspended) {
+    std::scoped_lock lock(g_event_queue_mutex);
+    if (std::exchange(application_suspended, suspended) && !suspended) {
+        OrbisSystemServiceEvent event{};
+        event.event_type = OrbisSystemServiceEventType::OnResume;
+        g_event_queue.push(event);
+    }
+    PublishApplicationActivity();
+}
 
 struct ActivationSession {
     s32 handle{};
@@ -1922,7 +1960,7 @@ s32 PS4_SYSV_ABI sceSystemServiceGetStatus(OrbisSystemServiceStatus* status) {
     std::lock_guard<std::mutex> lock(g_event_queue_mutex);
     status->event_num = static_cast<s32>(g_event_queue.size());
     status->is_system_ui_overlaid = false;
-    status->is_in_background_execution = false;
+    status->is_in_background_execution = GetApplicationActivity().background;
     status->is_cpu_mode7_cpu_normal = true;
     status->is_game_live_streaming_on_air = false;
     status->is_out_of_vr_play_area = false;

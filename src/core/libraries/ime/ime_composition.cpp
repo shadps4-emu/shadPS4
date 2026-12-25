@@ -7,20 +7,23 @@
 #include <algorithm>
 #include <array>
 #include <utility>
-#include <imgui_internal.h>
+#include <SDL3/SDL_stdinc.h>
 
 namespace Libraries::Ime {
 namespace {
 
+constexpr std::u16string_view kCangjieKeyReadings =
+    u"日月金木水火土竹戈十大中一弓人心手口尸廿山女田難卜重";
+
 std::u16string Utf16(std::string_view text) {
     std::u16string result;
-    for (const char* p = text.data(); p < text.data() + text.size();) {
-        unsigned int character = 0;
-        const auto bytes = ImTextCharFromUtf8(&character, p, text.data() + text.size());
-        if (bytes <= 0 || character == 0) {
+    const char* p = text.data();
+    auto remaining = text.size();
+    while (remaining != 0) {
+        const auto character = SDL_StepUTF8(&p, &remaining);
+        if (character == 0) {
             break;
         }
-        p += bytes;
         if (character > 0xffff) {
             result.push_back(static_cast<char16_t>(0xd800 + ((character - 0x10000) >> 10)));
             result.push_back(static_cast<char16_t>(0xdc00 + ((character - 0x10000) & 1023)));
@@ -39,9 +42,8 @@ std::string Utf8(std::u16string_view text) {
             text[i + 1] >= 0xdc00 && text[i + 1] <= 0xdfff) {
             character = 0x10000 + ((character - 0xd800) << 10) + text[++i] - 0xdc00;
         }
-        char buffer[5]{};
-        const auto count = ImTextCharToUtf8(buffer, character);
-        result.append(buffer, count);
+        char buffer[4];
+        result.append(buffer, SDL_UCS4ToUTF8(character, buffer));
     }
     return result;
 }
@@ -599,8 +601,7 @@ bool ImeComposition::Accepts(std::string_view input) const {
     }
     for (const auto character : Utf16(input)) {
         if (variant == ImeKbVariant::Chinese_TW_Cangjie) {
-            if (std::u16string_view(u"日月金木水火土竹戈十大中一弓人心手口尸廿山女田難卜")
-                        .find(character) != std::u16string_view::npos ||
+            if (kCangjieKeyReadings.contains(character) ||
                 (character >= u'a' && character <= u'z')) {
                 continue;
             }
@@ -644,9 +645,16 @@ bool ImeComposition::Insert(std::string_view document, int first, int last, std:
     if (starting) {
         this->external_mode = external_mode;
         const auto text = Utf16(document);
-        first = std::clamp(first, 0, static_cast<int>(text.size()));
-        last = std::clamp(last, first, static_cast<int>(text.size()));
-        available = limit - static_cast<int>(text.size()) + last - first;
+        const int length = static_cast<int>(text.size());
+        first = std::clamp(first, 0, length);
+        last = std::clamp(last, first, length);
+        if (first < length && text[first] >= 0xdc00 && text[first] <= 0xdfff) {
+            --first;
+        }
+        if (last < length && text[last] >= 0xdc00 && text[last] <= 0xdfff) {
+            --last;
+        }
+        available = limit - length + last - first;
         if (available <= 0) {
             return false;
         }
@@ -663,7 +671,7 @@ bool ImeComposition::Insert(std::string_view document, int first, int last, std:
             character += u'a' - u'A';
         }
         if (variant == ImeKbVariant::Chinese_TW_Cangjie && character >= u'a' && character <= u'z') {
-            character = u"日月金木水火土竹戈十大中一弓人心手口尸廿山女田難卜重"[character - u'a'];
+            character = kCangjieKeyReadings[character - u'a'];
         }
     }
     const auto previous_size = source.size();
@@ -706,23 +714,21 @@ bool ImeComposition::Rebuild() {
         if (!source_dictionary || candidates.size() >= ORBIS_IME_MAX_CANDIDATE_LIST_SIZE) {
             return;
         }
-        for (const auto& word : source_dictionary->Find(key)) {
+        source_dictionary->ForEachCandidate(key, [&](std::u16string_view word) {
             if (word.size() > static_cast<std::size_t>(available) ||
                 word.size() > ORBIS_IME_MAX_CANDIDATE_WORD_LENGTH ||
                 std::ranges::any_of(word, [](char16_t character) {
                     return character < 0x20 || (character >= 0x7f && character < 0xa0) ||
                            (character >= 0xd800 && character <= 0xdfff);
                 })) {
-                continue;
+                return true;
             }
             auto candidate = Utf8(word);
             if (std::ranges::find(candidates, candidate) == candidates.end()) {
                 candidates.push_back(std::move(candidate));
-                if (candidates.size() == ORBIS_IME_MAX_CANDIDATE_LIST_SIZE) {
-                    break;
-                }
             }
-        }
+            return candidates.size() < ORBIS_IME_MAX_CANDIDATE_LIST_SIZE;
+        });
     };
     append_candidates(application_priority ? application_dictionary : dictionary);
     append_candidates(application_priority ? dictionary : application_dictionary);
