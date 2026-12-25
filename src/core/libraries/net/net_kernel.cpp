@@ -345,9 +345,9 @@ int PS4_SYSV_ABI sys_sendto(OrbisNetId s, const void* buf, u64 len, int flags,
     return static_cast<int>(Posix(sceNetSendto(s, buf, len, flags, addr, addrlen)));
 }
 
-int PS4_SYSV_ABI sys_sendmsg(OrbisNetId s, const OrbisNetMsghdr* msg, int flags) {
+s64 PS4_SYSV_ABI sys_sendmsg(OrbisNetId s, const OrbisNetMsghdr* msg, int flags) {
     const KeepNetErrno keep;
-    return static_cast<int>(Posix(sceNetSendmsg(s, msg, flags)));
+    return Posix(sceNetSendmsg(s, msg, flags));
 }
 
 s64 PS4_SYSV_ABI sys_recv(OrbisNetId s, void* buf, u64 len, int flags) {
@@ -372,6 +372,20 @@ int PS4_SYSV_ABI sys_htons(u16 v) {
 
 int PS4_SYSV_ABI sys_htonl(u32 v) {
     return static_cast<int>(sceNetHtonl(v));
+}
+
+const char* PS4_SYSV_ABI sys_inet_ntop(s32 af, const void* src, char* dst, u32 size) {
+    const KeepNetErrno keep;
+    const char* result = sceNetInetNtop(af, src, dst, size);
+    if (result == nullptr) {
+        *Libraries::Kernel::__Error() = *sceNetErrnoLoc();
+    }
+    return result;
+}
+
+s32 PS4_SYSV_ABI sys_inet_pton(s32 af, const char* src, void* dst) {
+    const KeepNetErrno keep;
+    return static_cast<s32>(Posix(sceNetInetPton(af, src, dst)));
 }
 
 } // namespace Libraries::Net
