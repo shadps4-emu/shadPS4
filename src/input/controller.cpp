@@ -264,8 +264,9 @@ void GameControllers::ResetLightbarColors() {
 
 bool GameController::SetVibration(u8 smallMotor, u8 largeMotor) {
     if (m_sdl_gamepad != nullptr) {
-        return SDL_RumbleGamepad(m_sdl_gamepad, (smallMotor / 255.0f) * 0xFFFF,
-                                 (largeMotor / 255.0f) * 0xFFFF, -1);
+        // SDL takes the low frequency motor first, which is the large one.
+        return SDL_RumbleGamepad(m_sdl_gamepad, (largeMotor / 255.0f) * 0xFFFF,
+                                 (smallMotor / 255.0f) * 0xFFFF, -1);
     }
     return true;
 }
