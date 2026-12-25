@@ -142,6 +142,11 @@ public:
         return shader_stencil_export;
     }
 
+    /// Returns true when storage images can be read without a SPIR-V format for every format.
+    bool IsStorageImageReadWithoutFormatSupported() const {
+        return features.shaderStorageImageReadWithoutFormat;
+    }
+
     /// Returns true when VK_EXT_depth_clip_control is supported
     bool IsDepthClipControlSupported() const {
         return depth_clip_control;
@@ -250,6 +255,18 @@ public:
     /// Returns true if the subgroup size can be set to match guest subgroup size
     bool IsSubgroupSize64Supported() const {
         return vk13_features.subgroupSizeControl && vk13_props.maxSubgroupSize >= 64;
+    }
+
+    /// Returns the subgroup size compute pipelines must require, or 0 if it cannot be required.
+    /// Without it, drivers like ANV may pick a smaller size than the one shaders are compiled for.
+    u32 RequiredComputeSubgroupSize() const {
+        if (IsSubgroupSize64Supported()) {
+            return 64;
+        }
+        const bool can_require =
+            vk13_features.subgroupSizeControl &&
+            (vk13_props.requiredSubgroupSizeStages & vk::ShaderStageFlagBits::eCompute);
+        return can_require ? SubgroupSize() : 0;
     }
 
     /// Returns true when VK_KHR_workgroup_memory_explicit_layout is supported.

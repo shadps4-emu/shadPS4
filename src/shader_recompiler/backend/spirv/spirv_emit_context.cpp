@@ -988,9 +988,32 @@ spv::ImageFormat GetFormat(const AmdGpu::Image& image) {
                     image.GetNumberFmt());
 }
 
+// Some drivers cannot read these packed formats without an explicit SPIR-V format, and return the
+// raw packed bits instead of the converted texel.
+spv::ImageFormat GetPackedStorageFormat(const AmdGpu::Image& image) {
+    const auto data_fmt = image.GetDataFmt();
+    const auto num_fmt = image.GetNumberFmt();
+    if (data_fmt == AmdGpu::DataFormat::Format10_11_11 && num_fmt == AmdGpu::NumberFormat::Float) {
+        return spv::ImageFormat::R11fG11fB10f;
+    }
+    if (data_fmt == AmdGpu::DataFormat::Format2_10_10_10 &&
+        num_fmt == AmdGpu::NumberFormat::Unorm) {
+        return spv::ImageFormat::Rgb10A2;
+    }
+    if (data_fmt == AmdGpu::DataFormat::Format2_10_10_10 && num_fmt == AmdGpu::NumberFormat::Uint) {
+        return spv::ImageFormat::Rgb10a2ui;
+    }
+    return spv::ImageFormat::Unknown;
+}
+
 Id ImageType(EmitContext& ctx, const ImageResource& desc, Id sampled_type) {
     const auto image = desc.GetSharp(ctx.info);
-    const auto format = desc.is_atomic ? GetFormat(image) : spv::ImageFormat::Unknown;
+    auto format = spv::ImageFormat::Unknown;
+    if (desc.is_atomic) {
+        format = GetFormat(image);
+    } else if (desc.is_written && ctx.profile.needs_explicit_storage_formats) {
+        format = GetPackedStorageFormat(image);
+    }
     const auto type = image.GetViewType(desc.is_array);
     const u32 sampled = desc.is_written ? 2 : 1;
     switch (type) {
