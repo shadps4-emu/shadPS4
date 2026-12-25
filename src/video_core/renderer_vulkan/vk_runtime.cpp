@@ -269,7 +269,7 @@ void Runtime::CopyImage(VideoCore::Image* src, VideoCore::Image* dst) {
     const bool is_3d_to_2d = src_is_3d && dst_is_2d;
     const bool is_same_type = !is_2d_to_3d && !is_3d_to_2d;
 
-    for (u32 mip = 0; mip < num_mips; ++mip) {
+    for (u32 mip = src->info.first_level; mip < num_mips; ++mip) {
         const u32 mip_w = std::max(base_width >> mip, 1u);
         const u32 mip_h = std::max(base_height >> mip, 1u);
         const u32 mip_d = std::max(base_depth >> mip, 1u);
