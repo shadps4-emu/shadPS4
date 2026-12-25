@@ -1,14 +1,19 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
+#include <cstring>
 #include <filesystem>
 #include <mutex>
 #include <optional>
 #include <random>
+#include <ranges>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "common/endian.h"
@@ -16,6 +21,7 @@
 #include "common/logging/log.h"
 #include "common/path_util.h"
 #include "common/singleton.h"
+#include "core/emulator_settings.h"
 #include "core/file_format/psf.h"
 #include "core/file_format/rif.h"
 #include "core/file_sys/fs.h"
@@ -25,8 +31,175 @@
 
 namespace Libraries::Np::NpEntitlementAccess {
 
+constexpr u32 MAX_SERVICE_LABEL = 7;
+constexpr u32 ENTITLEMENT_LABEL_SIZE = 17;
+constexpr u32 ENTITLEMENT_LABEL_OFFSET = 20;
+constexpr u32 PACKAGE_TYPE_APP = 1;
+constexpr u32 PACKAGE_TYPE_ADDCONT = 2;
+constexpr u32 PACKAGE_TYPE_LICENSE_ONLY = 3;
+constexpr u32 DOWNLOAD_STATUS_NO_EXTRA_DATA = 0;
+constexpr u32 DOWNLOAD_STATUS_NO_IN_QUEUE = 1;
+constexpr u32 DOWNLOAD_STATUS_INSTALLED = 4;
+
+struct OrbisNpUnifiedEntitlementLabel {
+    char data[ENTITLEMENT_LABEL_SIZE]{};
+    char padding[3]{};
+};
+static_assert(sizeof(OrbisNpUnifiedEntitlementLabel) == 0x14);
+
+struct OrbisNpEntitlementAccessAddcontEntitlementInfo {
+    OrbisNpUnifiedEntitlementLabel entitlement_label{};
+    u32 package_type{};
+    u32 download_status{};
+};
+static_assert(sizeof(OrbisNpEntitlementAccessAddcontEntitlementInfo) == 0x1c);
+
+struct AddcontEntitlementEntry {
+    u32 service_label{};
+    OrbisNpEntitlementAccessAddcontEntitlementInfo info{};
+};
+
 static std::atomic<bool> is_initialized{false};
 static std::atomic<u32> next_request_id{1};
+static std::vector<AddcontEntitlementEntry> addcont_entitlements;
+
+static bool HasEntitlement(u32 service_label, std::string_view label) {
+    return std::ranges::any_of(addcont_entitlements, [&](const AddcontEntitlementEntry& entry) {
+        return entry.service_label == service_label &&
+               std::string_view{entry.info.entitlement_label.data,
+                                strnlen(entry.info.entitlement_label.data,
+                                        sizeof(entry.info.entitlement_label.data))} == label;
+    });
+}
+
+static void LoadAddonFolder(const std::filesystem::path& addon_path, u32 service_label) {
+    std::error_code ec;
+    if (!std::filesystem::exists(addon_path, ec)) {
+        return;
+    }
+
+    auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+    for (const auto& entry : std::filesystem::directory_iterator(addon_path, ec)) {
+        if (!entry.is_directory() && entry.path().extension() != ".zar") {
+            continue;
+        }
+
+        auto fs = mnt->CreateBackend(entry.path(), true);
+        auto psf_handle = fs->Open("sce_sys/param.sfo", Common::FS::FileAccessMode::Read);
+        if (!psf_handle) {
+            continue;
+        }
+
+        PSF dlc_params;
+        if (!dlc_params.Open(psf_handle)) {
+            continue;
+        }
+
+        const auto category = dlc_params.GetString("CATEGORY");
+        const auto content_id = dlc_params.GetString("CONTENT_ID");
+        if ((category.has_value() && strncmp(category->data(), "ac", 2) != 0) ||
+            !content_id.has_value() || content_id->length() <= ENTITLEMENT_LABEL_OFFSET) {
+            continue;
+        }
+
+        const auto entitlement_id = content_id->substr(ENTITLEMENT_LABEL_OFFSET);
+        if (entitlement_id.length() >= ENTITLEMENT_LABEL_SIZE ||
+            HasEntitlement(service_label, entitlement_id)) {
+            continue;
+        }
+
+        AddcontEntitlementEntry item{};
+        item.service_label = service_label;
+        entitlement_id.copy(item.info.entitlement_label.data, entitlement_id.length());
+        item.info.package_type = PACKAGE_TYPE_ADDCONT;
+        item.info.download_status = DOWNLOAD_STATUS_INSTALLED;
+        addcont_entitlements.push_back(item);
+    }
+}
+
+static void LoadLicensesForService(std::string_view service_id, u32 service_label) {
+    const auto& licenses_dir = Common::FS::GetUserPath(Common::FS::PathType::LicensesDir);
+    const std::filesystem::path ridx_path = licenses_dir / fmt::format("{}.idx", service_id);
+    const std::filesystem::path rifa_path = licenses_dir / fmt::format("{}.rif", service_id);
+    if (!std::filesystem::exists(ridx_path) || !std::filesystem::exists(rifa_path)) {
+        return;
+    }
+
+    RIF rif;
+    if (!rif.Open(ridx_path, rifa_path)) {
+        return;
+    }
+
+    for (const auto& [label, data] : rif.GetAllEntitlements()) {
+        if (label.length() >= ENTITLEMENT_LABEL_SIZE || HasEntitlement(service_label, label)) {
+            continue;
+        }
+
+        u32 package_type = 0;
+        u32 download_status = 0;
+        if (data.content_type == 0x1a00 || data.content_type == 0x001a) {
+            package_type = PACKAGE_TYPE_APP;
+            download_status = DOWNLOAD_STATUS_NO_IN_QUEUE;
+        } else if (data.content_type == 0x1b00 || data.content_type == 0x001b) {
+            package_type = PACKAGE_TYPE_ADDCONT;
+            download_status = DOWNLOAD_STATUS_NO_IN_QUEUE;
+        } else if (data.content_type == RIF_CONTENT_TYPE_PS4AL || data.content_type == 0x001c) {
+            package_type = PACKAGE_TYPE_LICENSE_ONLY;
+            download_status = DOWNLOAD_STATUS_NO_EXTRA_DATA;
+        } else {
+            continue;
+        }
+
+        AddcontEntitlementEntry item{};
+        item.service_label = service_label;
+        label.copy(item.info.entitlement_label.data, label.length());
+        item.info.package_type = package_type;
+        item.info.download_status = download_status;
+        addcont_entitlements.push_back(item);
+    }
+}
+
+static void LoadAddcontEntitlements() {
+    addcont_entitlements.clear();
+    auto* param_sfo = Common::Singleton<PSF>::Instance();
+    if (!param_sfo) {
+        return;
+    }
+
+    struct ServiceEntry {
+        u32 service_label{};
+        std::string service_id{};
+    };
+    std::vector<ServiceEntry> services;
+
+    if (const auto cid = param_sfo->GetString("CONTENT_ID"); cid.has_value() && !cid->empty()) {
+        const auto pos = cid->find_last_of('-');
+        services.push_back(
+            {0, std::string(pos != std::string_view::npos ? cid->substr(0, pos) : *cid)});
+    }
+
+    for (u32 i = 1; i <= MAX_SERVICE_LABEL; i++) {
+        const auto key = fmt::format("SERVICE_ID_ADDCONT_ADD_{}", i);
+        if (const auto sid = param_sfo->GetString(key); sid.has_value() && !sid->empty()) {
+            services.push_back({i, std::string(*sid)});
+        }
+    }
+
+    const auto addons_dir = EmulatorSettings.GetAddonInstallDir();
+    const auto title_id = param_sfo->GetString("TITLE_ID").value_or("");
+    for (const auto& srv : services) {
+        std::filesystem::path addon_path;
+        if (srv.service_label == 0 && !title_id.empty()) {
+            addon_path = addons_dir / title_id;
+        } else if (srv.service_id.length() >= 16) {
+            addon_path = addons_dir / srv.service_id.substr(7, 9);
+        }
+        if (!addon_path.empty()) {
+            LoadAddonFolder(addon_path, srv.service_label);
+        }
+        LoadLicensesForService(srv.service_id, srv.service_label);
+    }
+}
 
 static std::vector<std::string> GetCandidateServiceIds() {
     std::vector<std::string> service_ids;
@@ -169,6 +342,7 @@ int PS4_SYSV_ABI sceNpEntitlementAccessInitialize(const void* param, const void*
     if (is_initialized.exchange(true)) {
         return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_BUSY;
     }
+    LoadAddcontEntitlements();
     return ORBIS_OK;
 }
 
@@ -189,17 +363,39 @@ int PS4_SYSV_ABI sceNpEntitlementAccessGetSkuFlag(u32* flag) {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceNpEntitlementAccessGetAddcontEntitlementInfoList(int user_id,
-                                                                     const char* service_label,
-                                                                     u32 limit, void* out_list) {
-    LOG_INFO(Lib_NpCommon, "called (user={}, service={}, limit={})", user_id,
-             service_label ? service_label : "null", limit);
+int PS4_SYSV_ABI sceNpEntitlementAccessGetAddcontEntitlementInfoList(
+    u32 service_label, OrbisNpEntitlementAccessAddcontEntitlementInfo* list, u32 list_num,
+    u32* hit_num) {
+    LOG_INFO(Lib_NpCommon, "called (service_label={}, list={}, list_num={})", service_label,
+             fmt::ptr(list), list_num);
     if (!is_initialized) {
         return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_NOT_INITIALIZED;
     }
-    if (!out_list) {
+    if (!hit_num || service_label > MAX_SERVICE_LABEL) {
         return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_PARAMETER;
     }
+
+    const auto matching_count = static_cast<u32>(
+        std::ranges::count_if(addcont_entitlements, [service_label](const auto& entry) {
+            return entry.service_label == service_label;
+        }));
+
+    if (!list) {
+        *hit_num = matching_count;
+        return ORBIS_OK;
+    }
+
+    const u32 to_copy = std::min(matching_count, list_num);
+    u32 written = 0;
+    for (const auto& entry : addcont_entitlements) {
+        if (written >= to_copy) {
+            break;
+        }
+        if (entry.service_label == service_label) {
+            list[written++] = entry.info;
+        }
+    }
+    *hit_num = matching_count;
     return ORBIS_OK;
 }
 
