@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <utility>
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "common/logging/log.h"
@@ -15,8 +16,20 @@ std::shared_ptr<BaseDirectory> NormalDirectory::Create(std::string_view guest_di
         std::make_shared<NormalDirectory>(guest_directory));
 }
 
+std::shared_ptr<BaseDirectory> NormalDirectory::CreateVirtual(std::string_view guest_directory,
+                                                              std::vector<VirtualEntry> entries) {
+    return std::static_pointer_cast<BaseDirectory>(
+        std::make_shared<NormalDirectory>(guest_directory, std::move(entries)));
+}
+
 NormalDirectory::NormalDirectory(std::string_view guest_directory)
     : guest_directory(guest_directory) {
+    RebuildDirents();
+}
+
+NormalDirectory::NormalDirectory(std::string_view guest_directory,
+                                 std::vector<VirtualEntry> entries)
+    : guest_directory(guest_directory), virtual_entries(std::move(entries)) {
     RebuildDirents();
 }
 
@@ -48,6 +61,11 @@ s32 NormalDirectory::fstat(Libraries::Kernel::OrbisKernelStat* stat) {
     stat->st_size = directory_size;
     stat->st_blksize = 0x8000;
     stat->st_blocks = 8;
+
+    if (virtual_entries.has_value()) {
+        stat->st_ino = 2;
+        return ORBIS_OK;
+    }
 
     auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
     Core::FileSys::FileStat fst{};
@@ -118,40 +136,54 @@ void NormalDirectory::RebuildDirents() {
     dirent_cache_bin.clear();
     dirent_cache_bin.reserve(512);
 
-    auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+    auto append_entry = [this, &next_ceiling, &dirent_offset,
+                         &last_reclen_offset](std::string_view leaf, const u8 d_type) {
+        if (leaf.size() >= sizeof(NormalDirectoryDirent::d_name)) {
+            return;
+        }
+        NormalDirectoryDirent tmp{};
+        tmp.d_fileno = BaseDirectory::next_fileno();
+        tmp.d_namlen = static_cast<u8>(leaf.size());
+        std::memcpy(tmp.d_name, leaf.data(), tmp.d_namlen);
+        tmp.d_name[tmp.d_namlen] = '\0';
+        tmp.d_type = d_type;
+        tmp.d_reclen = Common::AlignUp(dirent_meta_size + tmp.d_namlen + 1, 4);
 
-    mnt->IterateDirectory(
-        guest_directory, [this, &next_ceiling, &dirent_offset, &last_reclen_offset](
-                             const std::filesystem::path& ent_path, const bool ent_is_file) {
-            NormalDirectoryDirent tmp{};
-            std::string leaf(ent_path.filename().string());
+        // next element may break 512 byte alignment
+        if (tmp.d_reclen + dirent_offset > next_ceiling) {
+            // align previous dirent's size to the current ceiling
+            *reinterpret_cast<u16*>(static_cast<u8*>(dirent_cache_bin.data()) +
+                                    last_reclen_offset) += next_ceiling - dirent_offset;
+            // set writing pointer to the aligned start position (current ceiling)
+            dirent_offset = next_ceiling;
+            // move the ceiling up and zero-out the buffer
+            next_ceiling += 512;
+            dirent_cache_bin.resize(next_ceiling);
+            std::fill(dirent_cache_bin.begin() + dirent_offset,
+                      dirent_cache_bin.begin() + next_ceiling, 0);
+        }
 
-            // prepare dirent
-            tmp.d_fileno = BaseDirectory::next_fileno();
-            tmp.d_namlen = leaf.size();
-            strncpy(tmp.d_name, leaf.data(), tmp.d_namlen + 1);
-            tmp.d_type = (ent_is_file ? 0100000 : 0040000) >> 12;
-            tmp.d_reclen = Common::AlignUp(dirent_meta_size + tmp.d_namlen + 1, 4);
+        // current dirent's reclen position
+        last_reclen_offset = dirent_offset + 4;
+        memcpy(dirent_cache_bin.data() + dirent_offset, &tmp, tmp.d_reclen);
+        dirent_offset += tmp.d_reclen;
+    };
 
-            // next element may break 512 byte alignment
-            if (tmp.d_reclen + dirent_offset > next_ceiling) {
-                // align previous dirent's size to the current ceiling
-                *reinterpret_cast<u16*>(static_cast<u8*>(dirent_cache_bin.data()) +
-                                        last_reclen_offset) += next_ceiling - dirent_offset;
-                // set writing pointer to the aligned start position (current ceiling)
-                dirent_offset = next_ceiling;
-                // move the ceiling up and zero-out the buffer
-                next_ceiling += 512;
-                dirent_cache_bin.resize(next_ceiling);
-                std::fill(dirent_cache_bin.begin() + dirent_offset,
-                          dirent_cache_bin.begin() + next_ceiling, 0);
-            }
-
-            // current dirent's reclen position
-            last_reclen_offset = dirent_offset + 4;
-            memcpy(dirent_cache_bin.data() + dirent_offset, &tmp, tmp.d_reclen);
-            dirent_offset += tmp.d_reclen;
-        });
+    if (virtual_entries.has_value()) {
+        constexpr u8 dt_dir = 0040000 >> 12;
+        append_entry(".", dt_dir);
+        append_entry("..", dt_dir);
+        for (const auto& entry : *virtual_entries) {
+            append_entry(entry.name, entry.d_type);
+        }
+    } else {
+        auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+        mnt->IterateDirectory(
+            guest_directory,
+            [&append_entry](const std::filesystem::path& ent_path, const bool ent_is_file) {
+                append_entry(ent_path.filename().string(), (ent_is_file ? 0100000 : 0040000) >> 12);
+            });
+    }
 
     // last reclen, as before
     if (!dirent_cache_bin.empty()) {

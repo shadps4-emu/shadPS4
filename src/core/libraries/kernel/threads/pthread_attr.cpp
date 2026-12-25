@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <mutex>
+#include <unordered_set>
+
+#include "core/kernel/dynlib.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/posix_error.h"
 #include "core/libraries/kernel/threads/pthread.h"
@@ -36,11 +40,38 @@ PthreadAttr PthreadAttrDefault = {
     .cpusetsize = 0,
 };
 
+// libkernel/libkernel_sys _libpthread_init sets default stack size to 2 MiB for system processes
+// (authinfo caps[0] bit 62) and 64 KiB otherwise.
+PthreadAttr DefaultPthreadAttr() {
+    PthreadAttr attr = PthreadAttrDefault;
+    const auto* proc = Core::TryCurProc();
+    if (proc != nullptr &&
+        ((proc->auth_id >> 56) == 0x38 || proc->process_type == ORBIS_KERNEL_PROCESS_TYPE_SYSTEM ||
+         proc->p_dynlib.is_system_proc)) {
+        attr.stacksize_attr = ThrStackDefaultSystem;
+    }
+    return attr;
+}
+
+std::mutex g_attr_mutex;
+std::unordered_set<PthreadAttr*> g_valid_attrs;
+
 int PS4_SYSV_ABI posix_pthread_attr_destroy(PthreadAttrT* attr) {
     if (attr == nullptr || *attr == nullptr) {
         return POSIX_EINVAL;
     }
-    delete *attr;
+    PthreadAttr* pattr = *attr;
+    {
+        std::scoped_lock lk{g_attr_mutex};
+        if (g_valid_attrs.erase(pattr) == 0) {
+            // Guests occasionally invoke pthread_attr_destroy on error paths where
+            // pthread_attr_init was skipped, leaving uninitialized stack data.
+            *attr = nullptr;
+            return POSIX_EINVAL;
+        }
+    }
+    free(pattr->cpuset);
+    delete pattr;
     *attr = nullptr;
     return 0;
 }
@@ -127,7 +158,11 @@ int PS4_SYSV_ABI posix_pthread_attr_init(PthreadAttrT* attr) {
     if (pattr == nullptr) {
         return POSIX_ENOMEM;
     }
-    memcpy(pattr, &PthreadAttrDefault, sizeof(PthreadAttr));
+    *pattr = DefaultPthreadAttr();
+    {
+        std::scoped_lock lk{g_attr_mutex};
+        g_valid_attrs.insert(pattr);
+    }
     *attr = pattr;
     return 0;
 }
@@ -259,9 +294,20 @@ int PS4_SYSV_ABI posix_pthread_attr_get_np(PthreadT pthread, PthreadAttrT* dstat
     if (True(pthread->flags & ThreadFlags::Detached)) {
         attr.flags |= PthreadAttrFlags::Detached;
     }
+    Cpuset affinity{};
+    PthreadAttrT source = &attr;
+    posix_pthread_attr_getaffinity_np(&source, sizeof(affinity), &affinity);
     pthread->GetLock().unlock();
-    memcpy(dst, &attr, sizeof(PthreadAttr));
-    return ret;
+
+    const int affinity_ret =
+        posix_pthread_attr_setaffinity_np(dstattr, sizeof(affinity), &affinity);
+    if (affinity_ret != 0) {
+        return affinity_ret;
+    }
+    attr.cpuset = dst->cpuset;
+    attr.cpusetsize = dst->cpusetsize;
+    *dst = attr;
+    return 0;
 }
 
 int PS4_SYSV_ABI posix_pthread_attr_getaffinity_np(const PthreadAttrT* pattr, size_t cpusetsize,
@@ -299,6 +345,9 @@ int PS4_SYSV_ABI posix_pthread_attr_setaffinity_np(PthreadAttrT* pattr, size_t c
     }
     if (attr->cpuset == nullptr) {
         attr->cpuset = static_cast<Cpuset*>(calloc(1, sizeof(Cpuset)));
+        if (attr->cpuset == nullptr) {
+            return POSIX_ENOMEM;
+        }
         attr->cpusetsize = sizeof(Cpuset);
     }
     memcpy(attr->cpuset, cpusetp, std::min(cpusetsize, sizeof(Cpuset)));

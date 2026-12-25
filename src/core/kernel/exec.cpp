@@ -202,21 +202,43 @@ KernelError ExecCopyoutStrings(LibraryInfo& obj, std::span<const std::string> ar
 
 KernelError ExecMapMainStack(MemoryManager& memory, ExecStack& stack) {
     // TODO: add exec_new_vmspace map replacement, sysvec ASLR/shared page, and stack wiring.
-    stack.user_stack_top = DefaultUserStackTop;
     stack.stack_size = DefaultMaxStackSize;
-    stack.stack_start = stack.user_stack_top - stack.stack_size;
     stack.stack_protection = static_cast<u32>(MemoryProt::CpuReadWrite);
-    if (memory.GetVmMap().GetProcessBudget() == BudgetPtype::BigApp) {
+    if (!Core::CurProc().p_dynlib.is_system_proc &&
+        memory.GetVmMap().GetProcessBudget() == BudgetPtype::BigApp) {
         memory.GrowBigAppFmem(stack.stack_size);
     }
-    VAddr map_addr = stack.stack_start;
-    const KernelError error = memory.MapMemory(
-        &map_addr, stack.stack_size, MemoryProt::CpuReadWrite,
-        MemoryMapFlags::Fixed | MemoryMapFlags::Stack | MemoryMapFlags::Anon, -1, 0, "main stack");
+    if (&Core::CurProc() == &Core::PrimaryProc()) {
+        stack.user_stack_top = DefaultUserStackTop;
+        stack.stack_start = stack.user_stack_top - stack.stack_size;
+        VAddr map_addr = stack.stack_start;
+        const KernelError error =
+            memory.MapMemory(&map_addr, stack.stack_size, MemoryProt::CpuReadWrite,
+                             MemoryMapFlags::Fixed | MemoryMapFlags::Stack | MemoryMapFlags::Anon,
+                             -1, 0, "main stack");
+        if (error != KernelError::Ok) {
+            stack = {};
+        }
+        return error;
+    }
+
+    KernelError error = KernelError::NoMem;
+    VAddr map_addr{};
+    for (u64 attempt = 0; attempt < 64; ++attempt) {
+        map_addr = DefaultUserStackTop + attempt * stack.stack_size;
+        error = memory.MapMemory(&map_addr, stack.stack_size, MemoryProt::CpuReadWrite,
+                                 MemoryMapFlags::Stack | MemoryMapFlags::Anon, -1, 0, "main stack");
+        if (error != KernelError::NoMem) {
+            break;
+        }
+    }
     if (error != KernelError::Ok) {
         stack = {};
+        return error;
     }
-    return error;
+    stack.stack_start = map_addr;
+    stack.user_stack_top = map_addr + stack.stack_size;
+    return KernelError::Ok;
 }
 
 KernelError SelfOrbisFixup(const ElfAuxArgs& auxargs, ExecStack& stack) {

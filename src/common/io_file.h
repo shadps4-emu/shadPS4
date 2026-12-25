@@ -270,6 +270,7 @@ private:
     FileType file_type{};
 
     uintptr_t file_mapping = 0;
+    u64 file_mapping_size = 0;
 };
 
 u64 GetDirectorySize(const std::filesystem::path& path);

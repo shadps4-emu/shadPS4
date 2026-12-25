@@ -38,6 +38,7 @@ inline constexpr int MaxSockets = 128;
 struct IdAllocator {
     std::function<s32()> allocate; // -1 when out of ids
     std::function<void(s32)> release;
+    std::function<void(s32)> close_fd;
 };
 void SetIdAllocator(IdAllocator allocator);
 
@@ -59,9 +60,10 @@ NetResult SocketListen(s32 id, int backlog);
 NetResult SocketConnect(s32 id, const sockaddr* addr, socklen_t len);
 NetResult SocketAccept(s32 id, sockaddr* addr, socklen_t* len);
 NetResult SocketSendTo(s32 id, const void* buf, size_t len, int host_flags, bool dontwait,
-                       const sockaddr* addr, socklen_t addr_len);
+                       const sockaddr* addr, socklen_t addr_len,
+                       std::span<const s32> send_fds = {});
 NetResult SocketRecvFrom(s32 id, void* buf, size_t len, int host_flags, bool dontwait,
-                         sockaddr* addr, socklen_t* addr_len);
+                         sockaddr* addr, socklen_t* addr_len, std::vector<s32>* recv_fds = nullptr);
 NetResult SocketShutdown(s32 id, int how);
 NetResult SocketGetName(s32 id, sockaddr* addr, socklen_t* len);
 NetResult SocketGetPeerName(s32 id, sockaddr* addr, socklen_t* len);

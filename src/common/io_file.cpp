@@ -225,6 +225,8 @@ IOFile::IOFile(IOFile&& other) noexcept {
     std::swap(file_access_mode, other.file_access_mode);
     std::swap(file_type, other.file_type);
     std::swap(file, other.file);
+    std::swap(file_mapping, other.file_mapping);
+    std::swap(file_mapping_size, other.file_mapping_size);
 }
 
 IOFile& IOFile::operator=(IOFile&& other) noexcept {
@@ -232,6 +234,8 @@ IOFile& IOFile::operator=(IOFile&& other) noexcept {
     std::swap(file_access_mode, other.file_access_mode);
     std::swap(file_type, other.file_type);
     std::swap(file, other.file);
+    std::swap(file_mapping, other.file_mapping);
+    std::swap(file_mapping_size, other.file_mapping_size);
     return *this;
 }
 
@@ -287,6 +291,8 @@ void IOFile::Close() {
     if (file_mapping && file_access_mode == FileAccessMode::ReadWrite) {
         CloseHandle(std::bit_cast<HANDLE>(file_mapping));
     }
+    file_mapping = 0;
+    file_mapping_size = 0;
 #endif
 }
 
@@ -317,36 +323,66 @@ void IOFile::Unlink() {
 }
 
 uintptr_t IOFile::GetFileMapping() {
-    if (file_mapping) {
+#ifdef _WIN64
+    if (!IsOpen()) {
+        return 0;
+    }
+    const int fd = fileno(file);
+    HANDLE hfile = reinterpret_cast<HANDLE>(_get_osfhandle(fd));
+    if (file_access_mode != FileAccessMode::ReadWrite) {
+        if (!file_mapping) {
+            file_mapping = std::bit_cast<uintptr_t>(hfile);
+        }
         return file_mapping;
     }
-#ifdef _WIN64
-    const int fd = fileno(file);
 
-    HANDLE hfile = reinterpret_cast<HANDLE>(_get_osfhandle(fd));
+    const u64 cur_size = GetSize();
+    if (cur_size == 0) {
+        if (file_mapping) {
+            CloseHandle(std::bit_cast<HANDLE>(file_mapping));
+            file_mapping = 0;
+            file_mapping_size = 0;
+        }
+        return 0;
+    }
+    if (file_mapping && cur_size <= file_mapping_size) {
+        return file_mapping;
+    }
+    if (file_mapping) {
+        CloseHandle(std::bit_cast<HANDLE>(file_mapping));
+        file_mapping = 0;
+        file_mapping_size = 0;
+    }
+
     HANDLE mapping = nullptr;
-
-    if (file_access_mode == FileAccessMode::ReadWrite) {
-        HANDLE exec_file = ReOpenFile(hfile, GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE,
-                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0);
-        if (exec_file != INVALID_HANDLE_VALUE) {
-            mapping = CreateFileMapping2(exec_file, NULL, FILE_MAP_ALL_ACCESS | FILE_MAP_EXECUTE,
-                                         PAGE_EXECUTE_READWRITE, SEC_COMMIT, 0, NULL, NULL, 0);
-            CloseHandle(exec_file);
-        }
-        if (!mapping) {
-            mapping = CreateFileMapping2(hfile, NULL, FILE_MAP_WRITE, PAGE_READWRITE, SEC_COMMIT, 0,
-                                         NULL, NULL, 0);
-        }
-    } else {
-        mapping = hfile;
+    HANDLE exec_file = ReOpenFile(hfile, GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE, 0);
+    if (exec_file == INVALID_HANDLE_VALUE) {
+        exec_file = ReOpenFile(hfile, GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0);
+    }
+    if (exec_file != INVALID_HANDLE_VALUE) {
+        mapping = CreateFileMapping2(exec_file, NULL, FILE_MAP_ALL_ACCESS | FILE_MAP_EXECUTE,
+                                     PAGE_EXECUTE_READWRITE, SEC_COMMIT, 0, NULL, NULL, 0);
+        CloseHandle(exec_file);
+    }
+    if (!mapping) {
+        mapping = CreateFileMapping2(hfile, NULL, FILE_MAP_READ | FILE_MAP_WRITE, PAGE_READWRITE,
+                                     SEC_COMMIT, 0, NULL, NULL, 0);
     }
 
     file_mapping = std::bit_cast<uintptr_t>(mapping);
-    ASSERT_MSG(file_mapping, "{}", Common::GetLastErrorMsg());
+    if (file_mapping) {
+        file_mapping_size = cur_size;
+    } else {
+        LOG_WARNING(Common_Filesystem, "CreateFileMapping2 failed for {}: {}",
+                    PathToUTF8String(file_path), Common::GetLastErrorMsg());
+    }
     return file_mapping;
 #else
-    file_mapping = fileno(file);
+    if (!file_mapping) {
+        file_mapping = fileno(file);
+    }
     return file_mapping;
 #endif
 }

@@ -109,24 +109,33 @@ bool HostFile::Map(VAddr addr, u64 size, u64 offset, MemoryMapFlags flags, Memor
     m_file.Flush();
     const u64 file_size = m_file.GetSize();
 #ifdef _WIN32
-    if (False(flags & MemoryMapFlags::Shared) ||
-        m_file.GetAccessMode() != Common::FS::FileAccessMode::ReadWrite) {
-        // Windows limits what's possible with read-only files,
-        // so copy them into memory instead of mapping them.
-        address_space.Map(addr, size);
-        if (offset < file_size) {
-            const s64 position = m_file.Tell();
-            m_file.Seek(offset);
-            m_file.ReadRaw<u8>(reinterpret_cast<void*>(addr), std::min(size, file_size - offset));
-            m_file.Seek(position);
+    const bool can_map_view = True(flags & MemoryMapFlags::Shared) &&
+                              m_file.GetAccessMode() == Common::FS::FileAccessMode::ReadWrite &&
+                              (offset & 0xffffULL) == 0 && offset < file_size;
+    if (can_map_view) {
+        if (const uintptr_t mapping = m_file.GetFileMapping();
+            mapping != 0 &&
+            address_space.MapFile(addr, size, offset, flags, static_cast<u32>(raw_prot), mapping,
+                                  file_size) != nullptr) {
+            return true;
         }
-        address_space.Protect(addr, size, Core::ToHostPerm(raw_prot));
-        return true;
     }
-#endif
+    // Fall back to copying into anonymous memory when Windows cannot back the view directly
+    // (read-only/private mappings, sub-64KB file offsets, or restricted file handles).
+    address_space.Map(addr, size);
+    if (offset < file_size) {
+        const s64 position = m_file.Tell();
+        m_file.Seek(offset);
+        m_file.ReadRaw<u8>(reinterpret_cast<void*>(addr), std::min(size, file_size - offset));
+        m_file.Seek(position);
+    }
+    address_space.Protect(addr, size, Core::ToHostPerm(raw_prot));
+    return true;
+#else
     address_space.MapFile(addr, size, offset, flags, static_cast<u32>(raw_prot),
                           m_file.GetFileMapping(), file_size);
     return true;
+#endif
 }
 
 HostDirectory::HostDirectory(const std::filesystem::path& root) : m_root(root) {
@@ -144,7 +153,7 @@ bool HostDirectory::Next(DirEntry& out) {
     std::error_code ec;
     out.name = entry.path().filename().string();
     out.is_directory = entry.is_directory(ec);
-    out.size = out.is_directory ? 0 : entry.file_size(ec);
+    out.size = 0;
 
     ++m_it;
     return true;
@@ -155,8 +164,8 @@ void HostDirectory::Rewind() {
     m_it = std::filesystem::directory_iterator(m_root, ec);
 }
 
-HostFsBackend::HostFsBackend(std::filesystem::path root, bool read_only)
-    : m_root(std::move(root)), m_read_only(read_only) {}
+HostFsBackend::HostFsBackend(std::filesystem::path root, bool read_only, bool case_sensitive)
+    : m_root(std::move(root)), m_read_only(read_only), m_case_sensitive(case_sensitive) {}
 
 std::filesystem::path HostFsBackend::Resolve(std::string_view rel_path) const {
     if (rel_path.empty()) {
@@ -164,15 +173,54 @@ std::filesystem::path HostFsBackend::Resolve(std::string_view rel_path) const {
     }
     std::filesystem::path direct = m_root;
     direct /= rel_path;
-    if constexpr (!NeedsCaseInsensitiveSearch) {
+    if (m_case_sensitive || !NeedsCaseInsensitiveSearch) {
         return direct;
-    } else {
-        std::error_code ec;
-        if (std::filesystem::exists(direct, ec)) {
-            return direct;
-        }
-        return ResolveCaseInsensitive(rel_path).value_or(std::move(direct));
     }
+    std::error_code ec;
+    if (std::filesystem::exists(direct, ec)) {
+        return direct;
+    }
+    return ResolveCaseInsensitive(rel_path).value_or(std::move(direct));
+}
+
+bool HostFsBackend::ExistsWithExactCase(std::string_view rel_path) const {
+    if constexpr (!NeedsCaseInsensitiveSearch) {
+        return true;
+    }
+    std::filesystem::path current = m_root;
+    std::error_code ec;
+    if (rel_path.empty()) {
+        return std::filesystem::exists(current, ec);
+    }
+    for (const auto& part : std::filesystem::path(rel_path)) {
+        const std::string part_str = part.string();
+        if (part_str.empty() || part_str == ".") {
+            continue;
+        }
+        if (part_str == "..") {
+            current /= part_str;
+            if (!std::filesystem::exists(current, ec)) {
+                return false;
+            }
+            continue;
+        }
+        const auto candidate = current / part_str;
+        if (!std::filesystem::exists(candidate, ec)) {
+            return false;
+        }
+        bool exact = false;
+        for (const auto& entry : std::filesystem::directory_iterator(current, ec)) {
+            if (entry.path().filename().string() == part_str) {
+                exact = true;
+                break;
+            }
+        }
+        if (!exact) {
+            return false;
+        }
+        current = candidate;
+    }
+    return true;
 }
 
 std::optional<std::filesystem::path> HostFsBackend::ResolveCaseInsensitive(
@@ -225,17 +273,38 @@ std::optional<std::filesystem::path> HostFsBackend::ResolveCaseInsensitive(
 }
 
 bool HostFsBackend::Exists(std::string_view rel_path) {
+    if (m_case_sensitive && NeedsCaseInsensitiveSearch) {
+        return ExistsWithExactCase(rel_path);
+    }
     std::error_code ec;
     return std::filesystem::exists(Resolve(rel_path), ec);
 }
 
 bool HostFsBackend::IsDirectory(std::string_view rel_path) {
+    if (m_case_sensitive && !ExistsWithExactCase(rel_path)) {
+        return false;
+    }
     std::error_code ec;
     return std::filesystem::is_directory(Resolve(rel_path), ec);
 }
 
 bool HostFsBackend::Stat(std::string_view rel_path, FileStat& out) {
-    const auto info = Common::FS::GetFileInfo(Resolve(rel_path));
+    if (m_case_sensitive && !ExistsWithExactCase(rel_path)) {
+        return false;
+    }
+    std::optional<Common::FS::FileInfo> info;
+    if (!m_case_sensitive && !rel_path.empty()) {
+        std::filesystem::path direct = m_root;
+        direct /= rel_path;
+        info = Common::FS::GetFileInfo(direct);
+        if (!info && NeedsCaseInsensitiveSearch) {
+            if (const auto resolved = ResolveCaseInsensitive(rel_path)) {
+                info = Common::FS::GetFileInfo(*resolved);
+            }
+        }
+    } else {
+        info = Common::FS::GetFileInfo(Resolve(rel_path));
+    }
     if (!info) {
         return false;
     }
@@ -253,6 +322,10 @@ std::unique_ptr<IFile> HostFsBackend::Open(std::string_view rel_path,
     if (writable && m_read_only) {
         return nullptr;
     }
+    if (mode != Common::FS::FileAccessMode::Create && m_case_sensitive &&
+        !ExistsWithExactCase(rel_path)) {
+        return nullptr;
+    }
     const auto path = Resolve(rel_path);
     std::error_code ec;
     if (mode != Common::FS::FileAccessMode::Create && !std::filesystem::is_regular_file(path, ec)) {
@@ -266,6 +339,9 @@ std::unique_ptr<IFile> HostFsBackend::Open(std::string_view rel_path,
 }
 
 std::unique_ptr<IDirectory> HostFsBackend::OpenDir(std::string_view rel_path) {
+    if (m_case_sensitive && !ExistsWithExactCase(rel_path)) {
+        return nullptr;
+    }
     const auto path = Resolve(rel_path);
     std::error_code ec;
     if (!std::filesystem::is_directory(path, ec)) {
@@ -275,7 +351,10 @@ std::unique_ptr<IDirectory> HostFsBackend::OpenDir(std::string_view rel_path) {
 }
 
 std::optional<std::vector<u8>> HostFsBackend::ReadFile(std::string_view rel_path) const {
-    const std::filesystem::path full_path = m_root / rel_path;
+    if (m_case_sensitive && !ExistsWithExactCase(rel_path)) {
+        return std::nullopt;
+    }
+    const std::filesystem::path full_path = Resolve(rel_path);
     std::error_code ec;
     if (!std::filesystem::is_regular_file(full_path, ec) || ec) {
         return std::nullopt;

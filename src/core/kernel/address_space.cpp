@@ -12,6 +12,7 @@
 #include "common/error.h"
 #include "core/emulator_settings.h"
 #include "core/kernel/address_space.h"
+#include "core/kernel/dmem_map.h"
 #include "core/kernel/vm_map.h"
 #include "core/libraries/kernel/memory.h"
 
@@ -61,7 +62,9 @@ static constexpr u64 SystemReservedSize = SYSTEM_RESERVED_MAX - SYSTEM_RESERVED_
 static constexpr u64 UserSize = USER_MAX - USER_MIN + 1;
 
 // Required backing file size for mapping physical address space.
-static u64 BackingSize = ORBIS_KERNEL_TOTAL_MEM_DEV_PRO + ORBIS_KERNEL_FLEXIBLE_MEMORY_SIZE;
+static u64 BackingSize =
+    std::max<u64>(ORBIS_KERNEL_TOTAL_MEM_DEV_PRO + ORBIS_KERNEL_FLEXIBLE_MEMORY_SIZE,
+                  DmemManager::VSH_DMEM_BASE + DmemManager::VSH_DMEM_SIZE);
 
 #ifdef _WIN32
 
@@ -70,7 +73,12 @@ static u64 BackingSize = ORBIS_KERNEL_TOTAL_MEM_DEV_PRO + ORBIS_KERNEL_FLEXIBLE_
         True(prot & Core::MemoryProt::CpuRead) || True(prot & Core::MemoryProt::GpuRead);
     const bool write =
         True(prot & Core::MemoryProt::CpuWrite) || True(prot & Core::MemoryProt::GpuWrite);
-    const bool execute = True(prot & Core::MemoryProt::CpuExec);
+    const bool execute =
+#ifdef ARCH_X86_64
+        True(prot & Core::MemoryProt::CpuExec);
+#else
+        false;
+#endif
 
     if (write && !read) {
         // While write-only CPU mappings aren't possible, write-only GPU mappings are.
@@ -98,11 +106,13 @@ static u64 BackingSize = ORBIS_KERNEL_TOTAL_MEM_DEV_PRO + ORBIS_KERNEL_FLEXIBLE_
 }
 
 struct MemoryRegion {
+    static constexpr uintptr_t InvalidFd = ~uintptr_t{0};
+
     VAddr base;
     PAddr phys_base;
     u64 size;
     u32 prot;
-    s32 fd;
+    uintptr_t fd;
     u64 file_size;
     bool is_mapped;
 };
@@ -169,8 +179,8 @@ struct AddressSpace::Impl {
             // Restrict region size to avoid overly fragmenting the virtual memory space.
             if (info.State == MEM_FREE && info.RegionSize > 0x1000000) {
                 VAddr addr = Common::AlignUp(reinterpret_cast<VAddr>(info.BaseAddress), alignment);
-                regions.emplace(addr,
-                                MemoryRegion{addr, PAddr(-1), size, PAGE_NOACCESS, -1, 0, false});
+                regions.emplace(addr, MemoryRegion{addr, PAddr(-1), size, PAGE_NOACCESS,
+                                                   MemoryRegion::InvalidFd, 0, false});
             }
         }
 
@@ -236,17 +246,19 @@ struct AddressSpace::Impl {
     }
 
     void* MapRegion(MemoryRegion* region,
-                    std::span<const MEMORY_BASIC_INFORMATION> protections = {}) {
+                    std::span<const MEMORY_BASIC_INFORMATION> protections = {},
+                    bool allow_fail = false) {
         VAddr virtual_addr = region->base;
         PAddr phys_addr = region->phys_base;
         u64 size = region->size;
         ULONG prot = region->prot;
-        s32 fd = region->fd;
+        uintptr_t fd = region->fd;
 
         void* ptr = nullptr;
         if (phys_addr != -1) {
-            HANDLE backing = fd != -1 ? reinterpret_cast<HANDLE>(fd) : backing_handle;
-            if (fd == -1) {
+            HANDLE backing =
+                fd != MemoryRegion::InvalidFd ? reinterpret_cast<HANDLE>(fd) : backing_handle;
+            if (fd == MemoryRegion::InvalidFd) {
                 // Map backing memory with full access so later protection changes are allowed.
                 ptr = MapViewOfFile3(backing, process, reinterpret_cast<PVOID>(virtual_addr),
                                      phys_addr, size, MEM_REPLACE_PLACEHOLDER,
@@ -272,7 +284,13 @@ struct AddressSpace::Impl {
                                          PAGE_READWRITE, nullptr, 0);
                     view_prot = PAGE_READWRITE;
                 }
-                ASSERT_MSG(ptr, "MapViewOfFile3 failed. {}", Common::GetLastErrorMsg());
+                if (!ptr) {
+                    if (allow_fail) {
+                        LOG_WARNING(Core, "MapViewOfFile3 failed: {}", Common::GetLastErrorMsg());
+                        return nullptr;
+                    }
+                    ASSERT_MSG(ptr, "MapViewOfFile3 failed. {}", Common::GetLastErrorMsg());
+                }
                 if (prot != view_prot) {
                     DWORD resultvar;
                     const bool ret = VirtualProtect(ptr, size, prot, &resultvar);
@@ -329,7 +347,7 @@ struct AddressSpace::Impl {
         s32 fd = region->fd;
 
         bool ret = false;
-        if (fd != -1 || phys_base != -1) {
+        if (fd != MemoryRegion::InvalidFd || phys_base != -1) {
             ret = UnmapViewOfFile2(process, reinterpret_cast<PVOID>(virtual_addr),
                                    MEM_PRESERVE_PLACEHOLDER);
         } else {
@@ -428,8 +446,8 @@ struct AddressSpace::Impl {
         }
     }
 
-    void* Map(VAddr virtual_addr, PAddr phys_addr, u64 size, ULONG prot, s32 fd = -1,
-              u64 file_size = 0) {
+    void* Map(VAddr virtual_addr, PAddr phys_addr, u64 size, ULONG prot,
+              uintptr_t fd = MemoryRegion::InvalidFd, u64 file_size = 0, bool allow_fail = false) {
         std::scoped_lock lk{mutex};
         // Get a pointer to the region containing virtual_addr
         auto it = std::prev(regions.upper_bound(virtual_addr));
@@ -450,7 +468,16 @@ struct AddressSpace::Impl {
         region.prot = prot;
         region.fd = fd;
         region.file_size = file_size;
-        return MapRegion(&region);
+        void* mapped = MapRegion(&region, {}, allow_fail);
+        if (!mapped) {
+            region.is_mapped = false;
+            region.fd = MemoryRegion::InvalidFd;
+            region.phys_base = -1;
+            region.prot = PAGE_NOACCESS;
+            region.file_size = 0;
+            CoalesceFreeRegions(virtual_addr);
+        }
+        return mapped;
     }
 
     void CoalesceFreeRegions(VAddr virtual_addr) {
@@ -527,7 +554,7 @@ struct AddressSpace::Impl {
 
             // Update region data
             region.is_mapped = false;
-            region.fd = -1;
+            region.fd = MemoryRegion::InvalidFd;
             region.phys_base = -1;
             region.prot = PAGE_NOACCESS;
 
@@ -639,7 +666,12 @@ enum PosixPageProtection {
         True(prot & Core::MemoryProt::CpuRead) || True(prot & Core::MemoryProt::GpuRead);
     const bool write =
         True(prot & Core::MemoryProt::CpuWrite) || True(prot & Core::MemoryProt::GpuWrite);
-    const bool execute = True(prot & Core::MemoryProt::CpuExec);
+    const bool execute =
+#ifdef ARCH_X86_64
+        True(prot & Core::MemoryProt::CpuExec);
+#else
+        false;
+#endif
 
     if (write && !read) {
         // While write-only CPU mappings aren't possible, write-only GPU mappings are.
@@ -792,6 +824,7 @@ struct AddressSpace::Impl {
         if ((prot & PROT_EXEC) != 0) {
             ASSERT_MSG(fd == -1, "Requested execute permissions for file mapping");
             phys_addr = -1;
+            flag = MAP_PRIVATE | MAP_ANONYMOUS;
         }
 #endif
         const int handle = fd != -1 ? fd : (phys_addr != -1 ? backing_fd : -1);
@@ -856,6 +889,11 @@ AddressSpace::AddressSpace() : impl{std::make_unique<Impl>()} {
 AddressSpace::~AddressSpace() = default;
 
 void* AddressSpace::Map(VAddr virtual_addr, u64 size, PAddr phys_addr, bool is_exec) {
+#ifdef __APPLE__
+    if (is_exec) {
+        phys_addr = -1;
+    }
+#endif
     const VAddr end_addr = virtual_addr + size - 1;
     if (phys_addr != -1 && std::bit_width(end_addr) <= Traits::ADDRESS_SPACE_BITS) {
         const u64 base_page = virtual_addr >> Traits::PAGE_BITS;
@@ -883,17 +921,22 @@ void* AddressSpace::MapFile(VAddr virtual_addr, u64 size, u64 offset, MemoryMapF
                             u32 prot, uintptr_t fd, u64 file_size) {
 #ifdef _WIN32
     // Windows blocks attempts to map a file view larger than the actual file.
-    // In these cases, map a file view of the file size, then map the rest as virtual memory.
+    // Map the file-backed prefix first so any MapViewOfFile3 failure leaves no partial tail.
     const ULONG win_prot = ToWindowsProt(Core::MemoryProt(prot));
     const u64 file_map_size =
         offset < file_size ? std::min(size, Common::AlignUp(file_size - offset, 4_KB)) : 0;
+    if (file_map_size == 0) {
+        return impl->Map(virtual_addr, -1, size, win_prot);
+    }
+    void* mapped = impl->Map(virtual_addr, offset, file_map_size, win_prot, fd, file_size,
+                             /*allow_fail=*/true);
+    if (!mapped) {
+        return nullptr;
+    }
     if (file_map_size < size) {
         impl->Map(virtual_addr + file_map_size, -1, size - file_map_size, win_prot);
     }
-    if (file_map_size == 0) {
-        return reinterpret_cast<void*>(virtual_addr);
-    }
-    return impl->Map(virtual_addr, offset, file_map_size, win_prot, fd, file_size);
+    return mapped;
 #else
     // POSIX platforms allow file mmaps larger than the file size,
     // however attempts to read past the file's length cause a SIGBUS exception.
@@ -909,7 +952,31 @@ void* AddressSpace::MapFile(VAddr virtual_addr, u64 size, u64 offset, MemoryMapF
     if (file_map_size == 0) {
         return reinterpret_cast<void*>(virtual_addr);
     }
-    return impl->Map(virtual_addr, offset, file_map_size, posix_prot, ToPosixFlags(flags), fd);
+#ifdef __APPLE__
+    if ((posix_prot & PROT_EXEC) != 0) {
+        void* mapped =
+            impl->Map(virtual_addr, -1, file_map_size, PAGE_READWRITE, MAP_ANONYMOUS | MAP_PRIVATE);
+        size_t total_read = 0;
+        const size_t to_read = std::min(file_map_size, file_size - offset);
+        while (total_read < to_read) {
+            const ssize_t got =
+                pread(static_cast<int>(fd), static_cast<u8*>(mapped) + total_read,
+                      to_read - total_read, static_cast<off_t>(offset + total_read));
+            if (got <= 0) {
+                if (got < 0 && errno == EINTR) {
+                    continue;
+                }
+                break;
+            }
+            total_read += static_cast<size_t>(got);
+        }
+        impl->Protect(virtual_addr, file_map_size, (posix_prot & PROT_READ) != 0,
+                      (posix_prot & PROT_WRITE) != 0, (posix_prot & PROT_EXEC) != 0);
+        return mapped;
+    }
+#endif
+    return impl->Map(virtual_addr, offset, file_map_size, posix_prot, ToPosixFlags(flags),
+                     static_cast<int>(fd));
 #endif
 }
 

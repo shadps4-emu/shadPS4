@@ -2,13 +2,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <random>
 #include <set>
 #include <span>
 #include <sstream>
+#include <unordered_map>
+#include <unordered_set>
 #include <fmt/core.h>
 #include <fmt/xchar.h>
 #include <hwinfo/hwinfo.h>
@@ -37,6 +42,7 @@
 #include "core/emulator_settings.h"
 #include "core/emulator_state.h"
 #include "core/file_format/psf.h"
+#include "core/file_format/rif.h"
 #include "core/file_format/trp.h"
 #include "core/file_sys/fs.h"
 #include "core/kernel/dynlib.h"
@@ -44,9 +50,12 @@
 #include "core/kernel/kernel.h"
 #include "core/kernel/self.h"
 #include "core/kernel/self_patches.h"
+#include "core/libraries/app_content/app_content.h"
+#include "core/libraries/kernel/ipmi.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
+#include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/net/net_discovery.h"
 #include "core/libraries/network/http_host_overrides.h"
@@ -55,6 +64,7 @@
 #include "core/libraries/save_data/save_backup.h"
 #include "core/libraries/usbd/usbstorage.h"
 #include "core/user_settings.h"
+#include "core/vsh.h"
 #include "emulator.h"
 #include "video_core/cache_storage.h"
 #include "video_core/renderdoc.h"
@@ -64,6 +74,7 @@
 #endif
 
 #ifndef _WIN32
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -76,6 +87,27 @@ namespace Libraries::Kernel {}
 namespace Core {
 
 std::mutex exit_mutex{};
+
+static std::string BuildWindowTitle(std::string_view id, std::string_view title,
+                                    std::string_view app_version) {
+    const bool has_metadata = !id.empty() || !title.empty() || !app_version.empty();
+    const std::string game_title =
+        has_metadata ? fmt::format(" | {} - {} <{}>", id, title, app_version) : std::string{};
+    const std::string remote_url(Common::g_scm_remote_url);
+    const std::string remote_host = Common::GetRemoteNameFromLink();
+    if (Common::g_is_release) {
+        if (remote_host == "shadps4-emu" || remote_url.empty()) {
+            return fmt::format("shadPS4 v{}{}", Common::g_version, game_title);
+        }
+        return fmt::format("shadPS4 {}/v{}{}", remote_host, Common::g_version, game_title);
+    }
+    if (remote_host == "shadps4-emu" || remote_url.empty()) {
+        return fmt::format("shadPS4 v{} {} {}{}", Common::g_version, Common::g_scm_branch,
+                           Common::g_scm_desc, game_title);
+    }
+    return fmt::format("shadPS4 v{} {}/{} {}{}", Common::g_version, remote_host,
+                       Common::g_scm_branch, Common::g_scm_desc, game_title);
+}
 
 namespace {
 
@@ -93,6 +125,7 @@ void* RunGuestProcess(void* arg) {
     Proc& proc = *start->proc;
     const ExecveImage image = start->image;
     start.reset();
+    SetCurProc(&proc);
     auto& dl = proc.p_dynlib;
     Common::SetCurrentThreadName("Game:Main");
     DebugState.AddCurrentThreadToGuestList();
@@ -103,8 +136,10 @@ void* RunGuestProcess(void* arg) {
     pthread_sigmask(SIG_SETMASK, &emptyset, nullptr);
 #endif
 
-    if (auto& ipc = IPC::Instance()) {
-        ipc.WaitForStart();
+    if (proc.pid == PrimaryProc().pid) {
+        if (auto& ipc = IPC::Instance()) {
+            ipc.WaitForStart();
+        }
     }
     if (dl.libkernel && dl.libkernel->is_hle) {
         ASSERT_MSG(dl.libkernel->hle_process_entry,
@@ -118,7 +153,6 @@ void* RunGuestProcess(void* arg) {
 }
 
 } // namespace
-
 Emulator::Emulator() {
     // Initialize NT API functions, set high priority and disable WER
 #ifdef _WIN32
@@ -199,7 +233,8 @@ s32 ReadCompiledSdkVersion(const std::string& guest_or_host_path) {
 }
 
 std::map<s32, std::string> ExtractTrophies(std::string_view npbind_guest,
-                                           std::string_view trophy_dir_guest) {
+                                           std::string_view trophy_dir_guest,
+                                           std::vector<std::string>* out_np_comm_ids) {
     std::map<s32, std::string> trophy_index_map{};
 
     auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
@@ -216,8 +251,12 @@ std::map<s32, std::string> ExtractTrophies(std::string_view npbind_guest,
         LOG_WARNING(Common_Filesystem, "No NPCommIDs in npbind.dat");
         return trophy_index_map;
     }
-    auto& game_info = Common::ElfInfo::Instance();
-    game_info.SetNpCommIds(np_comm_ids);
+    if (out_np_comm_ids != nullptr) {
+        *out_np_comm_ids = np_comm_ids;
+    } else {
+        auto& game_info = Common::ElfInfo::Instance();
+        game_info.SetNpCommIds(np_comm_ids);
+    }
 
     if (!mnt->IsDirectory(trophy_dir_guest)) {
         LOG_WARNING(Common_Filesystem, "Game does not contain a trophy directory");
@@ -445,61 +484,75 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         return;
     }
 
-    // Applications expect to be run from /app0 so mount the file's parent path as app0.
+    const auto& user_dir = Common::FS::GetUserPath(Common::FS::PathType::UserDir);
+    const auto host_system_dir = user_dir / "system";
+    std::error_code ec_sys_rel;
+    const auto rel_system = std::filesystem::relative(file, host_system_dir, ec_sys_rel);
+    const bool is_system_elf =
+        !from_archive && !ec_sys_rel && !rel_system.empty() && *rel_system.begin() != "..";
+
     auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
-    mnt->Mount(game_folder, "/app0", true);
-    // Certain games may use /hostapp as well such as CUSA001100
-    mnt->Mount(game_folder, "/hostapp", true);
+    if (is_system_elf) {
+        mnt->Mount(host_system_dir, "/system", true);
+    } else {
+        // Applications expect to be run from /app0 so mount the file's parent path as app0.
+        mnt->Mount(game_folder, "/app0", true);
+        // Certain games may use /hostapp as well such as CUSA001100
+        mnt->Mount(game_folder, "/hostapp", true);
+    }
 
     // Load param.sfo details if it exists
     std::string id;
     std::string title;
     std::string app_version;
-    u32 sdk_version;
-    u32 fw_version;
+    u32 sdk_version = 0;
+    u32 fw_version = 0x4700000;
     bool param_sfo_exists = false;
     Common::PSFAttributes psf_attributes{};
 
-    if (auto psf_handle = mnt->Open("/app0/sce_sys/param.sfo", /*writable=*/false)) {
-        auto* param_sfo = Common::Singleton<PSF>::Instance();
-        ASSERT_MSG(param_sfo->Open(psf_handle), "Failed to open param.sfo");
-        param_sfo_exists = true;
+    if (!is_system_elf) {
+        if (auto psf_handle = mnt->Open("/app0/sce_sys/param.sfo", /*writable=*/false)) {
+            auto* param_sfo = Common::Singleton<PSF>::Instance();
+            ASSERT_MSG(param_sfo->Open(psf_handle), "Failed to open param.sfo");
+            param_sfo_exists = true;
 
-        const auto content_id = param_sfo->GetString("CONTENT_ID");
-        const auto title_id = param_sfo->GetString("TITLE_ID");
-        if (content_id.has_value() && !content_id->empty()) {
-            id = std::string(*content_id, 7, 9);
-        } else if (title_id.has_value()) {
-            id = *title_id;
-        }
-        title = param_sfo->GetString("TITLE").value_or("Unknown title");
-        fw_version = param_sfo->GetInteger("SYSTEM_VER").value_or(0x4700000);
-        app_version = param_sfo->GetString("APP_VER").value_or("Unknown version");
-        if (const auto raw_attributes = param_sfo->GetInteger("ATTRIBUTE")) {
-            psf_attributes.raw = *raw_attributes;
-        }
-
-        // Extract sdk version from pubtool info.
-        std::string_view pubtool_info =
-            param_sfo->GetString("PUBTOOLINFO").value_or("Unknown value");
-        u64 sdk_ver_offset = pubtool_info.find("sdk_ver");
-
-        if (sdk_ver_offset == pubtool_info.npos) {
-            // Default to using firmware version if SDK version is not found.
-            sdk_version = fw_version;
-        } else {
-            // Increment offset to account for sdk_ver= part of string.
-            sdk_ver_offset += 8;
-            u64 sdk_ver_len = pubtool_info.find(",", sdk_ver_offset);
-            if (sdk_ver_len == pubtool_info.npos) {
-                // If there's no more commas, this is likely the last entry of pubtool info.
-                // Use string length instead.
-                sdk_ver_len = pubtool_info.size();
+            const auto content_id = param_sfo->GetString("CONTENT_ID");
+            const auto title_id = param_sfo->GetString("TITLE_ID");
+            if (content_id.has_value() && !content_id->empty()) {
+                id = std::string(*content_id, 7, 9);
+            } else if (title_id.has_value()) {
+                id = *title_id;
             }
-            sdk_ver_len -= sdk_ver_offset;
-            std::string sdk_ver_string = pubtool_info.substr(sdk_ver_offset, sdk_ver_len).data();
-            // Number is stored in base 16.
-            sdk_version = std::stoi(sdk_ver_string, nullptr, 16);
+            title = param_sfo->GetString("TITLE").value_or("Unknown title");
+            fw_version = param_sfo->GetInteger("SYSTEM_VER").value_or(0x4700000);
+            app_version = param_sfo->GetString("APP_VER").value_or("Unknown version");
+            if (const auto raw_attributes = param_sfo->GetInteger("ATTRIBUTE")) {
+                psf_attributes.raw = *raw_attributes;
+            }
+
+            // Extract sdk version from pubtool info.
+            std::string_view pubtool_info =
+                param_sfo->GetString("PUBTOOLINFO").value_or("Unknown value");
+            u64 sdk_ver_offset = pubtool_info.find("sdk_ver");
+
+            if (sdk_ver_offset == pubtool_info.npos) {
+                // Default to using firmware version if SDK version is not found.
+                sdk_version = fw_version;
+            } else {
+                // Increment offset to account for sdk_ver= part of string.
+                sdk_ver_offset += 8;
+                u64 sdk_ver_len = pubtool_info.find(",", sdk_ver_offset);
+                if (sdk_ver_len == pubtool_info.npos) {
+                    // If there's no more commas, this is likely the last entry of pubtool info.
+                    // Use string length instead.
+                    sdk_ver_len = pubtool_info.size();
+                }
+                sdk_ver_len -= sdk_ver_offset;
+                std::string sdk_ver_string =
+                    pubtool_info.substr(sdk_ver_offset, sdk_ver_len).data();
+                // Number is stored in base 16.
+                sdk_version = std::stoi(sdk_ver_string, nullptr, 16);
+            }
         }
     }
 
@@ -509,7 +562,8 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
                                                                           : "shad_log.txt",
                         append_log);
 
-    auto guest_eboot_path = "/app0/" + eboot_name.generic_string();
+    auto guest_eboot_path = is_system_elf ? ("/system/" + rel_system.generic_string())
+                                          : ("/app0/" + eboot_name.generic_string());
 
     auto& game_info = Common::ElfInfo::Instance();
     game_info.initialized = true;
@@ -634,7 +688,16 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     memory = Core::Memory::Instance();
     controllers = Common::Singleton<Input::GameControllers>::Instance();
     auto& process = Core::CurProc();
+    process.process_name = Common::FS::PathToUTF8String(file.filename());
+    process.has_param_sfo = param_sfo_exists ? 1 : 0;
+    if (param_sfo_exists) {
+        process.param_sfo = *Common::Singleton<PSF>::Instance();
+    }
     auto& dl = process.p_dynlib;
+    if (is_system_elf) {
+        process.process_type = Libraries::Kernel::ORBIS_KERNEL_PROCESS_TYPE_SYSTEM;
+        dl.is_system_proc = true;
+    }
 
     // Load renderdoc module
     VideoCore::LoadRenderDoc();
@@ -648,31 +711,22 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     game_info.trophy_index_map =
         ExtractTrophies("/app0/sce_sys/npbind.dat", "/app0/sce_sys/trophy");
 
-    std::string game_title = fmt::format("{} - {} <{}>", id, title, app_version);
-    std::string window_title = "";
-    std::string remote_url(Common::g_scm_remote_url);
-    std::string remote_host = Common::GetRemoteNameFromLink();
-    if (Common::g_is_release) {
-        if (remote_host == "shadps4-emu" || remote_url.length() == 0) {
-            window_title = fmt::format("shadPS4 v{} | {}", Common::g_version, game_title);
-        } else {
-            window_title =
-                fmt::format("shadPS4 {}/v{} | {}", remote_host, Common::g_version, game_title);
-        }
-    } else {
-        if (remote_host == "shadps4-emu" || remote_url.length() == 0) {
-            window_title = fmt::format("shadPS4 v{} {} {} | {}", Common::g_version,
-                                       Common::g_scm_branch, Common::g_scm_desc, game_title);
-        } else {
-            window_title = fmt::format("shadPS4 v{} {}/{} {} | {}", Common::g_version, remote_host,
-                                       Common::g_scm_branch, Common::g_scm_desc, game_title);
-        }
-    }
+    const std::string window_title = BuildWindowTitle(id, title, app_version);
     window = std::make_unique<Frontend::WindowSDL>(EmulatorSettings.GetWindowWidth(),
                                                    EmulatorSettings.GetWindowHeight(), controllers,
                                                    window_title);
 
     g_window = window.get();
+    Libraries::Kernel::RegisterWindowTitleUpdater([]() {
+        if (g_window == nullptr) {
+            return;
+        }
+        std::string id;
+        std::string title;
+        std::string app_ver;
+        Libraries::Kernel::GetFocusedWindowTitleMetadata(id, title, app_ver);
+        g_window->SetTitle(BuildWindowTitle(id, title, app_ver));
+    });
 
     if (auto icon = mnt->ReadFile("/app0/sce_sys/icon0.png")) {
         window->SetIcon(*icon);
@@ -706,6 +760,11 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     }
     VideoCore::SetOutputDir(mount_captures_dir, id);
 
+    auto has_non_empty_dir = [](const std::filesystem::path& path) {
+        std::error_code ec;
+        return std::filesystem::is_directory(path, ec) && !std::filesystem::is_empty(path, ec);
+    };
+
     // Mount system fonts
     const auto& fonts_dir = EmulatorSettings.GetFontsDir();
     if (!std::filesystem::exists(fonts_dir)) {
@@ -720,7 +779,11 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     if (!std::filesystem::exists(host_font_dir)) {
         std::filesystem::create_directory(host_font_dir);
     }
-    mnt->Mount(host_font_dir, guest_font_dir);
+    const auto system_font_dir = host_system_dir / "common" / "font";
+    const auto active_font_dir =
+        has_non_empty_dir(host_font_dir) || !has_non_empty_dir(system_font_dir) ? host_font_dir
+                                                                                : system_font_dir;
+    mnt->Mount(active_font_dir, guest_font_dir);
 
     // There is a second font directory, mount that too.
     guest_font_dir.append("2");
@@ -728,7 +791,12 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     if (!std::filesystem::exists(host_font2_dir)) {
         std::filesystem::create_directory(host_font2_dir);
     }
-    mnt->Mount(host_font2_dir, guest_font_dir);
+    const auto system_font2_dir = host_system_dir / "common" / "font2";
+    const auto active_font2_dir =
+        has_non_empty_dir(host_font2_dir) || !has_non_empty_dir(system_font2_dir)
+            ? host_font2_dir
+            : system_font2_dir;
+    mnt->Mount(active_font2_dir, guest_font_dir);
 
     const auto dictionaries_dir = EmulatorSettings.GetImeDictionaryDir();
     std::error_code dictionary_error;
@@ -740,16 +808,152 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
                     dictionary_error.message());
     }
 
+    mnt->Mount(user_dir, "/user");
+    const auto host_sandbox_dir = user_dir / "mnt" / "sandbox";
+    std::error_code ec_sandbox;
+    std::filesystem::remove_all(host_sandbox_dir, ec_sandbox);
+    std::filesystem::create_directories(host_sandbox_dir, ec_sandbox);
+    mnt->Mount(host_sandbox_dir, "/mnt/sandbox");
+    const auto host_rnps_dir = user_dir / "mnt" / "rnps";
+    std::filesystem::create_directories(host_rnps_dir, ec_sandbox);
+    mnt->Mount(host_rnps_dir, "/mnt/rnps");
+    const auto host_system_tmp_dir = user_dir / "system_tmp";
+    std::filesystem::remove_all(host_system_tmp_dir, ec_sandbox);
+    std::filesystem::create_directories(host_system_tmp_dir, ec_sandbox);
+    mnt->Mount(host_system_tmp_dir, "/system_tmp");
+    const auto host_update_dir = user_dir / "update";
+    std::filesystem::create_directories(host_update_dir, ec_sandbox);
+    mnt->Mount(host_update_dir, "/update");
+    const auto user_system_dir = user_dir / "user_system";
+    std::filesystem::create_directories(user_system_dir);
+    mnt->Mount(user_system_dir, "/user/system");
+    const auto licenses_dir = Common::FS::GetUserPath(Common::FS::PathType::LicensesDir);
+    const auto user_license_dir = user_dir / "license";
+    std::error_code ec_user_lic;
+    if (!std::filesystem::exists(user_license_dir, ec_user_lic) ||
+        std::filesystem::is_empty(user_license_dir, ec_user_lic)) {
+        mnt->Mount(licenses_dir, "/user/license");
+    }
+
+    if (std::filesystem::exists(host_system_dir)) {
+        mnt->Mount(host_system_dir, "/system", true);
+        mnt->Mount(active_font_dir, "/system/common/font", true);
+        mnt->Mount(active_font2_dir, "/system/common/font2", true);
+        if (const auto system_common = host_system_dir / "common";
+            std::filesystem::exists(system_common)) {
+            mnt->Mount(system_common, fmt::format("/{}/common", sandbox_root), true);
+        }
+    }
+
+    const auto host_system_ex_dir = user_dir / "system_ex";
+    if (std::filesystem::exists(host_system_ex_dir)) {
+        if (is_system_elf) {
+            std::error_code ec_sys_ex;
+            std::filesystem::create_directories(host_system_ex_dir / "common_ex" / "lib",
+                                                ec_sys_ex);
+            std::filesystem::create_directories(user_dir / "appmeta", ec_sys_ex);
+        }
+        mnt->Mount(host_system_ex_dir, "/system_ex", true);
+        if (const auto common_ex = host_system_ex_dir / "common_ex";
+            std::filesystem::exists(common_ex)) {
+            mnt->Mount(common_ex, fmt::format("/{}/common_ex", sandbox_root), true);
+        }
+    }
+
+    std::jthread addon_icon_thread;
+    const auto host_system_data_dir = user_dir / "system_data";
+    if (is_system_elf) {
+        std::error_code ec;
+        std::filesystem::create_directories(host_system_data_dir, ec);
+        if (ec) {
+            LOG_ERROR(Loader, "Unable to initialize {}: {}", host_system_data_dir.string(),
+                      ec.message());
+            return;
+        }
+    }
+    if (std::filesystem::exists(host_system_data_dir)) {
+        if (is_system_elf) {
+            InitializeVshEnvironment(user_dir, host_system_data_dir, mnt, addon_icon_thread);
+        }
+        mnt->Mount(host_system_data_dir, "/system_data");
+        const auto sys_data_common_mms_dir = host_system_data_dir / "common" / "mms";
+        std::filesystem::create_directories(sys_data_common_mms_dir, ec_sandbox);
+        mnt->Mount(sys_data_common_mms_dir, fmt::format("/{}/common/mms", sandbox_root));
+        const auto sys_data_sqlite_dir =
+            host_system_data_dir / "nobackup" / "temp" / "sqlite" / "system";
+        std::filesystem::create_directories(sys_data_sqlite_dir, ec_sandbox);
+        mnt->Mount(sys_data_sqlite_dir, fmt::format("/{}/sqlite", sandbox_root));
+    }
+
+    if (is_system_elf && std::filesystem::exists(licenses_dir)) {
+        const auto configured_home = EmulatorSettings.GetHomeDir();
+        const auto vsh_home_dir = configured_home.empty() ? (user_dir / "home") : configured_home;
+        std::error_code ec_lic;
+        if (std::filesystem::exists(vsh_home_dir, ec_lic) &&
+            !std::filesystem::is_empty(licenses_dir, ec_lic)) {
+            for (const auto& entry : std::filesystem::directory_iterator(vsh_home_dir, ec_lic)) {
+                if (!entry.is_directory(ec_lic)) {
+                    continue;
+                }
+                const auto uid_name = Common::FS::PathToUTF8String(entry.path().filename());
+                if (uid_name.size() != 8) {
+                    continue;
+                }
+                const auto user_lic_dir = entry.path() / "license";
+                std::error_code ec_ulic;
+                if (std::filesystem::exists(user_lic_dir, ec_ulic) &&
+                    !std::filesystem::is_empty(user_lic_dir, ec_ulic)) {
+                    continue;
+                }
+                mnt->Mount(licenses_dir, fmt::format("/user/home/{}/license", uid_name));
+            }
+        }
+    }
+
     const auto& sys_modules_dir = EmulatorSettings.GetSysModulesDir();
-    mnt->Mount(sys_modules_dir, fmt::format("/{}/common/lib", sandbox_root));
-    mnt->Mount(sys_modules_dir, "/system/common/lib");
+    const auto system_priv_lib = host_system_dir / "priv" / "lib";
+    const auto system_common_lib = host_system_dir / "common" / "lib";
+    const bool use_sys_modules =
+        has_non_empty_dir(sys_modules_dir) || !has_non_empty_dir(system_priv_lib);
+    const auto active_priv_lib = use_sys_modules ? sys_modules_dir : system_priv_lib;
+    const auto active_common_lib = use_sys_modules || !has_non_empty_dir(system_common_lib)
+                                       ? active_priv_lib
+                                       : system_common_lib;
+    if (std::filesystem::exists(active_common_lib)) {
+        mnt->Mount(active_common_lib, fmt::format("/{}/common/lib", sandbox_root), true);
+        mnt->Mount(active_common_lib, "/system/common/lib", true);
+    }
+    if (std::filesystem::exists(active_priv_lib)) {
+        mnt->Mount(active_priv_lib, fmt::format("/{}/priv/lib", sandbox_root), true);
+        if (std::filesystem::exists(host_system_dir)) {
+            mnt->Mount(active_priv_lib, "/system/priv/lib", true);
+        }
+    }
+
+    const auto sys_data_priv_dir = host_system_data_dir / "priv";
+    if (std::filesystem::exists(sys_data_priv_dir)) {
+        mnt->Mount(sys_data_priv_dir, fmt::format("/{}/priv", sandbox_root));
+    } else {
+        const auto sys_priv_dir = mount_data_dir / "sys_priv";
+        std::filesystem::create_directories(sys_priv_dir);
+        mnt->Mount(sys_priv_dir, fmt::format("/{}/priv", sandbox_root));
+    }
+    if (const auto system_priv = host_system_dir / "priv"; std::filesystem::exists(system_priv)) {
+        for (const auto& entry : std::filesystem::directory_iterator(system_priv)) {
+            if (!entry.is_directory() || entry.path().filename() == "lib") {
+                continue;
+            }
+            const auto name = entry.path().filename().string();
+            mnt->Mount(entry.path(), fmt::format("/{}/priv/{}", sandbox_root, name), true);
+        }
+    }
 
     for (auto const& mount_pair : mounts) {
         LOG_INFO(Loader, "Mounting {} to {}", mount_pair.first.string(), mount_pair.second);
         mnt->Mount(mount_pair.first, mount_pair.second);
     }
 
-    if (std::filesystem::is_empty(host_font_dir) || std::filesystem::is_empty(host_font2_dir)) {
+    if (std::filesystem::is_empty(active_font_dir) || std::filesystem::is_empty(active_font2_dir)) {
         LOG_WARNING(Loader, "No dumped system fonts, expect missing text or instability");
     }
 
@@ -759,6 +963,18 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
 
     // Initialize kernel and library facilities.
     Libraries::InitHLELibs(process.hle_modules);
+
+    if (is_system_elf) {
+        u64 boot_status_ef = 0;
+        // Include SCE_BOOT_STAT_GLS (0x800) and SCE_BOOT_STAT_AV_CAPTURE (0x1000) so SceShellCore
+        // and SceShellUI do not block for 10-30s timeouts waiting on unbooted services.
+        const s32 ret = Libraries::Kernel::sceKernelCreateEventFlag(
+            &boot_status_ef, "SceBootStatusFlags", 0x120, 0x1804, nullptr);
+        if (ret != 0) {
+            LOG_ERROR(Kernel, "Failed to create SceBootStatusFlags event flag: {:#x}",
+                      static_cast<u32>(ret));
+        }
+    }
 
     std::jthread init_thread{[&, this]() {
         ExecveImage image{};

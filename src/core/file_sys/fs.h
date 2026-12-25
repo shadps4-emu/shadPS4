@@ -12,6 +12,7 @@
 #include <tsl/robin_map.h>
 #include "common/io_file.h"
 #include "common/logging/formatter.h"
+#include "core/file_sys/app_pkg.h"
 #include "core/file_sys/devices/base_device.h"
 #include "core/file_sys/directories/base_directory.h"
 #include "core/file_sys/ifile.h"
@@ -42,7 +43,9 @@ public:
         std::filesystem::path host_path;
         std::string mount; // e.g /app0
         bool read_only;
+        bool case_sensitive = false;
         std::vector<std::shared_ptr<IBackend>> backends;
+        std::filesystem::path overlay;
     };
 
     enum class HostPathType {
@@ -55,11 +58,18 @@ public:
     explicit MntPoints() = default;
     ~MntPoints() = default;
 
-    std::shared_ptr<IBackend> CreateBackend(const std::filesystem::path& host_path, bool read_only);
+    static bool IsCaseSensitiveGuestMount(std::string_view guest_mount);
+
+    std::shared_ptr<IBackend> CreateBackend(const std::filesystem::path& host_path, bool read_only,
+                                            bool case_sensitive = false);
 
     void Mount(const std::filesystem::path& host_folder, const std::string& guest_folder,
-               bool read_only = false);
+               bool read_only = false, std::optional<bool> case_sensitive = std::nullopt,
+               const std::filesystem::path& overlay = {});
+    void MirrorChildMounts(std::string_view src_guest, std::string_view dst_guest,
+                           bool force_read_only = false);
     void Unmount(const std::string& guest_folder);
+    void UnmountSubtree(const std::string& guest_folder);
     void UnmountAll();
 
     std::filesystem::path GetHostPath(std::string_view guest_directory,
@@ -77,6 +87,7 @@ public:
     /// Returns true if the guest path resolves to a directory in any
     /// backend of the mount stack.
     bool IsDirectory(std::string_view guest_path);
+    bool HasChildMount(std::string_view dir);
     bool Stat(std::string_view guest_path, FileStat& out);
 
     /// Opens the guest path through the mount's backend stack. Returns
@@ -98,12 +109,20 @@ public:
 
     /// Invalidates path and case caches for the given guest path or all caches if empty.
     void InvalidateCache(std::string_view guest_path = "");
+    void SetExternalStoragePaths(std::vector<std::filesystem::path> paths) {
+        std::scoped_lock lock{m_mutex};
+        m_external_storage_paths = std::move(paths);
+    }
+    std::vector<std::filesystem::path> GetExternalStoragePaths() {
+        std::scoped_lock lock{m_mutex};
+        return m_external_storage_paths;
+    }
     const MntPair* GetMountFromHostPath(const std::string& host_path) {
         const auto host_norm = std::filesystem::path(host_path).generic_string();
         std::scoped_lock lock{m_mutex};
         const auto it = std::ranges::find_if(m_mnt_pairs, [&](const MntPair& mount) {
             const auto mnt_host = mount.host_path.generic_string();
-            return host_norm == mnt_host || host_norm.starts_with(mnt_host + "/");
+            return IsPathInMount(host_norm, mnt_host);
         });
         return it == m_mnt_pairs.end() ? nullptr : &*it;
     }
@@ -116,17 +135,20 @@ public:
             guest_path = normalized;
         }
         std::scoped_lock lock{m_mutex};
-        const auto it = std::ranges::find_if(m_mnt_pairs, [&](const auto& mount) {
-            // When doing starts-with check, add a trailing slash to make sure we don't match
-            // against only part of the mount path.
-            return guest_path == mount.mount || guest_path.starts_with(mount.mount + "/");
-        });
+        const auto it = std::ranges::find_if(
+            m_mnt_pairs, [&](const auto& mount) { return IsPathInMount(guest_path, mount.mount); });
         return it == m_mnt_pairs.end() ? nullptr : &*it;
     }
 
 private:
+    static bool IsPathInMount(std::string_view path, std::string_view mount) {
+        return path.starts_with(mount) &&
+               (path.size() == mount.size() || path[mount.size()] == '/');
+    }
+
     std::vector<std::string> CollectChildMountSegments(std::string_view dir);
     std::vector<MntPair> m_mnt_pairs;
+    std::vector<std::filesystem::path> m_external_storage_paths;
     std::vector<std::filesystem::path> path_parts;
     tsl::robin_map<std::filesystem::path, std::filesystem::path> path_cache;
     std::mutex m_mutex;
@@ -143,9 +165,13 @@ enum class FileType {
 
 struct File {
     std::atomic_bool is_opened{};
+    bool is_pipe{false};
+    bool is_pipe_read{false};
+    bool is_shm{false};
     std::atomic<FileType> type{FileType::Regular};
     std::atomic<u32> ref_count{1};
     std::atomic<s32> m_flags{0};
+    s32 owner_pid{0};
     std::filesystem::path m_host_name;
     std::string m_guest_name;
     std::unique_ptr<IFile> handle;
@@ -209,6 +235,7 @@ public:
     File* GetFile(int d);
     File* GetSocket(int d);
     std::vector<int> GetSocketHandles();
+    std::vector<int> GetHandlesByPid(s32 pid);
     File* GetFile(const std::filesystem::path& host_name);
     int GetFileDescriptor(File* file);
 

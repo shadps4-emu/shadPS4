@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <thread>
 
+#include "core/libraries/kernel/file_system.h"
 #include "core/libraries/kernel/threads.h"
 #include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/kernel/time.h"
@@ -53,6 +54,22 @@ int PS4_SYSV_ABI posix_pthread_join(PthreadT pthread, void** thread_return) {
 
 void PS4_SYSV_ABI posix_pthread_exit(void*) {
     std::abort(); // no test exits a thread this way
+}
+
+thread_local Pthread* g_curthread = nullptr;
+
+bool IsCurrentProcessTerminating() noexcept {
+    return false;
+}
+
+void PthreadTestCancel() {}
+
+s32 PS4_SYSV_ABI posix_close(s32) {
+    return 0;
+}
+
+s32 PS4_SYSV_ABI posix_dup(s32) {
+    return -1;
 }
 
 } // namespace Libraries::Kernel

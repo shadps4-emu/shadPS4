@@ -94,15 +94,21 @@ TextureCache::TextureCache(const Vulkan::Instance& instance_, Vulkan::Scheduler&
 
 TextureCache::~TextureCache() = default;
 
-void TextureCache::ProcessDownloadImages() {
+void TextureCache::ProcessDownloadImages(bool writeback) {
     std::unique_lock lk{download_images_mutex};
-    if (download_images.empty()) {
+    if (download_images.empty() && (!writeback || writeback_images.empty())) {
         return;
     }
     for (const ImageId image_id : download_images) {
         DownloadImageMemory(image_id);
     }
     download_images.clear();
+    if (writeback) {
+        for (const ImageId image_id : writeback_images) {
+            DownloadImageMemory(image_id);
+        }
+        writeback_images.clear();
+    }
     scheduler.Finish();
     scheduler.PopPendingOperations();
 }
@@ -731,10 +737,12 @@ ImageView& TextureCache::FindTexture(ImageId image_id, const ImageDesc& desc) {
     Image& image = slot_images[image_id];
     if (desc.type == BindingType::Storage) {
         image.flags |= ImageFlagBits::GpuModified;
-        if (readback_linear_images && (!image.info.props.is_tiled || image.info.size.width <= 8) &&
-            image.info.guest_address != 0) {
+        if (image.info.guest_address != 0) {
+            const bool readback = readback_linear_images &&
+                                  (!image.info.props.is_tiled || image.info.size.width <= 8);
             std::unique_lock lk{download_images_mutex};
-            download_images.emplace(image_id);
+            // Storage images can be consumed by the CPU after a texture cache writeback.
+            (readback ? download_images : writeback_images).emplace(image_id);
         }
     }
     UpdateImage(image_id);
@@ -1276,9 +1284,8 @@ void TextureCache::DeleteImage(ImageId image_id) {
 
     {
         std::unique_lock lk{download_images_mutex};
-        if (download_images.contains(image_id)) {
-            download_images.erase(image_id);
-        }
+        download_images.erase(image_id);
+        writeback_images.erase(image_id);
     }
 
     // Reclaim image and any image views it references.

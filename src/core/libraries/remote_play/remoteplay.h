@@ -14,6 +14,9 @@ struct HleModuleDefinition;
 constexpr int ORBIS_REMOTEPLAY_CONNECTION_STATUS_DISCONNECT = 0;
 constexpr int ORBIS_REMOTEPLAY_CONNECTION_STATUS_CONNECT = 1;
 
+constexpr int ORBIS_REMOTEPLAY_ERROR_INVALID_ARGUMENT = 0x80fc0001;
+constexpr int ORBIS_REMOTEPLAY_ERROR_NO_EVENT = 0x80fc0104;
+
 namespace Libraries::Remoteplay {
 
 int PS4_SYSV_ABI sceRemoteplayApprove();
@@ -34,14 +37,14 @@ int PS4_SYSV_ABI sceRemoteplayGetRemoteplayStatus();
 int PS4_SYSV_ABI sceRemoteplayGetRpMode();
 int PS4_SYSV_ABI sceRemoteplayImeClose();
 int PS4_SYSV_ABI sceRemoteplayImeFilterResult();
-int PS4_SYSV_ABI sceRemoteplayImeGetEvent();
+int PS4_SYSV_ABI sceRemoteplayImeGetEvent(void* pEvent);
 int PS4_SYSV_ABI sceRemoteplayImeNotify();
 int PS4_SYSV_ABI sceRemoteplayImeNotifyEventResult();
 int PS4_SYSV_ABI sceRemoteplayImeOpen();
 int PS4_SYSV_ABI sceRemoteplayImeSetCaret();
 int PS4_SYSV_ABI sceRemoteplayImeSetText();
 int PS4_SYSV_ABI sceRemoteplayInitialize();
-int PS4_SYSV_ABI sceRemoteplayIsRemoteOskReady();
+int PS4_SYSV_ABI sceRemoteplayIsRemoteOskReady(bool* isReady);
 int PS4_SYSV_ABI sceRemoteplayIsRemotePlaying();
 int PS4_SYSV_ABI sceRemoteplayNotifyMbusDeviceRegistComplete();
 int PS4_SYSV_ABI sceRemoteplayNotifyNpPushWakeup();

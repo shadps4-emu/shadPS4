@@ -8,6 +8,7 @@
 #include <cctype>
 #include <chrono>
 #include <climits>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -18,13 +19,19 @@
 #include <source_location>
 #include <span>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 #include <fmt/format.h>
 
 #include "common/logging/log.h"
+#include "core/kernel/dynlib.h"
 #include "core/libraries/error_codes.h"
+#include "core/libraries/kernel/file_system.h"
+#include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
+#include "core/libraries/kernel/process.h"
 #include "core/libraries/kernel/threads.h"
 #include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/kernel/time.h"
@@ -58,15 +65,17 @@ using Host::Error;
 thread_local s32 g_net_errno = 0;
 
 constexpr s32 FirstPoolId = 3000;
-constexpr size_t MaxPools = 31;
+constexpr size_t MaxPoolsPerProc = 31;
+constexpr size_t MaxTotalPools = 128;
 constexpr s32 MinPoolSize = 4 * 1024;
 struct Pool {
     bool in_use = false;
     s32 size = 0;
     s32 users = 0; // ENOTEMPTY on destroy
+    s32 owner_pid = 0;
 };
 std::mutex g_pools_mutex;
-std::array<Pool, MaxPools> g_pools{};
+std::array<Pool, MaxTotalPools> g_pools{};
 std::unordered_map<OrbisNetId, s32> g_resolver_pools; // resolver id -> memory id
 
 // Caller holds g_pools_mutex.
@@ -95,6 +104,12 @@ bool IsEpoll(OrbisNetId id) {
 }
 
 std::atomic<void (*)(int)> g_kernel_errno_hook{nullptr};
+
+void AbortIfTerminating() {
+    if (Kernel::IsCurrentProcessTerminating() && Kernel::g_curthread != nullptr) {
+        Kernel::PthreadTestCancel();
+    }
+}
 
 s32 SetErrno(int orbis_errno, const std::source_location where = std::source_location::current()) {
     g_net_errno = orbis_errno;
@@ -173,9 +188,14 @@ u8 KindBit(const Core::Net::SocketInfo& info) {
     }
 }
 
+constexpr s32 BsdNoSigPipe = 0x0800;
 constexpr s32 BsdSndTimeo = 0x1005;
 constexpr s32 BsdRcvTimeo = 0x1006;
 constexpr s32 IpDontFrag = ORBIS_NET_IP_DONTFRAG;
+// Orbis SOL_SOCKET options observed in libSceWebKit2.sprx (0x4070aa, 0x4070ce) and
+// libSceNet.sprx (0x153aa).
+constexpr s32 OrbisSolSocketOpt04000000 = 0x4000000;
+constexpr s32 OrbisSolSocketOpt08000000 = 0x8000000;
 constexpr s32 MaxSocketBuffer = 512 * 1024;
 
 struct OptionRule {
@@ -201,6 +221,7 @@ constexpr OptionRule OptionRules[] = {
     {ORBIS_NET_SOL_SOCKET,  ORBIS_NET_SO_LINGER,            true,  true,  Streams,             false, false, false},
     {ORBIS_NET_SOL_SOCKET,  ORBIS_NET_SO_NAME,              false, true,  AllKinds,            false, false, false},
     {ORBIS_NET_SOL_SOCKET,  ORBIS_NET_SO_NBIO,              true,  true,  AllKinds,            false, false, false},
+    {ORBIS_NET_SOL_SOCKET,  BsdNoSigPipe,                   true,  true,  AllKinds,            false, true,  false},
     {ORBIS_NET_SOL_SOCKET,  ORBIS_NET_SO_ONESBCAST,         true,  true,  AllKinds,            false, true,  false},
     {ORBIS_NET_SOL_SOCKET,  ORBIS_NET_SO_POLICY,            true,  true,  AllKinds,            false, false, false},
     {ORBIS_NET_SOL_SOCKET,  ORBIS_NET_SO_PRIORITY,          true,  true,  AllKinds,            false, false, false},
@@ -215,6 +236,8 @@ constexpr OptionRule OptionRules[] = {
     {ORBIS_NET_SOL_SOCKET,  ORBIS_NET_SO_TYPE,              true,  false, AllKinds,            false, false, false},
     {ORBIS_NET_SOL_SOCKET,  ORBIS_NET_SO_USECRYPTO,         true,  true,  KindUdpP2P | KindTcpP2P, false, false, false},
     {ORBIS_NET_SOL_SOCKET,  ORBIS_NET_SO_USESIGNATURE,      true,  true,  KindUdpP2P | KindTcpP2P, false, false, false},
+    {ORBIS_NET_SOL_SOCKET,  OrbisSolSocketOpt04000000,      true,  true,  AllKinds,            false, true,  false},
+    {ORBIS_NET_SOL_SOCKET,  OrbisSolSocketOpt08000000,      true,  true,  AllKinds,            false, true,  false},
     {ORBIS_NET_IPPROTO_IP,  ORBIS_NET_IP_ADD_MEMBERSHIP,    false, true,  KindUdp | KindRaw,  false, false, false},
     {ORBIS_NET_IPPROTO_IP,  ORBIS_NET_IP_DROP_MEMBERSHIP,   false, true,  KindUdp | KindRaw,  false, false, false},
     {ORBIS_NET_IPPROTO_IP,  IpDontFrag,                    true,  true,  Datagrams | KindRaw, false, true, false},
@@ -559,7 +582,9 @@ static OrbisNetId sceNetAcceptImpl(OrbisNetId s, OrbisNetSockaddr* addr, u32* pa
 }
 
 OrbisNetId PS4_SYSV_ABI sceNetAccept(OrbisNetId s, OrbisNetSockaddr* addr, u32* paddrlen) {
+    AbortIfTerminating();
     const OrbisNetId r = sceNetAcceptImpl(s, addr, paddrlen);
+    AbortIfTerminating();
     if (r >= 0) {
         LOG_DEBUG(Lib_Net, "s = {} -> new socket {}{}", s, r,
                   addr != nullptr && paddrlen != nullptr
@@ -630,6 +655,9 @@ s32 PS4_SYSV_ABI sceNetBind(OrbisNetId s, const OrbisNetSockaddr* addr, u32 addr
     if (const auto r = Core::Net::SocketGetInfo(s, &info); r.error != Error::Ok) {
         return Return(r);
     }
+    const auto* proc = Core::TryCurProc();
+    const bool allow_reserved_port =
+        proc != nullptr && proc->process_type == Kernel::ORBIS_KERNEL_PROCESS_TYPE_SYSTEM;
     if (info.p2p) {
         const P2PKind kind = KindOf(info);
         P2P::Endpoint udp;
@@ -644,7 +672,7 @@ s32 PS4_SYSV_ABI sceNetBind(OrbisNetId s, const OrbisNetSockaddr* addr, u32 addr
         // P2P sockets share the transport, so no UDP port is bound here.
         const bool reserved =
             kind == P2PKind::Stream ? IsReservedPort(port) : IsReservedP2PVport(port);
-        if (port != 0 && reserved) {
+        if (port != 0 && reserved && !allow_reserved_port) {
             return SetErrno(ReservedPortErrno);
         }
         const auto r = Core::Net::P2PSocketBind(s, port);
@@ -666,7 +694,7 @@ s32 PS4_SYSV_ABI sceNetBind(OrbisNetId s, const OrbisNetSockaddr* addr, u32 addr
     } else if (host.ss_family == AF_INET6) {
         port = ntohs(reinterpret_cast<const sockaddr_in6*>(&host)->sin6_port);
     }
-    if (port != 0 && IsReservedPort(port)) {
+    if (port != 0 && IsReservedPort(port) && !allow_reserved_port) {
         return SetErrno(ReservedPortErrno);
     }
     const auto r = Core::Net::SocketBind(s, reinterpret_cast<sockaddr*>(&host), host_len);
@@ -771,8 +799,16 @@ s32 PS4_SYSV_ABI sceNetConfigDownInterface() {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceNetConfigEtherGetLinkMode() {
-    LOG_ERROR(Lib_Net, "(STUBBED) called");
+s32 PS4_SYSV_ABI sceNetConfigEtherGetLinkMode(u32 index, u32* mode) {
+    const std::string_view interface_name = sceNetGetIfName(index);
+    if (interface_name.empty() || mode == nullptr) {
+        return ORBIS_NET_CONFIG_ERROR_EFAULT;
+    }
+
+    const auto hooks = GetSystemHooks();
+    const bool connected = interface_name == "eth0" && hooks.is_online && hooks.is_online();
+    constexpr u32 EtherLinkUp = 1;
+    *mode = connected ? EtherLinkUp : 0;
     return ORBIS_OK;
 }
 
@@ -1017,6 +1053,7 @@ s32 PS4_SYSV_ABI sceNetConfigWlanSetDeviceConfig() {
 }
 
 s32 PS4_SYSV_ABI sceNetConnect(OrbisNetId s, const OrbisNetSockaddr* addr, u32 addrlen) {
+    AbortIfTerminating();
     LOG_DEBUG(Lib_Net, "s = {}, addr = {}", s, FormatSockaddr(addr, addrlen));
     Core::Net::SocketInfo info{};
     if (const auto r = Core::Net::SocketGetInfo(s, &info); r.error != Error::Ok) {
@@ -1256,7 +1293,9 @@ static s32 sceNetEpollWaitImpl(OrbisNetId eid, OrbisNetEpollEvent* events, s32 m
 
 s32 PS4_SYSV_ABI sceNetEpollWait(OrbisNetId eid, OrbisNetEpollEvent* events, s32 maxevents,
                                  s32 timeout_us) {
+    AbortIfTerminating();
     const s32 r = sceNetEpollWaitImpl(eid, events, maxevents, timeout_us);
+    AbortIfTerminating();
     if (r > 0) {
         LOG_TRACE(Lib_Net, "eid = {}, timeout = {} us -> {} (first: id {} {})", eid, timeout_us, r,
                   events[0].ident, EpollEventsName(events[0].events));
@@ -1308,13 +1347,60 @@ s32 PS4_SYSV_ABI sceNetEtherStrton(const char* str, OrbisNetEtherAddr* n) {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceNetEventCallbackCreate() {
-    LOG_ERROR(Lib_Net, "(STUBBED) called");
+namespace {
+struct NetEventCallback {
+    std::thread::id owner;
+    s32 id;
+    void* cb;
+    void* arg;
+};
+
+std::mutex g_net_event_cb_mutex;
+std::condition_variable g_net_event_cb_cv;
+std::vector<NetEventCallback> g_net_event_cbs;
+} // namespace
+
+s32 PS4_SYSV_ABI sceNetEventCallbackCreate(s32 id, void* cb, void* arg, u32 flags) {
+    if (cb == nullptr || flags != 0) {
+        return SetErrno(ORBIS_NET_EINVAL);
+    }
+    const auto self = std::this_thread::get_id();
+    std::scoped_lock lock{g_net_event_cb_mutex};
+    s32 same_id_count = 0;
+    for (const auto& e : g_net_event_cbs) {
+        if (e.id != id) {
+            continue;
+        }
+        if (e.owner == self || same_id_count >= 3) {
+            return SetErrno(ORBIS_NET_EEXIST);
+        }
+        ++same_id_count;
+    }
+    g_net_event_cbs.push_back(NetEventCallback{
+        .owner = self,
+        .id = id,
+        .cb = cb,
+        .arg = arg,
+    });
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceNetEventCallbackDestroy() {
-    LOG_ERROR(Lib_Net, "(STUBBED) called");
+s32 PS4_SYSV_ABI sceNetEventCallbackDestroy(s32 id, u32 flags) {
+    if (flags != 0) {
+        return SetErrno(ORBIS_NET_EINVAL);
+    }
+    const auto self = std::this_thread::get_id();
+    {
+        std::scoped_lock lock{g_net_event_cb_mutex};
+        const auto it = std::find_if(
+            g_net_event_cbs.begin(), g_net_event_cbs.end(),
+            [id, self](const NetEventCallback& e) { return e.id == id && e.owner == self; });
+        if (it == g_net_event_cbs.end()) {
+            return SetErrno(ORBIS_NET_EINVAL);
+        }
+        g_net_event_cbs.erase(it);
+    }
+    g_net_event_cb_cv.notify_all();
     return ORBIS_OK;
 }
 
@@ -1323,8 +1409,40 @@ s32 PS4_SYSV_ABI sceNetEventCallbackGetError() {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceNetEventCallbackWaitCB() {
-    LOG_ERROR(Lib_Net, "(STUBBED) called");
+s32 PS4_SYSV_ABI sceNetEventCallbackWaitCB(s32 timeout_us, void* arg, u32 flags) {
+    if (flags != 0 || timeout_us < 0) {
+        return SetErrno(ORBIS_NET_EINVAL);
+    }
+    const auto self = std::this_thread::get_id();
+    const auto has_cb = [self]() {
+        return std::any_of(g_net_event_cbs.begin(), g_net_event_cbs.end(),
+                           [self](const NetEventCallback& e) { return e.owner == self; });
+    };
+
+    std::unique_lock lock{g_net_event_cb_mutex};
+    if (!has_cb()) {
+        return SetErrno(ORBIS_NET_ENOENT);
+    }
+    if (timeout_us == 0) {
+        return ORBIS_OK;
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(timeout_us);
+    constexpr auto kExitPollSlice = std::chrono::milliseconds(50);
+    while (true) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline || !has_cb()) {
+            break;
+        }
+        if (const auto* proc = Core::TryCurProc(); proc && proc->exited) {
+            break;
+        }
+        const auto remaining = deadline - now;
+        const auto slice = remaining < kExitPollSlice
+                               ? remaining
+                               : std::chrono::steady_clock::duration(kExitPollSlice);
+        g_net_event_cb_cv.wait_for(lock, slice, [&]() { return !has_cb(); });
+    }
     return ORBIS_OK;
 }
 
@@ -1359,11 +1477,9 @@ s32 PS4_SYSV_ABI sceNetGetDnsInfo(u32* info, s32 flags) {
         servers = g_dns_override;
     }
     if (servers[0] == 0) {
-        // What sceNetCtlGetInfo reports, while online.
         const auto hooks = GetSystemHooks();
-        if (!hooks.is_online || hooks.is_online()) {
-            const u32 cloudflare = ToBigEndian(0x01010101u);
-            servers = {cloudflare, cloudflare};
+        if (hooks.dns_servers && (!hooks.is_online || hooks.is_online())) {
+            servers = hooks.dns_servers();
         }
     }
     info[0] = servers[0];
@@ -1931,10 +2047,18 @@ s32 PS4_SYSV_ABI sceNetPoolCreate(const char* name, s32 size, s32 flags) {
     if (flags != 0 || size < MinPoolSize) {
         return ORBIS_NET_ERROR_EINVAL;
     }
+    const auto* cur_proc = Core::TryCurProc();
+    const s32 owner_pid = cur_proc ? cur_proc->pid : 0;
     std::scoped_lock lock{g_pools_mutex};
+    const size_t proc_pools = std::ranges::count_if(g_pools, [owner_pid](const Pool& pool) {
+        return pool.in_use && pool.owner_pid == owner_pid;
+    });
+    if (proc_pools >= MaxPoolsPerProc) {
+        return ORBIS_NET_ERROR_ENFILE;
+    }
     for (size_t i = 0; i < g_pools.size(); ++i) {
         if (!g_pools[i].in_use) {
-            g_pools[i] = {true, size, 0};
+            g_pools[i] = {true, size, 0, owner_pid};
             return FirstPoolId + static_cast<s32>(i);
         }
     }
@@ -1970,7 +2094,7 @@ s32 PS4_SYSV_ABI sceNetRecv(OrbisNetId s, void* buf, u64 len, s32 flags) {
 }
 
 static s32 sceNetRecvfromImpl(OrbisNetId s, void* buf, u64 len, s32 flags, OrbisNetSockaddr* addr,
-                              u32* paddrlen) {
+                              u32* paddrlen, std::vector<s32>* recv_fds = nullptr) {
     const auto msg = ToHostMsgFlags(flags);
     if (msg.peeklen && buf == nullptr) {
         // MSG_PEEKLEN with no buffer: peek into our own and return the size waiting.
@@ -2007,7 +2131,7 @@ static s32 sceNetRecvfromImpl(OrbisNetId s, void* buf, u64 len, s32 flags, Orbis
     socklen_t host_len = sizeof(host);
     const auto r = Core::Net::SocketRecvFrom(
         s, buf, static_cast<size_t>(len), msg.host, msg.dontwait,
-        addr ? reinterpret_cast<sockaddr*>(&host) : nullptr, addr ? &host_len : nullptr);
+        addr ? reinterpret_cast<sockaddr*>(&host) : nullptr, addr ? &host_len : nullptr, recv_fds);
     if (r.error == Error::Ok && addr != nullptr) {
         ToOrbisSockaddr(reinterpret_cast<sockaddr*>(&host), host_len, addr, paddrlen);
     }
@@ -2016,7 +2140,9 @@ static s32 sceNetRecvfromImpl(OrbisNetId s, void* buf, u64 len, s32 flags, Orbis
 
 s32 PS4_SYSV_ABI sceNetRecvfrom(OrbisNetId s, void* buf, u64 len, s32 flags, OrbisNetSockaddr* addr,
                                 u32* paddrlen) {
+    AbortIfTerminating();
     const s32 r = sceNetRecvfromImpl(s, buf, len, flags, addr, paddrlen);
+    AbortIfTerminating();
     if (r > 0) {
         CountTraffic(s, false, r);
         if (addr != nullptr && paddrlen != nullptr) {
@@ -2031,6 +2157,11 @@ s32 PS4_SYSV_ABI sceNetRecvfrom(OrbisNetId s, void* buf, u64 len, s32 flags, Orb
     return r;
 }
 
+constexpr u32 OrbisCmsgAlign(u32 len) {
+    return (len + 7u) & ~7u;
+}
+constexpr u32 OrbisCmsgHeaderSpace = OrbisCmsgAlign(sizeof(OrbisNetCmsghdr));
+
 static s32 sceNetRecvmsgImpl(OrbisNetId s, OrbisNetMsghdr* msg, s32 flags) {
     if (msg == nullptr) {
         return SetErrno(ORBIS_NET_EFAULT);
@@ -2043,9 +2174,11 @@ static s32 sceNetRecvmsgImpl(OrbisNetId s, OrbisNetMsghdr* msg, s32 flags) {
         return SetErrno(e);
     }
     u32 namelen = msg->msg_name != nullptr ? msg->msg_namelen : 0;
-    const s32 r = sceNetRecvfrom(s, buffer.data(), buffer.size(), flags,
-                                 static_cast<OrbisNetSockaddr*>(msg->msg_name),
-                                 msg->msg_name != nullptr ? &namelen : nullptr);
+    const u32 control_cap = msg->msg_control != nullptr ? msg->msg_controllen : 0;
+    std::vector<s32> recv_fds;
+    const s32 r = sceNetRecvfromImpl(s, buffer.data(), buffer.size(), flags,
+                                     static_cast<OrbisNetSockaddr*>(msg->msg_name),
+                                     msg->msg_name != nullptr ? &namelen : nullptr, &recv_fds);
     if (r < 0) {
         return r;
     }
@@ -2057,11 +2190,38 @@ static s32 sceNetRecvmsgImpl(OrbisNetId s, OrbisNetMsghdr* msg, s32 flags) {
         offset += chunk;
     }
     msg->msg_namelen = namelen;
+    msg->msg_flags = 0;
+    if (msg->msg_control != nullptr) {
+        msg->msg_controllen = 0;
+    }
+    if (!recv_fds.empty()) {
+        const u32 data_len = static_cast<u32>(recv_fds.size() * sizeof(s32));
+        const u32 cmsg_len = OrbisCmsgHeaderSpace + data_len;
+        const u32 cmsg_space = OrbisCmsgHeaderSpace + OrbisCmsgAlign(data_len);
+        if (msg->msg_control != nullptr && control_cap >= cmsg_len) {
+            const u32 out_len = std::min(control_cap, cmsg_space);
+            auto* dst = static_cast<u8*>(msg->msg_control);
+            std::memset(dst, 0, out_len);
+            const OrbisNetCmsghdr hdr{cmsg_len, ORBIS_NET_SOL_SOCKET, ORBIS_NET_SCM_RIGHTS};
+            std::memcpy(dst, &hdr, sizeof(hdr));
+            std::memcpy(dst + OrbisCmsgHeaderSpace, recv_fds.data(), data_len);
+            msg->msg_controllen = out_len;
+        } else {
+            if (msg->msg_control != nullptr) {
+                msg->msg_flags |= ORBIS_NET_MSG_CTRUNC;
+            }
+            for (const s32 fd : recv_fds) {
+                Kernel::posix_close(fd);
+            }
+        }
+    }
     return r;
 }
 
 s32 PS4_SYSV_ABI sceNetRecvmsg(OrbisNetId s, OrbisNetMsghdr* msg, s32 flags) {
+    AbortIfTerminating();
     const s32 r = sceNetRecvmsgImpl(s, msg, flags);
+    AbortIfTerminating();
     if (r > 0) {
         CountTraffic(s, false, r);
     }
@@ -2220,16 +2380,66 @@ s32 PS4_SYSV_ABI sceNetSend(OrbisNetId s, const void* buf, u64 len, s32 flags) {
     return sceNetSendto(s, buf, len, flags, nullptr, 0);
 }
 
+static s32 sceNetSendtoImpl(OrbisNetId s, const void* buf, u64 len, s32 flags,
+                            const OrbisNetSockaddr* addr, u32 addrlen,
+                            std::span<const s32> send_fds = {});
+
 static s32 sceNetSendmsgImpl(OrbisNetId s, const OrbisNetMsghdr* msg, s32 flags) {
     if (msg == nullptr) {
         return SetErrno(ORBIS_NET_EFAULT);
     }
+    std::vector<s32> dup_fds;
+    const auto close_dups = [&]() {
+        for (const s32 fd : dup_fds) {
+            Kernel::posix_close(fd);
+        }
+        dup_fds.clear();
+    };
     if (msg->msg_control != nullptr && msg->msg_controllen != 0) {
-        LOG_WARNING(Lib_Net, "ancillary data ignored ({} bytes)", msg->msg_controllen);
+        if (msg->msg_controllen < sizeof(OrbisNetCmsghdr)) {
+            return SetErrno(ORBIS_NET_EINVAL);
+        }
+        const auto* base = static_cast<const u8*>(msg->msg_control);
+        u32 offset = 0;
+        while (offset + sizeof(OrbisNetCmsghdr) <= msg->msg_controllen) {
+            OrbisNetCmsghdr hdr{};
+            std::memcpy(&hdr, base + offset, sizeof(hdr));
+            if (hdr.cmsg_len < sizeof(OrbisNetCmsghdr) ||
+                hdr.cmsg_len > msg->msg_controllen - offset) {
+                close_dups();
+                return SetErrno(ORBIS_NET_EINVAL);
+            }
+            if (hdr.cmsg_level == ORBIS_NET_SOL_SOCKET && hdr.cmsg_type == ORBIS_NET_SCM_RIGHTS) {
+                if (hdr.cmsg_len >= OrbisCmsgHeaderSpace) {
+                    const u32 data_len = hdr.cmsg_len - OrbisCmsgHeaderSpace;
+                    const u32 count = data_len / sizeof(s32);
+                    for (u32 i = 0; i < count; ++i) {
+                        s32 src_fd = -1;
+                        std::memcpy(&src_fd, base + offset + OrbisCmsgHeaderSpace + i * sizeof(s32),
+                                    sizeof(src_fd));
+                        const s32 dup_fd = Kernel::posix_dup(src_fd);
+                        if (dup_fd < 0) {
+                            close_dups();
+                            return SetErrno(ORBIS_NET_EBADF);
+                        }
+                        dup_fds.push_back(dup_fd);
+                    }
+                }
+            } else {
+                LOG_WARNING(Lib_Net, "ancillary data ignored (level={:#x}, type={:#x}, len={})",
+                            hdr.cmsg_level, hdr.cmsg_type, hdr.cmsg_len);
+            }
+            const u32 step = OrbisCmsgAlign(hdr.cmsg_len);
+            if (step == 0 || step > msg->msg_controllen - offset) {
+                break;
+            }
+            offset += step;
+        }
     }
     // Gather into one buffer so a datagram goes out whole.
     std::vector<u8> buffer;
     if (const int e = GatherSize(*msg, &buffer); e != 0) {
+        close_dups();
         return SetErrno(e);
     }
     size_t offset = 0;
@@ -2237,12 +2447,19 @@ static s32 sceNetSendmsgImpl(OrbisNetId s, const OrbisNetMsghdr* msg, s32 flags)
         std::memcpy(buffer.data() + offset, msg->msg_iov[i].iov_base, msg->msg_iov[i].iov_len);
         offset += msg->msg_iov[i].iov_len;
     }
-    return sceNetSendto(s, buffer.data(), buffer.size(), flags,
-                        static_cast<const OrbisNetSockaddr*>(msg->msg_name), msg->msg_namelen);
+    const s32 r = sceNetSendtoImpl(s, buffer.data(), buffer.size(), flags,
+                                   static_cast<const OrbisNetSockaddr*>(msg->msg_name),
+                                   msg->msg_namelen, dup_fds);
+    if (r <= 0) {
+        close_dups();
+    }
+    return r;
 }
 
 s32 PS4_SYSV_ABI sceNetSendmsg(OrbisNetId s, const OrbisNetMsghdr* msg, s32 flags) {
+    AbortIfTerminating();
     const s32 r = sceNetSendmsgImpl(s, msg, flags);
+    AbortIfTerminating();
     if (r > 0) {
         CountTraffic(s, true, r);
     }
@@ -2252,7 +2469,8 @@ s32 PS4_SYSV_ABI sceNetSendmsg(OrbisNetId s, const OrbisNetMsghdr* msg, s32 flag
 }
 
 static s32 sceNetSendtoImpl(OrbisNetId s, const void* buf, u64 len, s32 flags,
-                            const OrbisNetSockaddr* addr, u32 addrlen) {
+                            const OrbisNetSockaddr* addr, u32 addrlen,
+                            std::span<const s32> send_fds) {
     if (buf == nullptr && len != 0) {
         return SetErrno(ORBIS_NET_EFAULT);
     }
@@ -2309,12 +2527,14 @@ static s32 sceNetSendtoImpl(OrbisNetId s, const void* buf, u64 len, s32 flags,
     }
     return Return(Core::Net::SocketSendTo(s, buf, static_cast<size_t>(len), msg.host, msg.dontwait,
                                           addr ? reinterpret_cast<sockaddr*>(&host) : nullptr,
-                                          host_len));
+                                          host_len, send_fds));
 }
 
 s32 PS4_SYSV_ABI sceNetSendto(OrbisNetId s, const void* buf, u64 len, s32 flags,
                               const OrbisNetSockaddr* addr, u32 addrlen) {
+    AbortIfTerminating();
     const s32 r = sceNetSendtoImpl(s, buf, len, flags, addr, addrlen);
+    AbortIfTerminating();
     if (r > 0) {
         CountTraffic(s, true, r);
         NoteP2PPeer(s, true, addr, addrlen);

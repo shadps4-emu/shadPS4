@@ -95,9 +95,11 @@ int PS4_SYSV_ABI sceRemoteplayImeFilterResult() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceRemoteplayImeGetEvent() {
-    LOG_ERROR(Lib_Remoteplay, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceRemoteplayImeGetEvent(void* pEvent) {
+    if (!pEvent) {
+        return ORBIS_REMOTEPLAY_ERROR_INVALID_ARGUMENT;
+    }
+    return ORBIS_REMOTEPLAY_ERROR_NO_EVENT;
 }
 
 int PS4_SYSV_ABI sceRemoteplayImeNotify() {
@@ -130,8 +132,11 @@ int PS4_SYSV_ABI sceRemoteplayInitialize() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceRemoteplayIsRemoteOskReady() {
-    LOG_ERROR(Lib_Remoteplay, "(STUBBED) called");
+int PS4_SYSV_ABI sceRemoteplayIsRemoteOskReady(bool* isReady) {
+    if (!isReady) {
+        return ORBIS_REMOTEPLAY_ERROR_INVALID_ARGUMENT;
+    }
+    *isReady = false;
     return ORBIS_OK;
 }
 
