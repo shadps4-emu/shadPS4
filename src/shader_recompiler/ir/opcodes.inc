@@ -24,8 +24,8 @@ OPCODE(DeviceMemoryBarrier,                                 Void,               
 OPCODE(SubgroupBarrier,                                     Void,                                                                                           )
 
 // Geometry shader specific
-OPCODE(EmitVertex,                                          Void,                                                                                           )
-OPCODE(EmitPrimitive,                                       Void,                                                                                           )
+OPCODE(EmitVertex,                                          Void,           U32,                                                                            )
+OPCODE(EmitPrimitive,                                       Void,           U32,                                                                            )
 
 // Shared memory operations
 OPCODE(LoadSharedU16,                                       U16,            U32,                                                                            )

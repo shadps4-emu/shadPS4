@@ -7,8 +7,10 @@
 #include "common/sx_lock.h"
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/page_manager.h"
+#include "video_core/renderer_vulkan/vk_occlusion.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
+#include "video_core/renderer_vulkan/vk_streamout.h"
 #include "video_core/texture_cache/texture_cache.h"
 
 namespace AmdGpu {
@@ -80,6 +82,17 @@ public:
     void RegisterMemory(VAddr addr, u64 size);
     void UnmapMemory(VAddr addr, u64 size);
 
+    bool OcclusionDump(VAddr address, u32 num_dbs = 8, u32 stride = 16) {
+        return occlusion.Dump(address, num_dbs, stride);
+    }
+    void UpdateStreamoutBuffer(u32 buf_idx, AmdGpu::SourceSelect source_select, u32 data_type,
+                               u32 buffer_offset, VAddr src_addr, bool update_memory,
+                               VAddr dst_addr) {
+        streamout.UpdateBufferOffset(buf_idx, source_select, data_type, buffer_offset, src_addr,
+                                     update_memory, dst_addr);
+    }
+    void StreamoutDump(VAddr address, u32 stream = 0);
+
     u64 Flush();
     void Finish();
     void OnSubmit();
@@ -129,6 +142,8 @@ private:
 
     void BindVertexBuffers(const GraphicsPipeline* pipeline);
     void BindIndexBuffer(u32 index_offset = 0, bool is_indirect = false);
+    bool PrepareStreamout(const GraphicsPipeline* pipeline,
+                          std::array<StreamoutBinding, 4>& bindings);
 
     void ResetBindings(bool is_compute);
 
@@ -152,6 +167,8 @@ private:
     boost::icl::interval_set<VAddr> mapped_ranges;
     Common::SxLock mapped_ranges_mutex;
     PipelineCache pipeline_cache;
+    OcclusionCounter occlusion;
+    StreamoutController streamout;
     const bool host_markers_enabled;
     const bool guest_markers_enabled;
     const u32 submit_draw_interval;

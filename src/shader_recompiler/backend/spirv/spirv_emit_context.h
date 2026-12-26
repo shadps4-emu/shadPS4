@@ -417,9 +417,12 @@ public:
         bool is_integer{};
         bool is_loaded{};
         bool is_array{};
+        bool is_split{};
+        std::array<Id, 4> component_ids{};
     };
     Id input_attr_array;
     Id output_attr_array;
+    std::array<Id, 4> pos_xfb_outputs{};
     std::array<SpirvAttribute, IR::NumParams> input_params{};
     std::array<SpirvAttribute, IR::NumParams> output_params{};
     std::array<SpirvAttribute, IR::NumRenderTargets> frag_outputs{};

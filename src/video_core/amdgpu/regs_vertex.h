@@ -228,13 +228,37 @@ union StreamOutConfig {
         u32 : 19;
         u32 use_rast_stream_mask : 1;
     };
+
+    [[nodiscard]] bool IsEnabled() const noexcept {
+        return (raw & 0xFu) != 0;
+    }
 };
 
-struct StreamOutBufferConfig {
-    u32 stream_0_buf_en : 4;
-    u32 stream_1_buf_en : 4;
-    u32 stream_2_buf_en : 4;
-    u32 stream_3_buf_en : 4;
+union StreamOutBufferConfig {
+    u32 raw;
+    struct {
+        u32 stream_0_buf_en : 4;
+        u32 stream_1_buf_en : 4;
+        u32 stream_2_buf_en : 4;
+        u32 stream_3_buf_en : 4;
+    };
+
+    [[nodiscard]] u32 EnabledBuffers(StreamOutConfig cfg) const noexcept {
+        u32 mask = 0;
+        for (u32 s = 0; s < 4u; ++s) {
+            if ((cfg.raw & (1u << s)) != 0) {
+                mask |= (raw >> (s * 4u)) & 0xFu;
+            }
+        }
+        return mask;
+    }
+};
+
+struct StreamOutBuffer {
+    u32 size;
+    u32 vtx_stride;
+    u32 pad;
+    u32 offset;
 };
 
 struct LsHsConfig {
