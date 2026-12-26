@@ -19,4 +19,6 @@ struct RtcImports {
     Symbol<&Rtc::sceRtcGetCurrentTick, "18B2NS1y9UU"> sceRtcGetCurrentTick;
 };
 
+const LibkernelImports* Libkernel();
+
 } // namespace Libraries::Ime

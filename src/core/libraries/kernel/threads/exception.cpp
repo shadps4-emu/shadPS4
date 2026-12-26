@@ -669,6 +669,10 @@ void RegisterException(HleModuleDefinition& module) {
     lib.Export<&posix_sigpending>("hpoDTzy9Yy0");
     lib.Export<&posix_raise>("0t0-MxQNwK4");
 
+    auto& lib_exception = module.AddLibrary("libkernel_exception", 1, "libkernel");
+    lib_exception.Export<&sceKernelInstallExceptionHandler>("WkwEd3N7w0Y");
+    lib_exception.Export<&sceKernelRemoveExceptionHandler>("Qhv5ARAoOEc");
+
     auto& lib_unity = module.AddLibrary("libkernel_unity", 1, "libkernel");
     lib_unity.Export<&sceKernelRaiseException>("il03nluKfMk");
     lib_unity.Export<&sceKernelInstallExceptionHandler>("WkwEd3N7w0Y");
