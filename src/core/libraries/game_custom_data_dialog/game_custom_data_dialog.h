@@ -10,8 +10,8 @@
 #include "core/libraries/system/commondialog.h"
 #include "core/libraries/system/userservice.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::GameCustomDataDialog {
@@ -208,6 +208,6 @@ Libraries::CommonDialog::Status PS4_SYSV_ABI sceGameCustomDataDialogGetStatus();
 s32 PS4_SYSV_ABI sceGameCustomDataDialogGetResult(OrbisGameCustomDataDialogResult* result);
 s32 PS4_SYSV_ABI sceGameCustomDataDialogGetResultA(OrbisGameCustomDataDialogResultA* result);
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 
 } // namespace Libraries::GameCustomDataDialog

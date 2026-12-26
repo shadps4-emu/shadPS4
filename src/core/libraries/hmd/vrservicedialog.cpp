@@ -43,21 +43,15 @@ s32 PS4_SYSV_ABI sceVrServiceDialogUpdateStatus() {
     return 3; // finished
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("hBH2ABP7IeY", "libSceVrServiceDialog", 1, "libSceVrServiceDialog",
-                 sceVrServiceDialogClose);
-    LIB_FUNCTION("cYnBkgm8I0c", "libSceVrServiceDialog", 1, "libSceVrServiceDialog",
-                 sceVrServiceDialogGetResult);
-    LIB_FUNCTION("kUavKmsczkY", "libSceVrServiceDialog", 1, "libSceVrServiceDialog",
-                 sceVrServiceDialogGetStatus);
-    LIB_FUNCTION("hYFXG8FWThI", "libSceVrServiceDialog", 1, "libSceVrServiceDialog",
-                 sceVrServiceDialogInitialize);
-    LIB_FUNCTION("60-cjn5Dn0Q", "libSceVrServiceDialog", 1, "libSceVrServiceDialog",
-                 sceVrServiceDialogOpen);
-    LIB_FUNCTION("M4xKWUytNMo", "libSceVrServiceDialog", 1, "libSceVrServiceDialog",
-                 sceVrServiceDialogTerminate);
-    LIB_FUNCTION("RmRtBJpoHlA", "libSceVrServiceDialog", 1, "libSceVrServiceDialog",
-                 sceVrServiceDialogUpdateStatus);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceVrServiceDialog", 1, "libSceVrServiceDialog");
+    lib.Export<&sceVrServiceDialogClose>("hBH2ABP7IeY");
+    lib.Export<&sceVrServiceDialogGetResult>("cYnBkgm8I0c");
+    lib.Export<&sceVrServiceDialogGetStatus>("kUavKmsczkY");
+    lib.Export<&sceVrServiceDialogInitialize>("hYFXG8FWThI");
+    lib.Export<&sceVrServiceDialogOpen>("60-cjn5Dn0Q");
+    lib.Export<&sceVrServiceDialogTerminate>("M4xKWUytNMo");
+    lib.Export<&sceVrServiceDialogUpdateStatus>("RmRtBJpoHlA");
 };
 
 } // namespace Libraries::VrServiceDialog

@@ -6,8 +6,8 @@
 #include "common/types.h"
 #include "core/libraries/system/commondialog.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::PlayGo::Dialog {
@@ -34,5 +34,5 @@ CommonDialog::Error PS4_SYSV_ABI scePlayGoDialogOpen(const OrbisPlayGoDialogPara
 CommonDialog::Error PS4_SYSV_ABI scePlayGoDialogTerminate();
 CommonDialog::Status PS4_SYSV_ABI scePlayGoDialogUpdateStatus();
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::PlayGo::Dialog

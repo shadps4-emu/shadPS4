@@ -7,11 +7,13 @@
 #include <fstream>
 #include <iostream>
 #include <set>
+#include <span>
 #include <sstream>
 #include <fmt/core.h>
 #include <fmt/xchar.h>
 #include <hwinfo/hwinfo.h>
 
+#include "common/assert.h"
 #include "common/debug.h"
 #include "common/logging/log.h"
 #include "common/string_util.h"
@@ -29,6 +31,7 @@
 #include "common/scm_rev.h"
 #include "common/singleton.h"
 #include "core/cpu_patches.h" // Windows static guest red-zone protection
+#include "core/debug_state.h"
 #include "core/debugger.h"
 #include "core/devtools/widget/module_list.h"
 #include "core/emulator_settings.h"
@@ -36,7 +39,14 @@
 #include "core/file_format/psf.h"
 #include "core/file_format/trp.h"
 #include "core/file_sys/fs.h"
+#include "core/kernel/dynlib.h"
+#include "core/kernel/exec.h"
+#include "core/kernel/kernel.h"
+#include "core/kernel/self.h"
+#include "core/kernel/self_patches.h"
 #include "core/libraries/kernel/kernel.h"
+#include "core/libraries/kernel/orbis_error.h"
+#include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/net/net_discovery.h"
 #include "core/libraries/network/http_host_overrides.h"
@@ -44,8 +54,6 @@
 #include "core/libraries/np/np_trophy.h"
 #include "core/libraries/save_data/save_backup.h"
 #include "core/libraries/usbd/usbstorage.h"
-#include "core/linker.h"
-#include "core/memory.h"
 #include "core/user_settings.h"
 #include "emulator.h"
 #include "video_core/cache_storage.h"
@@ -63,13 +71,53 @@
 
 Frontend::WindowSDL* g_window = nullptr;
 
-namespace Libraries::Kernel {
-extern char const* g_environment[64];
-}
+namespace Libraries::Kernel {}
 
 namespace Core {
 
 std::mutex exit_mutex{};
+
+namespace {
+
+struct GuestProcessStart {
+    Proc* proc;
+    ExecveImage image;
+};
+
+#ifdef WIN32
+DWORD RunGuestProcess(void* arg) {
+#else
+void* RunGuestProcess(void* arg) {
+#endif
+    std::unique_ptr<GuestProcessStart> start{static_cast<GuestProcessStart*>(arg)};
+    Proc& proc = *start->proc;
+    const ExecveImage image = start->image;
+    start.reset();
+    auto& dl = proc.p_dynlib;
+    Common::SetCurrentThreadName("Game:Main");
+    DebugState.AddCurrentThreadToGuestList();
+
+#ifndef _WIN32
+    sigset_t emptyset;
+    sigemptyset(&emptyset);
+    pthread_sigmask(SIG_SETMASK, &emptyset, nullptr);
+#endif
+
+    if (auto& ipc = IPC::Instance()) {
+        ipc.WaitForStart();
+    }
+    if (dl.libkernel && dl.libkernel->is_hle) {
+        ASSERT_MSG(dl.libkernel->hle_process_entry,
+                   "The HLE libkernel has no process-entry implementation");
+        dl.libkernel->hle_process_entry(image.stack.stack_base);
+        UNREACHABLE_MSG("HLE libkernel process entry returned without entering the eboot");
+    }
+
+    ASSERT_MSG(image.initial_entry_addr != 0, "Exec has no initial entry address");
+    RunMainEntry(image.initial_entry_addr, image.stack.stack_base);
+}
+
+} // namespace
 
 Emulator::Emulator() {
     // Initialize NT API functions, set high priority and disable WER
@@ -141,7 +189,10 @@ s32 ReadCompiledSdkVersion(const std::string& guest_or_host_path) {
 
     if (i_procparam != elf_pheader.end()) {
         Core::OrbisProcParam param{};
-        elf.LoadSegment(u64(&param), i_procparam->p_offset, i_procparam->p_filesz);
+        if (!elf.TryLoadSegment(u64(&param), i_procparam->p_offset,
+                                std::min<u64>(i_procparam->p_filesz, sizeof(param)))) {
+            return 0;
+        }
         return param.sdk_version;
     }
     return 0;
@@ -343,15 +394,6 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         }
     };
 
-    std::filesystem::path eboot_name;
-
-    if (from_archive) {
-        game_folder = archive_path;
-        file = archive_path / archive_inner;
-        eboot_name = archive_inner;
-        rebase_to_base_game(game_folder);
-    }
-
     const auto resolve_relative_path = [](const std::filesystem::path& path,
                                           const std::filesystem::path& base) {
         // WinFSP-backed mounts can reject canonical path queries while normal reads still work.
@@ -369,10 +411,27 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         return relative_path;
     };
 
-    if (!from_archive) {
+    std::filesystem::path eboot_name;
+    if (from_archive) {
+        game_folder = archive_path;
+        file = archive_path / archive_inner;
+        eboot_name = archive_inner;
+        rebase_to_base_game(game_folder);
+    } else {
         if (p_game_folder.has_value()) {
             game_folder = p_game_folder.value();
-            eboot_name = resolve_relative_path(file, game_folder);
+            // For executables launched from an update, we need to use the update path as the root
+            std::filesystem::path relative_root = game_folder;
+            for (auto dir = file.parent_path(); dir.has_relative_path(); dir = dir.parent_path()) {
+                const auto overlay_base = FileSys::BaseGameFromOverlay(dir);
+                if (overlay_base &&
+                    overlay_base->lexically_normal() == game_folder.lexically_normal()) {
+                    // Found the update/mod root dir
+                    relative_root = dir;
+                    break;
+                }
+            }
+            eboot_name = resolve_relative_path(file, relative_root);
         } else {
             game_folder = file.parent_path();
             eboot_name = resolve_relative_path(file, game_folder);
@@ -574,7 +633,8 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     // Initialize components
     memory = Core::Memory::Instance();
     controllers = Common::Singleton<Input::GameControllers>::Instance();
-    linker = Common::Singleton<Core::Linker>::Instance();
+    auto& process = Core::CurProc();
+    auto& dl = process.p_dynlib;
 
     // Load renderdoc module
     VideoCore::LoadRenderDoc();
@@ -670,6 +730,20 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     }
     mnt->Mount(host_font2_dir, guest_font_dir);
 
+    const auto dictionaries_dir = EmulatorSettings.GetImeDictionaryDir();
+    std::error_code dictionary_error;
+    std::filesystem::create_directories(dictionaries_dir, dictionary_error);
+    if (!dictionary_error) {
+        mnt->Mount(dictionaries_dir, "/priv/ime/dic", true);
+    } else {
+        LOG_WARNING(Loader, "Unable to create IME dictionary directory: {}",
+                    dictionary_error.message());
+    }
+
+    const auto& sys_modules_dir = EmulatorSettings.GetSysModulesDir();
+    mnt->Mount(sys_modules_dir, fmt::format("/{}/common/lib", sandbox_root));
+    mnt->Mount(sys_modules_dir, "/system/common/lib");
+
     for (auto const& mount_pair : mounts) {
         LOG_INFO(Loader, "Mounting {} to {}", mount_pair.first.string(), mount_pair.second);
         mnt->Mount(mount_pair.first, mount_pair.second);
@@ -679,52 +753,43 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         LOG_WARNING(Loader, "No dumped system fonts, expect missing text or instability");
     }
 
-    auto env_max = std::min<u64>(env_vars.size(), 63);
-    for (int i = 0; i < env_max; i++) {
+    for (size_t i = 0; i < env_vars.size(); i++) {
         LOG_INFO(Loader, "Env {:02}: {}", i, env_vars[i]);
-        Libraries::Kernel::g_environment[i] = env_vars[i].c_str();
     }
-    Libraries::Kernel::g_environment[env_max] = nullptr;
 
     // Initialize kernel and library facilities.
-    Libraries::InitHLELibs(&linker->GetHLESymbols());
+    Libraries::InitHLELibs(process.hle_modules);
 
     std::jthread init_thread{[&, this]() {
-        // Load the module with the linker.
-        if (linker->LoadModule(guest_eboot_path) == -1) {
-            LOG_CRITICAL(Loader, "Failed to load game's eboot.bin: {}", guest_eboot_path);
+        ExecveImage image{};
+        const auto exec_error = KernExecve(process, guest_eboot_path, args, env_vars, image);
+        if (exec_error != KernelError::Ok) {
+            LOG_CRITICAL(Loader, "kern_execve failed for {}: {}", guest_eboot_path, exec_error);
             std::quick_exit(0);
         }
 
-#ifdef ENABLE_DISCORD_RPC
-        // Discord RPC
-        if (EmulatorSettings.IsDiscordRPCEnabled()) {
-            auto* rpc = Common::Singleton<DiscordRPCHandler::RPC>::Instance();
-            if (rpc->getRPCEnabled() == false) {
-                rpc->init();
-            }
-            rpc->setStatusPlaying(game_info.title, id);
-        }
+        PrepareGuestProcess(process, image, id, game_info.title);
+
+#ifdef WIN32
+        using StartFunc = DWORD (*)(void*);
+#else
+        using StartFunc = void* (*)(void*);
 #endif
-
-        if (EmulatorSettings.IsConnectedToNetwork() &&
-            EmulatorSettings.IsDeviceDiscoveryEnabled()) {
-            Libraries::Net::DiscoveryResponder::Instance().Start();
+        auto* start = new GuestProcessStart{&process, image};
+        const VAddr stack_pointer = image.stack.stack_base & ~VAddr{0xf};
+        ASSERT_MSG(stack_pointer > image.stack.stack_start,
+                   "Exec stack leaves no room for process startup frames");
+        const NativeStack guest_stack{
+            .stack_pointer = reinterpret_cast<void*>(stack_pointer),
+            .stack_limit = reinterpret_cast<void*>(image.stack.stack_start),
+            .stack_base = reinterpret_cast<void*>(image.stack.user_stack_top),
+        };
+        const int ret = process.main_thread.Create(static_cast<StartFunc>(RunGuestProcess), start,
+                                                   &guest_stack);
+        ASSERT_MSG(ret == 0, "Unable to start guest process thread: {}", ret);
+        if (ret != 0) {
+            delete start;
         }
-
-        Libraries::Http::SetHostOverridesTitleId(id);
-
-        if (!id.empty()) {
-            start_time = std::chrono::steady_clock::now();
-
-            play_time_thread = std::jthread([this, id](std::stop_token stop) {
-                while (Common::StoppableTimedWait(stop, std::chrono::seconds(60))) {
-                    UpdatePlayTime(id);
-                }
-            });
-        }
-
-        linker->Execute(args);
     }};
 
     window->InitTimers();
@@ -733,6 +798,41 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     }
 
     std::quick_exit(0);
+}
+
+void Emulator::PrepareGuestProcess(Proc& process, const ExecveImage& image,
+                                   const std::string& title_id, const std::string& title) {
+#ifdef ENABLE_DISCORD_RPC
+    if (EmulatorSettings.IsDiscordRPCEnabled()) {
+        auto* rpc = Common::Singleton<DiscordRPCHandler::RPC>::Instance();
+        if (rpc->getRPCEnabled() == false) {
+            rpc->init();
+        }
+        rpc->setStatusPlaying(title, title_id);
+    }
+#endif
+
+    if (EmulatorSettings.IsConnectedToNetwork() && EmulatorSettings.IsDeviceDiscoveryEnabled()) {
+        Libraries::Net::DiscoveryResponder::Instance().Start();
+    }
+
+    Libraries::Http::SetHostOverridesTitleId(title_id);
+
+    if (!title_id.empty()) {
+        start_time = std::chrono::steady_clock::now();
+        play_time_thread = std::jthread([this, title_id](std::stop_token stop) {
+            while (Common::StoppableTimedWait(stop, std::chrono::seconds(60))) {
+                UpdatePlayTime(title_id);
+            }
+        });
+    }
+
+    auto& dl = process.p_dynlib;
+    if (EmulatorSettings.IsDebugDump()) {
+        dl.DebugDump();
+    }
+    ASSERT_MSG(image.main_object && image.main_object == dl.libprogram,
+               "kern_execve returned no main executable");
 }
 
 void Emulator::Restart(std::filesystem::path eboot_path,

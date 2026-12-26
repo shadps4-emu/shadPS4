@@ -112,7 +112,7 @@ int PS4_SYSV_ABI sceSslEnableVerifyOption() {
 int PS4_SYSV_ABI sceSslFreeCaCerts(s32 ssl_ctx_id, OrbisSslCaCerts* certs) {
     LOG_ERROR(Lib_Ssl2, "(DUMMY) called");
     if (certs == nullptr) {
-        return ORBIS_SSL_ERROR_INVALID_ARGUMENT;
+        return ORBIS_SSL_ERROR_INVALID_VALUE;
     }
     if (certs->certs != nullptr) {
         for (s32 data = 0; data < certs->num; data++) {
@@ -143,7 +143,7 @@ int PS4_SYSV_ABI sceSslGetAlpnSelected() {
 int PS4_SYSV_ABI sceSslGetCaCerts(s32 ssl_ctx_id, OrbisSslCaCerts* certs) {
     LOG_ERROR(Lib_Ssl2, "(DUMMY) called");
     if (certs == nullptr) {
-        return ORBIS_SSL_ERROR_INVALID_ARGUMENT;
+        return ORBIS_SSL_ERROR_INVALID_VALUE;
     }
     // Allocate a buffer to store dummy data in.
     const char* dummy_data = "dummy";
@@ -313,63 +313,64 @@ int PS4_SYSV_ABI Func_28F8791A771D39C7() {
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("Md+HYkCBZB4", "libSceSsl", 1, "libSceSsl", CA_MGMT_extractKeyBlobEx);
-    LIB_FUNCTION("9bKYzKP6kYU", "libSceSsl", 1, "libSceSsl", CA_MGMT_extractPublicKeyInfo);
-    LIB_FUNCTION("ipLIammTj2Q", "libSceSsl", 1, "libSceSsl", CA_MGMT_freeKeyBlob);
-    LIB_FUNCTION("PRWr3-ytpdg", "libSceSsl", 1, "libSceSsl", CRYPTO_initAsymmetricKey);
-    LIB_FUNCTION("cW7VCIMCh9A", "libSceSsl", 1, "libSceSsl", CRYPTO_uninitAsymmetricKey);
-    LIB_FUNCTION("pBwtarKd7eg", "libSceSsl", 1, "libSceSsl", RSA_verifySignature);
-    LIB_FUNCTION("1VM0h1JrUfA", "libSceSsl", 1, "libSceSsl", sceSslCheckRecvPending);
-    LIB_FUNCTION("viRXSHZYd0c", "libSceSsl", 1, "libSceSsl", sceSslClose);
-    LIB_FUNCTION("zXvd6iNyfgc", "libSceSsl", 1, "libSceSsl", sceSslConnect);
-    LIB_FUNCTION("tuscfitnhEo", "libSceSsl", 1, "libSceSsl", sceSslCreateConnection);
-    LIB_FUNCTION("P14ATpXc4J8", "libSceSsl", 1, "libSceSsl", sceSslCreateSslConnection);
-    LIB_FUNCTION("HJ1n138CQ2g", "libSceSsl", 1, "libSceSsl", sceSslDeleteConnection);
-    LIB_FUNCTION("hwrHV6Pprk4", "libSceSsl", 1, "libSceSsl", sceSslDeleteSslConnection);
-    LIB_FUNCTION("iLKz4+ukLqk", "libSceSsl", 1, "libSceSsl", sceSslDisableOption);
-    LIB_FUNCTION("-WqxBRAUVM4", "libSceSsl", 1, "libSceSsl", sceSslDisableOptionInternal);
-    LIB_FUNCTION("w1+L-27nYas", "libSceSsl", 1, "libSceSsl", sceSslDisableOptionInternalInsecure);
-    LIB_FUNCTION("PwsHbErG+e8", "libSceSsl", 1, "libSceSsl", sceSslDisableVerifyOption);
-    LIB_FUNCTION("m-zPyAsIpco", "libSceSsl", 1, "libSceSsl", sceSslEnableOption);
-    LIB_FUNCTION("g-zCwUKstEQ", "libSceSsl", 1, "libSceSsl", sceSslEnableOptionInternal);
-    LIB_FUNCTION("po1X86mgHDU", "libSceSsl", 1, "libSceSsl", sceSslEnableVerifyOption);
-    LIB_FUNCTION("qIvLs0gYxi0", "libSceSsl", 1, "libSceSsl", sceSslFreeCaCerts);
-    LIB_FUNCTION("+DzXseDVkeI", "libSceSsl", 1, "libSceSsl", sceSslFreeCaList);
-    LIB_FUNCTION("RwXD8grHZHM", "libSceSsl", 1, "libSceSsl", sceSslFreeSslCertName);
-    LIB_FUNCTION("4O7+bRkRUe8", "libSceSsl", 1, "libSceSsl", sceSslGetAlpnSelected);
-    LIB_FUNCTION("TDfQqO-gMbY", "libSceSsl", 1, "libSceSsl", sceSslGetCaCerts);
-    LIB_FUNCTION("qOn+wm28wmA", "libSceSsl", 1, "libSceSsl", sceSslGetCaList);
-    LIB_FUNCTION("brRtwGBu4A8", "libSceSsl", 1, "libSceSsl", sceSslGetFingerprint);
-    LIB_FUNCTION("7whYpYfHP74", "libSceSsl", 1, "libSceSsl", sceSslGetIssuerName);
-    LIB_FUNCTION("-PoIzr3PEk0", "libSceSsl", 1, "libSceSsl", sceSslGetMemoryPoolStats);
-    LIB_FUNCTION("R1ePzopYPYM", "libSceSsl", 1, "libSceSsl", sceSslGetNameEntryCount);
-    LIB_FUNCTION("7RBSTKGrmDA", "libSceSsl", 1, "libSceSsl", sceSslGetNameEntryInfo);
-    LIB_FUNCTION("AzUipl-DpIw", "libSceSsl", 1, "libSceSsl", sceSslGetNanoSSLModuleId);
-    LIB_FUNCTION("xHpt6+2pGYk", "libSceSsl", 1, "libSceSsl", sceSslGetNotAfter);
-    LIB_FUNCTION("Eo0S65Jy28Q", "libSceSsl", 1, "libSceSsl", sceSslGetNotBefore);
-    LIB_FUNCTION("-TbZc8pwPNc", "libSceSsl", 1, "libSceSsl", sceSslGetPeerCert);
-    LIB_FUNCTION("kLB5aGoUJXg", "libSceSsl", 1, "libSceSsl", sceSslGetPem);
-    LIB_FUNCTION("DOwXL+FQMEY", "libSceSsl", 1, "libSceSsl", sceSslGetSerialNumber);
-    LIB_FUNCTION("0XcZknp7-Wc", "libSceSsl", 1, "libSceSsl", sceSslGetSslError);
-    LIB_FUNCTION("dQReuBX9sD8", "libSceSsl", 1, "libSceSsl", sceSslGetSubjectName);
-    LIB_FUNCTION("hdpVEUDFW3s", "libSceSsl", 1, "libSceSsl", sceSslInit);
-    LIB_FUNCTION("Ab7+DH+gYyM", "libSceSsl", 1, "libSceSsl", sceSslLoadCert);
-    LIB_FUNCTION("3-643mGVFJo", "libSceSsl", 1, "libSceSsl", sceSslLoadRootCACert);
-    LIB_FUNCTION("jltWpVKtetg", "libSceSsl", 1, "libSceSsl", sceSslRead);
-    LIB_FUNCTION("hi0veU3L2pU", "libSceSsl", 1, "libSceSsl", sceSslRecv);
-    LIB_FUNCTION("50R2xYaYZwE", "libSceSsl", 1, "libSceSsl", sceSslReuseConnection);
-    LIB_FUNCTION("p5bM5PPufFY", "libSceSsl", 1, "libSceSsl", sceSslSend);
-    LIB_FUNCTION("TL86glUrmUw", "libSceSsl", 1, "libSceSsl", sceSslSetAlpn);
-    LIB_FUNCTION("QWSxBzf6lAg", "libSceSsl", 1, "libSceSsl", sceSslSetMinSslVersion);
-    LIB_FUNCTION("bKaEtQnoUuQ", "libSceSsl", 1, "libSceSsl", sceSslSetSslVersion);
-    LIB_FUNCTION("E4a-ahM57QQ", "libSceSsl", 1, "libSceSsl", sceSslSetVerifyCallback);
-    LIB_FUNCTION("0K1yQ6Lv-Yc", "libSceSsl", 1, "libSceSsl", sceSslTerm);
-    LIB_FUNCTION("UQ+3Qu7v3cA", "libSceSsl", 1, "libSceSsl", sceSslUnloadCert);
-    LIB_FUNCTION("iNjkt9Poblw", "libSceSsl", 1, "libSceSsl", sceSslWrite);
-    LIB_FUNCTION("wcVuyTUr5ys", "libSceSsl", 1, "libSceSsl", VLONG_freeVlongQueue);
-    LIB_FUNCTION("IuduYLwFh9c", "libSceSsl", 1, "libSceSsl", Func_22E76E60BC0587D7);
-    LIB_FUNCTION("KPh5GncdOcc", "libSceSsl", 1, "libSceSsl", Func_28F8791A771D39C7);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceSsl", 1, "libSceSsl");
+    lib.Export<&CA_MGMT_extractKeyBlobEx>("Md+HYkCBZB4");
+    lib.Export<&CA_MGMT_extractPublicKeyInfo>("9bKYzKP6kYU");
+    lib.Export<&CA_MGMT_freeKeyBlob>("ipLIammTj2Q");
+    lib.Export<&CRYPTO_initAsymmetricKey>("PRWr3-ytpdg");
+    lib.Export<&CRYPTO_uninitAsymmetricKey>("cW7VCIMCh9A");
+    lib.Export<&RSA_verifySignature>("pBwtarKd7eg");
+    lib.Export<&sceSslCheckRecvPending>("1VM0h1JrUfA");
+    lib.Export<&sceSslClose>("viRXSHZYd0c");
+    lib.Export<&sceSslConnect>("zXvd6iNyfgc");
+    lib.Export<&sceSslCreateConnection>("tuscfitnhEo");
+    lib.Export<&sceSslCreateSslConnection>("P14ATpXc4J8");
+    lib.Export<&sceSslDeleteConnection>("HJ1n138CQ2g");
+    lib.Export<&sceSslDeleteSslConnection>("hwrHV6Pprk4");
+    lib.Export<&sceSslDisableOption>("iLKz4+ukLqk");
+    lib.Export<&sceSslDisableOptionInternal>("-WqxBRAUVM4");
+    lib.Export<&sceSslDisableOptionInternalInsecure>("w1+L-27nYas");
+    lib.Export<&sceSslDisableVerifyOption>("PwsHbErG+e8");
+    lib.Export<&sceSslEnableOption>("m-zPyAsIpco");
+    lib.Export<&sceSslEnableOptionInternal>("g-zCwUKstEQ");
+    lib.Export<&sceSslEnableVerifyOption>("po1X86mgHDU");
+    lib.Export<&sceSslFreeCaCerts>("qIvLs0gYxi0");
+    lib.Export<&sceSslFreeCaList>("+DzXseDVkeI");
+    lib.Export<&sceSslFreeSslCertName>("RwXD8grHZHM");
+    lib.Export<&sceSslGetAlpnSelected>("4O7+bRkRUe8");
+    lib.Export<&sceSslGetCaCerts>("TDfQqO-gMbY");
+    lib.Export<&sceSslGetCaList>("qOn+wm28wmA");
+    lib.Export<&sceSslGetFingerprint>("brRtwGBu4A8");
+    lib.Export<&sceSslGetIssuerName>("7whYpYfHP74");
+    lib.Export<&sceSslGetMemoryPoolStats>("-PoIzr3PEk0");
+    lib.Export<&sceSslGetNameEntryCount>("R1ePzopYPYM");
+    lib.Export<&sceSslGetNameEntryInfo>("7RBSTKGrmDA");
+    lib.Export<&sceSslGetNanoSSLModuleId>("AzUipl-DpIw");
+    lib.Export<&sceSslGetNotAfter>("xHpt6+2pGYk");
+    lib.Export<&sceSslGetNotBefore>("Eo0S65Jy28Q");
+    lib.Export<&sceSslGetPeerCert>("-TbZc8pwPNc");
+    lib.Export<&sceSslGetPem>("kLB5aGoUJXg");
+    lib.Export<&sceSslGetSerialNumber>("DOwXL+FQMEY");
+    lib.Export<&sceSslGetSslError>("0XcZknp7-Wc");
+    lib.Export<&sceSslGetSubjectName>("dQReuBX9sD8");
+    lib.Export<&sceSslInit>("hdpVEUDFW3s");
+    lib.Export<&sceSslLoadCert>("Ab7+DH+gYyM");
+    lib.Export<&sceSslLoadRootCACert>("3-643mGVFJo");
+    lib.Export<&sceSslRead>("jltWpVKtetg");
+    lib.Export<&sceSslRecv>("hi0veU3L2pU");
+    lib.Export<&sceSslReuseConnection>("50R2xYaYZwE");
+    lib.Export<&sceSslSend>("p5bM5PPufFY");
+    lib.Export<&sceSslSetAlpn>("TL86glUrmUw");
+    lib.Export<&sceSslSetMinSslVersion>("QWSxBzf6lAg");
+    lib.Export<&sceSslSetSslVersion>("bKaEtQnoUuQ");
+    lib.Export<&sceSslSetVerifyCallback>("E4a-ahM57QQ");
+    lib.Export<&sceSslTerm>("0K1yQ6Lv-Yc");
+    lib.Export<&sceSslUnloadCert>("UQ+3Qu7v3cA");
+    lib.Export<&sceSslWrite>("iNjkt9Poblw");
+    lib.Export<&VLONG_freeVlongQueue>("wcVuyTUr5ys");
+    lib.Export<&Func_22E76E60BC0587D7>("IuduYLwFh9c");
+    lib.Export<&Func_28F8791A771D39C7>("KPh5GncdOcc");
 };
 
 } // namespace Libraries::Ssl2

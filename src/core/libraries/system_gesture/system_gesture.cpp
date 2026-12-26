@@ -123,51 +123,30 @@ int PS4_SYSV_ABI sceSystemGestureUpdateTouchRecognizerRectangle() {
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("1MMK0W-kMgA", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureAppendTouchRecognizer);
-    LIB_FUNCTION("j4yXIA2jJ68", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureClose);
-    LIB_FUNCTION("FWF8zkhr854", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureCreateTouchRecognizer);
-    LIB_FUNCTION("3QYCmMlOlCY", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureFinalizePrimitiveTouchRecognizer);
-    LIB_FUNCTION("KAeP0+cQPVU", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureGetPrimitiveTouchEventByIndex);
-    LIB_FUNCTION("yBaQ0h9m1NM", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureGetPrimitiveTouchEventByPrimitiveID);
-    LIB_FUNCTION("L8YmemOeSNY", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureGetPrimitiveTouchEvents);
-    LIB_FUNCTION("JhwByySf9FY", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureGetPrimitiveTouchEventsCount);
-    LIB_FUNCTION("lpsXm7tzeoc", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureGetTouchEventByEventID);
-    LIB_FUNCTION("TSKvgSz5ChU", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureGetTouchEventByIndex);
-    LIB_FUNCTION("fLTseA7XiWY", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureGetTouchEvents);
-    LIB_FUNCTION("h8uongcBNVs", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureGetTouchEventsCount);
-    LIB_FUNCTION("0KrW5eMnrwY", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureGetTouchRecognizerInformation);
-    LIB_FUNCTION("3pcAvmwKCvM", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureInitializePrimitiveTouchRecognizer);
-    LIB_FUNCTION("qpo-mEOwje0", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureOpen);
-    LIB_FUNCTION("ELvBVG-LKT0", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureRemoveTouchRecognizer);
-    LIB_FUNCTION("o11J529VaAE", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureResetPrimitiveTouchRecognizer);
-    LIB_FUNCTION("oBuH3zFWYIg", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureResetTouchRecognizer);
-    LIB_FUNCTION("wPJGwI2RM2I", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureUpdateAllTouchRecognizer);
-    LIB_FUNCTION("GgFMb22sbbI", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureUpdatePrimitiveTouchRecognizer);
-    LIB_FUNCTION("j4h82CQWENo", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureUpdateTouchRecognizer);
-    LIB_FUNCTION("4WOA1eTx3V8", "libSceSystemGesture", 1, "libSceSystemGesture",
-                 sceSystemGestureUpdateTouchRecognizerRectangle);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceSystemGesture", 1, "libSceSystemGesture");
+    lib.Export<&sceSystemGestureAppendTouchRecognizer>("1MMK0W-kMgA");
+    lib.Export<&sceSystemGestureClose>("j4yXIA2jJ68");
+    lib.Export<&sceSystemGestureCreateTouchRecognizer>("FWF8zkhr854");
+    lib.Export<&sceSystemGestureFinalizePrimitiveTouchRecognizer>("3QYCmMlOlCY");
+    lib.Export<&sceSystemGestureGetPrimitiveTouchEventByIndex>("KAeP0+cQPVU");
+    lib.Export<&sceSystemGestureGetPrimitiveTouchEventByPrimitiveID>("yBaQ0h9m1NM");
+    lib.Export<&sceSystemGestureGetPrimitiveTouchEvents>("L8YmemOeSNY");
+    lib.Export<&sceSystemGestureGetPrimitiveTouchEventsCount>("JhwByySf9FY");
+    lib.Export<&sceSystemGestureGetTouchEventByEventID>("lpsXm7tzeoc");
+    lib.Export<&sceSystemGestureGetTouchEventByIndex>("TSKvgSz5ChU");
+    lib.Export<&sceSystemGestureGetTouchEvents>("fLTseA7XiWY");
+    lib.Export<&sceSystemGestureGetTouchEventsCount>("h8uongcBNVs");
+    lib.Export<&sceSystemGestureGetTouchRecognizerInformation>("0KrW5eMnrwY");
+    lib.Export<&sceSystemGestureInitializePrimitiveTouchRecognizer>("3pcAvmwKCvM");
+    lib.Export<&sceSystemGestureOpen>("qpo-mEOwje0");
+    lib.Export<&sceSystemGestureRemoveTouchRecognizer>("ELvBVG-LKT0");
+    lib.Export<&sceSystemGestureResetPrimitiveTouchRecognizer>("o11J529VaAE");
+    lib.Export<&sceSystemGestureResetTouchRecognizer>("oBuH3zFWYIg");
+    lib.Export<&sceSystemGestureUpdateAllTouchRecognizer>("wPJGwI2RM2I");
+    lib.Export<&sceSystemGestureUpdatePrimitiveTouchRecognizer>("GgFMb22sbbI");
+    lib.Export<&sceSystemGestureUpdateTouchRecognizer>("j4h82CQWENo");
+    lib.Export<&sceSystemGestureUpdateTouchRecognizerRectangle>("4WOA1eTx3V8");
 }
 
 } // namespace Libraries::SystemGesture

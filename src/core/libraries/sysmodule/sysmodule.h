@@ -6,8 +6,8 @@
 #include "common/types.h"
 #include "core/libraries/kernel/process.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::SysModule {
@@ -31,8 +31,9 @@ s32 PS4_SYSV_ABI sceSysmoduleMapLibcForLibkernel();
 s32 PS4_SYSV_ABI sceSysmodulePreloadModuleForLibkernel();
 s32 PS4_SYSV_ABI sceSysmoduleUnloadModule(OrbisSysModule id);
 s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleByNameInternal();
-s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleInternal();
-s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleInternalWithArg();
+s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleInternal(OrbisSysModuleInternal id);
+s32 PS4_SYSV_ABI sceSysmoduleUnloadModuleInternalWithArg(OrbisSysModuleInternal id, s32 argc,
+                                                         const void* argv, u64 unk, s32* res_out);
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::SysModule

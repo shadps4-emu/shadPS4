@@ -7,10 +7,11 @@
 #include <filesystem>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "common/elf_info.h"
 #include "common/path_util.h"
-#include "core/emulator_settings.h"
+#include "core/libraries/kernel/kernel.h"
 
 namespace Core::Devtools::Widget {
 
@@ -22,16 +23,11 @@ public:
     void Draw();
     bool open = false;
 
-    static bool IsSystemModule(const std::filesystem::path& path) {
-        const auto sys_modules_path = EmulatorSettings.GetSysModulesDir();
-
-        const auto abs_path = std::filesystem::absolute(path).lexically_normal();
-        const auto abs_sys_path = std::filesystem::absolute(sys_modules_path).lexically_normal();
-
-        const auto path_str = abs_path.string();
-        const auto sys_path_str = abs_sys_path.string();
-
-        return path_str.starts_with(sys_path_str);
+    static bool IsSystemModulePath(std::string_view path) {
+        const auto sandbox =
+            std::string{"/"} + Libraries::Kernel::sceKernelGetFsSandboxRandomWord();
+        return path.starts_with("/system/") || path.starts_with(sandbox + "/common/lib/") ||
+               path.starts_with(sandbox + "/priv/lib/");
     }
 
     static bool IsSystemModule(const std::string& name) {
@@ -44,12 +40,12 @@ public:
         return false;
     }
 
-    static void AddModule(const std::string& name, std::filesystem::path path) {
+    static void AddModule(const std::string& name, std::string_view path) {
         if (name == "eboot.bin") {
             return;
         }
         std::scoped_lock lock(modules_mutex);
-        modules.push_back({name, IsSystemModule(path), true});
+        modules.push_back({name, IsSystemModulePath(path), true});
     }
 
     static void AddModule(std::string name) {

@@ -114,7 +114,7 @@ int PthreadCond::Wait(PthreadMutexT* mutex, const OrbisKernelTimespec* abstime, 
     }
 
     Pthread* curthread = g_curthread;
-    ASSERT_MSG(curthread->wchan == nullptr, "Thread was already on queue.");
+    ASSERT_MSG(curthread->Wchan() == nullptr, "Thread was already on queue.");
     PthreadTestCancel();
     SleepqLock(this);
 
@@ -146,7 +146,7 @@ int PthreadCond::Wait(PthreadMutexT* mutex, const OrbisKernelTimespec* abstime, 
     int error = 0;
     bool first_sleep = true;
     for (;;) {
-        curthread->cancel_point = true;
+        curthread->CancelPoint() = true;
         curthread->ClearWake();
         const bool cancel_pending = curthread->ShouldCancel();
         SleepqUnlock(this);
@@ -171,7 +171,7 @@ int PthreadCond::Wait(PthreadMutexT* mutex, const OrbisKernelTimespec* abstime, 
             }
         }
         SleepqLock(this);
-        if (curthread->wchan == nullptr) {
+        if (curthread->Wchan() == nullptr) {
             error = 0;
             break;
         } else if (curthread->ShouldCancel()) {
@@ -184,7 +184,7 @@ int PthreadCond::Wait(PthreadMutexT* mutex, const OrbisKernelTimespec* abstime, 
             SleepqUnlock(this);
             curthread->mutex_obj = nullptr;
             mp->CvLock(recurse);
-            curthread->cancel_point = false;
+            curthread->CancelPoint() = false;
             PthreadTestCancel();
             return 0;
         } else if (error == POSIX_ETIMEDOUT) {
@@ -200,7 +200,7 @@ int PthreadCond::Wait(PthreadMutexT* mutex, const OrbisKernelTimespec* abstime, 
     SleepqUnlock(this);
     curthread->mutex_obj = nullptr;
     const int error2 = mp->CvLock(recurse);
-    curthread->cancel_point = false;
+    curthread->CancelPoint() = false;
     PthreadCancelInterrupt();
     if (error == 0) {
         error = error2;
@@ -241,7 +241,7 @@ int PthreadCond::Signal(Pthread* thread) {
         if (ret != ORBIS_OK) {
             return ret;
         }
-        thread->lock->unlock();
+        thread->GetLock().unlock();
     }
 
     SleepqLock(this);
@@ -274,12 +274,12 @@ int PthreadCond::Signal(Pthread* thread) {
     PthreadMutex* mp = td->mutex_obj;
     has_user_waiters = SleepqRemove(sq, td);
 
-    WakeSemaphore* wake_address = &td->wake_sema;
+    WakeSemaphore* wake_address = &td->GetHostContext()->wake_sema;
     if (mp != nullptr && curthread != nullptr && mp->m_owner.load() == curthread) {
         if (curthread->nwaiter_defer >= Pthread::MaxDeferWaiters) {
             curthread->WakeAll();
         }
-        curthread->defer_waiters[curthread->nwaiter_defer++] = &td->wake_sema;
+        curthread->defer_waiters[curthread->nwaiter_defer++] = &td->GetHostContext()->wake_sema;
         mp->m_flags |= PthreadMutexFlags::Deferred;
         wake_address = nullptr;
     }
@@ -311,7 +311,7 @@ int PthreadCond::Broadcast() {
             if (curthread->nwaiter_defer >= Pthread::MaxDeferWaiters) {
                 curthread->WakeAll();
             }
-            curthread->defer_waiters[curthread->nwaiter_defer++] = &td->wake_sema;
+            curthread->defer_waiters[curthread->nwaiter_defer++] = &td->GetHostContext()->wake_sema;
             mp->m_flags |= PthreadMutexFlags::Deferred;
         } else {
             if (ba2->count >= Pthread::MaxDeferWaiters) {
@@ -320,7 +320,7 @@ int PthreadCond::Broadcast() {
                 }
                 ba2->count = 0;
             }
-            ba2->immediate_wakes[ba2->count++] = &td->wake_sema;
+            ba2->immediate_wakes[ba2->count++] = &td->GetHostContext()->wake_sema;
         }
     };
 
@@ -417,60 +417,59 @@ int PS4_SYSV_ABI posix_pthread_condattr_setpshared(PthreadCondAttrT* attr, int p
     return 0;
 }
 
-void RegisterCond(Core::Loader::SymbolsResolver* sym) {
+void RegisterCond(HleModuleDefinition& module) {
     // Posix
-    LIB_FUNCTION("mKoTx03HRWA", "libScePosix", 1, "libkernel", posix_pthread_condattr_init);
-    LIB_FUNCTION("3BpP850hBT4", "libScePosix", 1, "libkernel", posix_pthread_condattr_setpshared);
-    LIB_FUNCTION("EjllaAqAPZo", "libScePosix", 1, "libkernel", posix_pthread_condattr_setclock);
-    LIB_FUNCTION("h0qUqSuOmC8", "libScePosix", 1, "libkernel", posix_pthread_condattr_getpshared);
-    LIB_FUNCTION("cTDYxTUNPhM", "libScePosix", 1, "libkernel", posix_pthread_condattr_getclock);
-    LIB_FUNCTION("dJcuQVn6-Iw", "libScePosix", 1, "libkernel", posix_pthread_condattr_destroy);
-    LIB_FUNCTION("0TyVk4MSLt0", "libScePosix", 1, "libkernel", posix_pthread_cond_init);
-    LIB_FUNCTION("K953PF5u6Pc", "libScePosix", 1, "libkernel", posix_pthread_cond_reltimedwait_np);
-    LIB_FUNCTION("27bAgiJmOh0", "libScePosix", 1, "libkernel", posix_pthread_cond_timedwait);
-    LIB_FUNCTION("Op8TBGY5KHg", "libScePosix", 1, "libkernel", posix_pthread_cond_wait);
-    LIB_FUNCTION("2MOy+rUfuhQ", "libScePosix", 1, "libkernel", posix_pthread_cond_signal);
-    LIB_FUNCTION("CI6Qy73ae10", "libScePosix", 1, "libkernel", posix_pthread_cond_signalto_np);
-    LIB_FUNCTION("mkx2fVhNMsg", "libScePosix", 1, "libkernel", posix_pthread_cond_broadcast);
-    LIB_FUNCTION("RXXqi4CtF8w", "libScePosix", 1, "libkernel", posix_pthread_cond_destroy);
+    auto& lib_posix = module.AddLibrary("libScePosix", 1, "libkernel");
+    lib_posix.Export<&posix_pthread_condattr_init>("mKoTx03HRWA");
+    lib_posix.Export<&posix_pthread_condattr_setpshared>("3BpP850hBT4");
+    lib_posix.Export<&posix_pthread_condattr_setclock>("EjllaAqAPZo");
+    lib_posix.Export<&posix_pthread_condattr_getpshared>("h0qUqSuOmC8");
+    lib_posix.Export<&posix_pthread_condattr_getclock>("cTDYxTUNPhM");
+    lib_posix.Export<&posix_pthread_condattr_destroy>("dJcuQVn6-Iw");
+    lib_posix.Export<&posix_pthread_cond_init>("0TyVk4MSLt0");
+    lib_posix.Export<&posix_pthread_cond_reltimedwait_np>("K953PF5u6Pc");
+    lib_posix.Export<&posix_pthread_cond_timedwait>("27bAgiJmOh0");
+    lib_posix.Export<&posix_pthread_cond_wait>("Op8TBGY5KHg");
+    lib_posix.Export<&posix_pthread_cond_signal>("2MOy+rUfuhQ");
+    lib_posix.Export<&posix_pthread_cond_signalto_np>("CI6Qy73ae10");
+    lib_posix.Export<&posix_pthread_cond_broadcast>("mkx2fVhNMsg");
+    lib_posix.Export<&posix_pthread_cond_destroy>("RXXqi4CtF8w");
 
     // Posix-Kernel
-    LIB_FUNCTION("mKoTx03HRWA", "libkernel", 1, "libkernel", posix_pthread_condattr_init);
-    LIB_FUNCTION("3BpP850hBT4", "libkernel", 1, "libkernel", posix_pthread_condattr_setpshared);
-    LIB_FUNCTION("EjllaAqAPZo", "libkernel", 1, "libkernel", posix_pthread_condattr_setclock);
-    LIB_FUNCTION("h0qUqSuOmC8", "libkernel", 1, "libkernel", posix_pthread_condattr_getpshared);
-    LIB_FUNCTION("cTDYxTUNPhM", "libkernel", 1, "libkernel", posix_pthread_condattr_getclock);
-    LIB_FUNCTION("dJcuQVn6-Iw", "libkernel", 1, "libkernel", posix_pthread_condattr_destroy);
-    LIB_FUNCTION("0TyVk4MSLt0", "libkernel", 1, "libkernel", posix_pthread_cond_init);
-    LIB_FUNCTION("K953PF5u6Pc", "libkernel", 1, "libkernel", posix_pthread_cond_reltimedwait_np);
-    LIB_FUNCTION("27bAgiJmOh0", "libkernel", 1, "libkernel", posix_pthread_cond_timedwait);
-    LIB_FUNCTION("Op8TBGY5KHg", "libkernel", 1, "libkernel", posix_pthread_cond_wait);
-    LIB_FUNCTION("2MOy+rUfuhQ", "libkernel", 1, "libkernel", posix_pthread_cond_signal);
-    LIB_FUNCTION("CI6Qy73ae10", "libkernel", 1, "libkernel", posix_pthread_cond_signalto_np);
-    LIB_FUNCTION("mkx2fVhNMsg", "libkernel", 1, "libkernel", posix_pthread_cond_broadcast);
-    LIB_FUNCTION("RXXqi4CtF8w", "libkernel", 1, "libkernel", posix_pthread_cond_destroy);
-    LIB_FUNCTION("EZ8h70dtFLg", "libkernel", 1, "libkernel", posix_pthread_cond_setname_np);
-    LIB_FUNCTION("EZ8h70dtFLg", "libkernel_psmkit", 1, "libkernel", posix_pthread_cond_setname_np);
+    auto& lib = module.AddLibrary("libkernel", 1, "libkernel");
+    lib.Export<&posix_pthread_condattr_init>("mKoTx03HRWA");
+    lib.Export<&posix_pthread_condattr_setpshared>("3BpP850hBT4");
+    lib.Export<&posix_pthread_condattr_setclock>("EjllaAqAPZo");
+    lib.Export<&posix_pthread_condattr_getpshared>("h0qUqSuOmC8");
+    lib.Export<&posix_pthread_condattr_getclock>("cTDYxTUNPhM");
+    lib.Export<&posix_pthread_condattr_destroy>("dJcuQVn6-Iw");
+    lib.Export<&posix_pthread_cond_init>("0TyVk4MSLt0");
+    lib.Export<&posix_pthread_cond_reltimedwait_np>("K953PF5u6Pc");
+    lib.Export<&posix_pthread_cond_timedwait>("27bAgiJmOh0");
+    lib.Export<&posix_pthread_cond_wait>("Op8TBGY5KHg");
+    lib.Export<&posix_pthread_cond_signal>("2MOy+rUfuhQ");
+    lib.Export<&posix_pthread_cond_signalto_np>("CI6Qy73ae10");
+    lib.Export<&posix_pthread_cond_broadcast>("mkx2fVhNMsg");
+    lib.Export<&posix_pthread_cond_destroy>("RXXqi4CtF8w");
+    lib.Export<&posix_pthread_cond_setname_np>("EZ8h70dtFLg");
+
+    auto& lib_psmkit = module.AddLibrary("libkernel_psmkit", 1, "libkernel");
+    lib_psmkit.Export<&posix_pthread_cond_setname_np>("EZ8h70dtFLg");
 
     // Orbis
-    LIB_FUNCTION("m5-2bsNfv7s", "libkernel", 1, "libkernel", ORBIS(posix_pthread_condattr_init));
-    LIB_FUNCTION("6xMew9+rZwI", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_condattr_setpshared));
-    LIB_FUNCTION("c-bxj027czs", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_condattr_setclock));
-    LIB_FUNCTION("Dn-DRWi9t54", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_condattr_getpshared));
-    LIB_FUNCTION("6qM3kO5S3Oo", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_condattr_getclock));
-    LIB_FUNCTION("waPcxYiR3WA", "libkernel", 1, "libkernel", ORBIS(posix_pthread_condattr_destroy));
-    LIB_FUNCTION("2Tb92quprl0", "libkernel", 1, "libkernel", ORBIS(scePthreadCondInit));
-    LIB_FUNCTION("BmMjYxmew1w", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_cond_reltimedwait_np));
-    LIB_FUNCTION("WKAXJ4XBPQ4", "libkernel", 1, "libkernel", ORBIS(posix_pthread_cond_wait));
-    LIB_FUNCTION("kDh-NfxgMtE", "libkernel", 1, "libkernel", ORBIS(posix_pthread_cond_signal));
-    LIB_FUNCTION("o69RpYO-Mu0", "libkernel", 1, "libkernel", ORBIS(posix_pthread_cond_signalto_np));
-    LIB_FUNCTION("JGgj7Uvrl+A", "libkernel", 1, "libkernel", ORBIS(posix_pthread_cond_broadcast));
-    LIB_FUNCTION("g+PZd2hiacg", "libkernel", 1, "libkernel", ORBIS(posix_pthread_cond_destroy));
+    lib.ExportOrbis<&posix_pthread_condattr_init>("m5-2bsNfv7s");
+    lib.ExportOrbis<&posix_pthread_condattr_setpshared>("6xMew9+rZwI");
+    lib.ExportOrbis<&posix_pthread_condattr_setclock>("c-bxj027czs");
+    lib.ExportOrbis<&posix_pthread_condattr_getpshared>("Dn-DRWi9t54");
+    lib.ExportOrbis<&posix_pthread_condattr_getclock>("6qM3kO5S3Oo");
+    lib.ExportOrbis<&posix_pthread_condattr_destroy>("waPcxYiR3WA");
+    lib.ExportOrbis<&scePthreadCondInit>("2Tb92quprl0");
+    lib.ExportOrbis<&posix_pthread_cond_reltimedwait_np>("BmMjYxmew1w");
+    lib.ExportOrbis<&posix_pthread_cond_wait>("WKAXJ4XBPQ4");
+    lib.ExportOrbis<&posix_pthread_cond_signal>("kDh-NfxgMtE");
+    lib.ExportOrbis<&posix_pthread_cond_signalto_np>("o69RpYO-Mu0");
+    lib.ExportOrbis<&posix_pthread_cond_broadcast>("JGgj7Uvrl+A");
+    lib.ExportOrbis<&posix_pthread_cond_destroy>("g+PZd2hiacg");
 }
 
 } // namespace Libraries::Kernel

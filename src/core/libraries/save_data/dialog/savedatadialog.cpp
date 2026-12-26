@@ -139,27 +139,18 @@ Status PS4_SYSV_ABI sceSaveDataDialogUpdateStatus() {
     return g_status;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("fH46Lag88XY", "libSceSaveDataDialog", 1, "libSceSaveDataDialog",
-                 sceSaveDataDialogClose);
-    LIB_FUNCTION("yEiJ-qqr6Cg", "libSceSaveDataDialog", 1, "libSceSaveDataDialog",
-                 sceSaveDataDialogGetResult);
-    LIB_FUNCTION("ERKzksauAJA", "libSceSaveDataDialog", 1, "libSceSaveDataDialog",
-                 sceSaveDataDialogGetStatus);
-    LIB_FUNCTION("s9e3+YpRnzw", "libSceSaveDataDialog", 1, "libSceSaveDataDialog",
-                 sceSaveDataDialogInitialize);
-    LIB_FUNCTION("en7gNVnh878", "libSceSaveDataDialog", 1, "libSceSaveDataDialog",
-                 sceSaveDataDialogIsReadyToDisplay);
-    LIB_FUNCTION("4tPhsP6FpDI", "libSceSaveDataDialog", 1, "libSceSaveDataDialog",
-                 sceSaveDataDialogOpen);
-    LIB_FUNCTION("V-uEeFKARJU", "libSceSaveDataDialog", 1, "libSceSaveDataDialog",
-                 sceSaveDataDialogProgressBarInc);
-    LIB_FUNCTION("hay1CfTmLyA", "libSceSaveDataDialog", 1, "libSceSaveDataDialog",
-                 sceSaveDataDialogProgressBarSetValue);
-    LIB_FUNCTION("YuH2FA7azqQ", "libSceSaveDataDialog", 1, "libSceSaveDataDialog",
-                 sceSaveDataDialogTerminate);
-    LIB_FUNCTION("KK3Bdg1RWK0", "libSceSaveDataDialog", 1, "libSceSaveDataDialog",
-                 sceSaveDataDialogUpdateStatus);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceSaveDataDialog", 1, "libSceSaveDataDialog");
+    lib.Export<&sceSaveDataDialogClose>("fH46Lag88XY");
+    lib.Export<&sceSaveDataDialogGetResult>("yEiJ-qqr6Cg");
+    lib.Export<&sceSaveDataDialogGetStatus>("ERKzksauAJA");
+    lib.Export<&sceSaveDataDialogInitialize>("s9e3+YpRnzw");
+    lib.Export<&sceSaveDataDialogIsReadyToDisplay>("en7gNVnh878");
+    lib.Export<&sceSaveDataDialogOpen>("4tPhsP6FpDI");
+    lib.Export<&sceSaveDataDialogProgressBarInc>("V-uEeFKARJU");
+    lib.Export<&sceSaveDataDialogProgressBarSetValue>("hay1CfTmLyA");
+    lib.Export<&sceSaveDataDialogTerminate>("YuH2FA7azqQ");
+    lib.Export<&sceSaveDataDialogUpdateStatus>("KK3Bdg1RWK0");
 };
 
 } // namespace Libraries::SaveData::Dialog

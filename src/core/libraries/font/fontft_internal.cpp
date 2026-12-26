@@ -391,7 +391,7 @@ bool AcquireFontLock(Libraries::Font::FontHandleOpaqueNative* font, u32& out_pre
             return false;
         }
         if (static_cast<s32>(lock_word) < 0) {
-            Libraries::Kernel::sceKernelUsleep(0x1e);
+            Core::SleepGuestHost(0x1e);
             continue;
         }
         std::atomic_ref<u32> ref(font->lock_word);
@@ -401,7 +401,7 @@ bool AcquireFontLock(Libraries::Font::FontHandleOpaqueNative* font, u32& out_pre
             out_prev_lock_word = lock_word;
             return true;
         }
-        Libraries::Kernel::sceKernelUsleep(0x1e);
+        Core::SleepGuestHost(0x1e);
     }
 }
 
@@ -423,7 +423,7 @@ bool AcquireCachedStyleLock(Libraries::Font::FontHandleOpaqueNative* font,
             return false;
         }
         if (static_cast<s32>(lock_word) < 0) {
-            Libraries::Kernel::sceKernelUsleep(0x1e);
+            Core::SleepGuestHost(0x1e);
             continue;
         }
         std::atomic_ref<u32> ref(font->cached_style.cache_lock_word);
@@ -433,7 +433,7 @@ bool AcquireCachedStyleLock(Libraries::Font::FontHandleOpaqueNative* font,
             out_prev_lock_word = lock_word;
             return true;
         }
-        Libraries::Kernel::sceKernelUsleep(0x1e);
+        Core::SleepGuestHost(0x1e);
     }
 }
 
@@ -496,7 +496,7 @@ std::uint8_t* AcquireFontCtxEntry(std::uint8_t* ctx, u32 idx, u32 mode_low, void
                 return entry_u8;
             }
         }
-        Libraries::Kernel::sceKernelUsleep(0x1e);
+        Core::SleepGuestHost(0x1e);
     }
 }
 
@@ -578,7 +578,7 @@ static std::uintptr_t AcquireRendererSelectionLock(RendererOpaque* renderer) {
                 return cur;
             }
         }
-        Libraries::Kernel::sceKernelUsleep(0x1e);
+        Core::SleepGuestHost(0x1e);
     }
 }
 

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // #include <boost/icl/interval_set.hpp>
@@ -33,7 +33,7 @@ public:
     }
 
     bool Destroy(IndexType index) {
-        if (!m_resources[index - MinIndex].has_value()) {
+        if (!IsValidIndex(index) || !m_resources[index - MinIndex].has_value()) {
             return false;
         }
         m_curr_cursor -= 1;
@@ -43,6 +43,9 @@ public:
     }
 
     ResourceType* Get(IndexType index) {
+        if (!IsValidIndex(index)) {
+            return nullptr;
+        }
         auto& resource = m_resources[index - MinIndex];
         if (!resource.has_value()) {
             return nullptr;
@@ -55,6 +58,11 @@ public:
     }
 
 private:
+    bool IsValidIndex(IndexType index) const {
+        // Indices below MinIndex wrap around to a large value and are rejected too.
+        return static_cast<size_t>(index - MinIndex) < m_resources.size();
+    }
+
     size_t m_curr_cursor = 0;
     std::array<IndexType, MaxIndex - MinIndex> m_free_indices;
     std::array<std::optional<ResourceType>, MaxIndex - MinIndex> m_resources;

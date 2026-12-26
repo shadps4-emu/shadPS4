@@ -229,25 +229,19 @@ Libraries::CommonDialog::Status PS4_SYSV_ABI sceNpProfileDialogUpdateStatus() {
     return g_status;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("uj9Cz7Tk0cc", "libSceNpProfileDialogCompat", 1, "libSceNpProfileDialog",
-                 sceNpProfileDialogOpen);
-    LIB_FUNCTION("wkwjz0Xdo2A", "libSceNpProfileDialog", 1, "libSceNpProfileDialog",
-                 sceNpProfileDialogClose);
-    LIB_FUNCTION("8rhLl1-0W-o", "libSceNpProfileDialog", 1, "libSceNpProfileDialog",
-                 sceNpProfileDialogGetResult);
-    LIB_FUNCTION("3BqoiFOjSsk", "libSceNpProfileDialog", 1, "libSceNpProfileDialog",
-                 sceNpProfileDialogGetStatus);
-    LIB_FUNCTION("Lg+NCE6pTwQ", "libSceNpProfileDialog", 1, "libSceNpProfileDialog",
-                 sceNpProfileDialogInitialize);
-    LIB_FUNCTION("uj9Cz7Tk0cc", "libSceNpProfileDialog", 1, "libSceNpProfileDialog",
-                 sceNpProfileDialogOpen);
-    LIB_FUNCTION("nrQRlLKzdwE", "libSceNpProfileDialog", 1, "libSceNpProfileDialog",
-                 sceNpProfileDialogOpenA);
-    LIB_FUNCTION("0Sp9vJcB1-w", "libSceNpProfileDialog", 1, "libSceNpProfileDialog",
-                 sceNpProfileDialogTerminate);
-    LIB_FUNCTION("haVZE9FgKqE", "libSceNpProfileDialog", 1, "libSceNpProfileDialog",
-                 sceNpProfileDialogUpdateStatus);
-};
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib_compat = module.AddLibrary("libSceNpProfileDialogCompat", 1, "libSceNpProfileDialog");
+    lib_compat.Export<&sceNpProfileDialogOpen>("uj9Cz7Tk0cc");
+
+    auto& lib = module.AddLibrary("libSceNpProfileDialog", 1, "libSceNpProfileDialog");
+    lib.Export<&sceNpProfileDialogClose>("wkwjz0Xdo2A");
+    lib.Export<&sceNpProfileDialogGetResult>("8rhLl1-0W-o");
+    lib.Export<&sceNpProfileDialogGetStatus>("3BqoiFOjSsk");
+    lib.Export<&sceNpProfileDialogInitialize>("Lg+NCE6pTwQ");
+    lib.Export<&sceNpProfileDialogOpen>("uj9Cz7Tk0cc");
+    lib.Export<&sceNpProfileDialogOpenA>("nrQRlLKzdwE");
+    lib.Export<&sceNpProfileDialogTerminate>("0Sp9vJcB1-w");
+    lib.Export<&sceNpProfileDialogUpdateStatus>("haVZE9FgKqE");
+}
 
 } // namespace Libraries::Np::NpProfileDialog

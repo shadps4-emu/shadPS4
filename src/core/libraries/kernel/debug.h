@@ -3,12 +3,12 @@
 
 #pragma once
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Kernel {
 
-void RegisterDebug(Core::Loader::SymbolsResolver* sym);
+void RegisterDebug(HleModuleDefinition& module);
 
 } // namespace Libraries::Kernel

@@ -10,9 +10,9 @@ std::shared_ptr<BaseDevice> ConsoleDevice::Create(u32 handle, const char*, s32, 
     return std::static_pointer_cast<BaseDevice>(std::make_shared<ConsoleDevice>(handle));
 }
 
-s32 ConsoleDevice::ioctl(u64 cmd, Common::VaCtx* args) {
+KernelError ConsoleDevice::ioctl(u32 cmd, void* args) {
     LOG_ERROR(Kernel_Fs, "(STUBBED) called, cmd = {:#x}", cmd);
-    return 0;
+    return KernelError::Ok;
 }
 
 s64 ConsoleDevice::write(const void* buf, u64 nbytes) {

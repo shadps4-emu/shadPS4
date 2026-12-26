@@ -21,6 +21,7 @@
 #include "core/libraries/audio/audioout.h"
 #include "core/libraries/audio/audioout_backend.h"
 #include "core/libraries/audio/audioout_error.h"
+#include "core/libraries/kernel/threads.h"
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/pad/pad_errors.h"
@@ -28,6 +29,17 @@
 #include "core/user_settings.h"
 
 namespace Libraries::AudioOut {
+
+struct LibkernelImports {
+    Symbol<&Kernel::posix_pthread_attr_destroy, "zHchY8ft5pk"> posix_pthread_attr_destroy;
+    Symbol<&Kernel::posix_pthread_attr_init, "wtkt-teR1so"> posix_pthread_attr_init;
+    Symbol<&Kernel::posix_pthread_attr_setstack, "-SrbXpGR1f0"> posix_pthread_attr_setstack;
+    Symbol<&Kernel::posix_pthread_create, "OxhIB8LB-PQ"> posix_pthread_create;
+    Symbol<&Kernel::posix_pthread_join, "h9CcP3J0oVM"> posix_pthread_join;
+};
+
+static const LibkernelImports* g_libkernel{};
+static constexpr size_t OutputThreadStackSize = 1_MB;
 
 // Port table with shared_ptr - use std::shared_mutex for RW locking
 std::array<std::shared_ptr<PortOut>, ORBIS_AUDIO_OUT_NUM_PORTS> port_table{};
@@ -293,6 +305,18 @@ static void ApplyGain(void* buffer, u32 frames, const AudioFormatInfo& format, f
     }
 }
 
+static void AudioOutputThread(std::shared_ptr<PortOut> port, const std::stop_token& stop);
+
+struct AudioOutputThreadArg {
+    std::shared_ptr<PortOut> port;
+};
+
+static void* PS4_SYSV_ABI AudioOutputThreadEntry(void* arg) {
+    std::unique_ptr<AudioOutputThreadArg> ctx{static_cast<AudioOutputThreadArg*>(arg)};
+    AudioOutputThread(ctx->port, ctx->port->output_thread_stop.get_token());
+    return nullptr;
+}
+
 static void AudioOutputThread(std::shared_ptr<PortOut> port, const std::stop_token& stop) {
     {
         const auto thread_name = fmt::format("shadPS4:AudioOutputThread:{}", fmt::ptr(port.get()));
@@ -326,7 +350,7 @@ static void AudioOutputThread(std::shared_ptr<PortOut> port, const std::stop_tok
                 port->impl->Output(port->output_buffer);
                 port->output_ready = false;
                 port->last_output_time =
-                    Kernel::sceKernelGetProcessTime(); // moved from sceAudioOutOutput TOOD recheck
+                    Core::GetGuestProcessTime(); // moved from sceAudioOutOutput TOOD recheck
             }
         }
 
@@ -510,7 +534,23 @@ s32 PS4_SYSV_ABI sceAudioOutOpen(UserService::OrbisUserServiceUserId user_id,
         }
 
         // Start output thread - pass shared_ptr by value to keep port alive
-        port->output_thread.Run([port](std::stop_token stop) { AudioOutputThread(port, stop); });
+        port->output_thread_stop = std::stop_source{};
+        Kernel::PthreadAttrT attr{};
+        g_libkernel->posix_pthread_attr_init(&attr);
+        port->output_thread_stack = Kernel::AllocateSystemStack(OutputThreadStackSize);
+        g_libkernel->posix_pthread_attr_setstack(&attr, port->output_thread_stack,
+                                                 OutputThreadStackSize);
+        auto* thread_arg = new AudioOutputThreadArg{port};
+        const int rc = g_libkernel->posix_pthread_create(&port->output_thread, &attr,
+                                                         AudioOutputThreadEntry, thread_arg);
+        g_libkernel->posix_pthread_attr_destroy(&attr);
+        if (rc != 0) {
+            delete thread_arg;
+            Kernel::FreeSystemStack(port->output_thread_stack, OutputThreadStackSize);
+            port->output_thread_stack = nullptr;
+            port->output_thread = nullptr;
+            throw std::runtime_error(fmt::format("Failed to create audio output thread: {}", rc));
+        }
 
         // Set initial volume
         port->impl->SetVolume(port->volume);
@@ -589,7 +629,15 @@ static s32 ClosePort(s32 handle, bool force) {
     }
 
     // Stop the output thread.
-    port->output_thread.Stop();
+    if (port->output_thread) {
+        port->output_thread_stop.request_stop();
+        g_libkernel->posix_pthread_join(port->output_thread, nullptr);
+        port->output_thread = nullptr;
+    }
+    if (port->output_thread_stack) {
+        Kernel::FreeSystemStack(port->output_thread_stack, OutputThreadStackSize);
+        port->output_thread_stack = nullptr;
+    }
 
     {
         std::unique_lock port_lock{port->mutex};
@@ -1502,109 +1550,91 @@ s32 PS4_SYSV_ABI sceAudioOutSetSystemDebugState(OrbisAudioOutSystemDebugStateEle
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("cx2dYFbzIAg", "libSceAudioOutDeviceService", 1, "libSceAudioOut",
-                 sceAudioOutDeviceIdOpen);
-    LIB_FUNCTION("tKumjQSzhys", "libSceAudioDeviceControl", 1, "libSceAudioOut",
-                 sceAudioDeviceControlGet);
-    LIB_FUNCTION("5ChfcHOf3SM", "libSceAudioDeviceControl", 1, "libSceAudioOut",
-                 sceAudioDeviceControlSet);
-    LIB_FUNCTION("Iz9X7ISldhs", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutA3dControl);
-    LIB_FUNCTION("9RVIoocOVAo", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutA3dExit);
-    LIB_FUNCTION("n7KgxE8rOuE", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutA3dInit);
-    LIB_FUNCTION("WBAO6-n0-4M", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutAttachToApplicationByPid);
-    LIB_FUNCTION("O3FM2WXIJaI", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutChangeAppModuleState);
-    LIB_FUNCTION("s1--uE9mBFw", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutClose);
-    LIB_FUNCTION("ol4LbeTG8mc", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutDetachFromApplicationByPid);
-    LIB_FUNCTION("r1V9IFEE+Ts", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutExConfigureOutputMode);
-    LIB_FUNCTION("wZakRQsWGos", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutExGetSystemInfo);
-    LIB_FUNCTION("xjjhT5uw08o", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutExPtClose);
-    LIB_FUNCTION("DsST7TNsyfo", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutExPtGetLastOutputTime);
-    LIB_FUNCTION("4UlW3CSuCa4", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutExPtOpen);
-    LIB_FUNCTION("Xcj8VTtnZw0", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutExSystemInfoIsSupportedAudioOutExMode);
-    LIB_FUNCTION("I3Fwcmkg5Po", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutGetFocusEnablePid);
-    LIB_FUNCTION("Y3lXfCFEWFY", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutGetHandleStatusInfo);
-    LIB_FUNCTION("-00OAutAw+c", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutGetInfo);
-    LIB_FUNCTION("RqmKxBqB8B4", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutGetInfoOpenNum);
-    LIB_FUNCTION("Ptlts326pds", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutGetLastOutputTime);
-    LIB_FUNCTION("GrQ9s4IrNaQ", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutGetPortState);
-    LIB_FUNCTION("c7mVozxJkPU", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutGetSimulatedBusUsableStatusByBusType);
-    LIB_FUNCTION("pWmS7LajYlo", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutGetSimulatedHandleStatusInfo);
-    LIB_FUNCTION("oPLghhAWgMM", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutGetSimulatedHandleStatusInfo2);
-    LIB_FUNCTION("5+r7JYHpkXg", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutGetSparkVss);
-    LIB_FUNCTION("R5hemoKKID8", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutGetSystemState);
-    LIB_FUNCTION("JfEPXVxhFqA", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutInit);
-    LIB_FUNCTION("n16Kdoxnvl0", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutInitIpmiGetSession);
-    LIB_FUNCTION("r+qKw+ueD+Q", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutMasteringGetState);
-    LIB_FUNCTION("xX4RLegarbg", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutMasteringInit);
-    LIB_FUNCTION("4055yaUg3EY", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutMasteringSetParam);
-    LIB_FUNCTION("RVWtUgoif5o", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutMasteringTerm);
-    LIB_FUNCTION("-LXhcGARw3k", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutMbusInit);
-    LIB_FUNCTION("ekNvsT22rsY", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutOpen);
-    LIB_FUNCTION("qLpSK75lXI4", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutOpenEx);
-    LIB_FUNCTION("QOQtbeDqsT4", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutOutput);
-    LIB_FUNCTION("w3PdaSTSwGE", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutOutputs);
-    LIB_FUNCTION("MapHTgeogbk", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutPtClose);
-    LIB_FUNCTION("YZaq+UKbriQ", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutPtGetLastOutputTime);
-    LIB_FUNCTION("xyT8IUCL3CI", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutPtOpen);
-    LIB_FUNCTION("o4OLQQqqA90", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutSetConnections);
-    LIB_FUNCTION("QHq2ylFOZ0k", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutSetConnectionsForUser);
-    LIB_FUNCTION("r9KGqGpwTpg", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutSetDevConnection);
-    LIB_FUNCTION("08MKi2E-RcE", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutSetHeadphoneOutMode);
-    LIB_FUNCTION("18IVGrIQDU4", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutSetJediJackVolume);
-    LIB_FUNCTION("h0o+D4YYr1k", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutSetJediSpkVolume);
-    LIB_FUNCTION("KI9cl22to7E", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutSetMainOutput);
-    LIB_FUNCTION("wVwPU50pS1c", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutSetMixLevelPadSpk);
-    LIB_FUNCTION("eeRsbeGYe20", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutSetMorpheusParam);
-    LIB_FUNCTION("IZrItPnflBM", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutSetMorpheusWorkingMode);
-    LIB_FUNCTION("Gy0ReOgXW00", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutSetPortConnections);
-    LIB_FUNCTION("oRBFflIrCg0", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutSetPortStatuses);
-    LIB_FUNCTION("ae-IVPMSWjU", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutSetRecMode);
-    LIB_FUNCTION("d3WL2uPE1eE", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutSetSparkParam);
-    LIB_FUNCTION("X7Cfsiujm8Y", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutSetUsbVolume);
-    LIB_FUNCTION("b+uAV89IlxE", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutSetVolume);
-    LIB_FUNCTION("rho9DH-0ehs", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutSetVolumeDown);
-    LIB_FUNCTION("I91P0HAPpjw", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutStartAuxBroadcast);
-    LIB_FUNCTION("uo+eoPzdQ-s", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutStartSharePlay);
-    LIB_FUNCTION("AImiaYFrKdc", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutStopAuxBroadcast);
-    LIB_FUNCTION("teCyKKZPjME", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutStopSharePlay);
-    LIB_FUNCTION("95bdtHdNUic", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutSuspendResume);
-    LIB_FUNCTION("oRJZnXxok-M", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutSysConfigureOutputMode);
-    LIB_FUNCTION("Tf9-yOJwF-A", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutSysGetHdmiMonitorInfo);
-    LIB_FUNCTION("y2-hP-KoTMI", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutSysGetSystemInfo);
-    LIB_FUNCTION("YV+bnMvMfYg", "libSceAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutSysHdmiMonitorInfoIsSupportedAudioOutMode);
-    LIB_FUNCTION("JEHhANREcLs", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutSystemControlGet);
-    LIB_FUNCTION("9CHWVv6r3Dg", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutSystemControlSet);
-    LIB_FUNCTION("Mt7JB3lOyJk", "libSceAudioOutSparkControl", 1, "libSceAudioOut",
-                 sceAudioOutSparkControlSetEqCoef);
-    LIB_FUNCTION("7UsdDOEvjlk", "libSceDbgAudioOut", 1, "libSceAudioOut",
-                 sceAudioOutSetSystemDebugState);
+void RegisterLib(HleModuleDefinition& module) {
+    g_libkernel = &module.AddImports<LibkernelImports>("libkernel", "libkernel", 1);
+
+    auto& lib_deviceservice = module.AddLibrary("libSceAudioOutDeviceService", 1, "libSceAudioOut");
+    lib_deviceservice.Export<&sceAudioOutDeviceIdOpen>("cx2dYFbzIAg");
+
+    auto& lib_audiodevicecontrol =
+        module.AddLibrary("libSceAudioDeviceControl", 1, "libSceAudioOut");
+    lib_audiodevicecontrol.Export<&sceAudioDeviceControlGet>("tKumjQSzhys");
+    lib_audiodevicecontrol.Export<&sceAudioDeviceControlSet>("5ChfcHOf3SM");
+
+    auto& lib = module.AddLibrary("libSceAudioOut", 1, "libSceAudioOut");
+    lib.Export<&sceAudioOutA3dControl>("Iz9X7ISldhs");
+    lib.Export<&sceAudioOutA3dExit>("9RVIoocOVAo");
+    lib.Export<&sceAudioOutA3dInit>("n7KgxE8rOuE");
+    lib.Export<&sceAudioOutAttachToApplicationByPid>("WBAO6-n0-4M");
+    lib.Export<&sceAudioOutChangeAppModuleState>("O3FM2WXIJaI");
+    lib.Export<&sceAudioOutClose>("s1--uE9mBFw");
+    lib.Export<&sceAudioOutDetachFromApplicationByPid>("ol4LbeTG8mc");
+    lib.Export<&sceAudioOutExConfigureOutputMode>("r1V9IFEE+Ts");
+    lib.Export<&sceAudioOutExGetSystemInfo>("wZakRQsWGos");
+    lib.Export<&sceAudioOutExPtClose>("xjjhT5uw08o");
+    lib.Export<&sceAudioOutExPtGetLastOutputTime>("DsST7TNsyfo");
+    lib.Export<&sceAudioOutExPtOpen>("4UlW3CSuCa4");
+    lib.Export<&sceAudioOutExSystemInfoIsSupportedAudioOutExMode>("Xcj8VTtnZw0");
+    lib.Export<&sceAudioOutGetFocusEnablePid>("I3Fwcmkg5Po");
+    lib.Export<&sceAudioOutGetHandleStatusInfo>("Y3lXfCFEWFY");
+    lib.Export<&sceAudioOutGetInfo>("-00OAutAw+c");
+    lib.Export<&sceAudioOutGetInfoOpenNum>("RqmKxBqB8B4");
+    lib.Export<&sceAudioOutGetLastOutputTime>("Ptlts326pds");
+    lib.Export<&sceAudioOutGetPortState>("GrQ9s4IrNaQ");
+    lib.Export<&sceAudioOutGetSimulatedBusUsableStatusByBusType>("c7mVozxJkPU");
+    lib.Export<&sceAudioOutGetSimulatedHandleStatusInfo>("pWmS7LajYlo");
+    lib.Export<&sceAudioOutGetSimulatedHandleStatusInfo2>("oPLghhAWgMM");
+    lib.Export<&sceAudioOutGetSparkVss>("5+r7JYHpkXg");
+    lib.Export<&sceAudioOutGetSystemState>("R5hemoKKID8");
+    lib.Export<&sceAudioOutInit>("JfEPXVxhFqA");
+    lib.Export<&sceAudioOutInitIpmiGetSession>("n16Kdoxnvl0");
+    lib.Export<&sceAudioOutMasteringGetState>("r+qKw+ueD+Q");
+    lib.Export<&sceAudioOutMasteringInit>("xX4RLegarbg");
+    lib.Export<&sceAudioOutMasteringSetParam>("4055yaUg3EY");
+    lib.Export<&sceAudioOutMasteringTerm>("RVWtUgoif5o");
+    lib.Export<&sceAudioOutMbusInit>("-LXhcGARw3k");
+    lib.Export<&sceAudioOutOpen>("ekNvsT22rsY");
+    lib.Export<&sceAudioOutOpenEx>("qLpSK75lXI4");
+    lib.Export<&sceAudioOutOutput>("QOQtbeDqsT4");
+    lib.Export<&sceAudioOutOutputs>("w3PdaSTSwGE");
+    lib.Export<&sceAudioOutPtClose>("MapHTgeogbk");
+    lib.Export<&sceAudioOutPtGetLastOutputTime>("YZaq+UKbriQ");
+    lib.Export<&sceAudioOutPtOpen>("xyT8IUCL3CI");
+    lib.Export<&sceAudioOutSetConnections>("o4OLQQqqA90");
+    lib.Export<&sceAudioOutSetConnectionsForUser>("QHq2ylFOZ0k");
+    lib.Export<&sceAudioOutSetDevConnection>("r9KGqGpwTpg");
+    lib.Export<&sceAudioOutSetHeadphoneOutMode>("08MKi2E-RcE");
+    lib.Export<&sceAudioOutSetJediJackVolume>("18IVGrIQDU4");
+    lib.Export<&sceAudioOutSetJediSpkVolume>("h0o+D4YYr1k");
+    lib.Export<&sceAudioOutSetMainOutput>("KI9cl22to7E");
+    lib.Export<&sceAudioOutSetMixLevelPadSpk>("wVwPU50pS1c");
+    lib.Export<&sceAudioOutSetMorpheusParam>("eeRsbeGYe20");
+    lib.Export<&sceAudioOutSetMorpheusWorkingMode>("IZrItPnflBM");
+    lib.Export<&sceAudioOutSetPortConnections>("Gy0ReOgXW00");
+    lib.Export<&sceAudioOutSetPortStatuses>("oRBFflIrCg0");
+    lib.Export<&sceAudioOutSetRecMode>("ae-IVPMSWjU");
+    lib.Export<&sceAudioOutSetSparkParam>("d3WL2uPE1eE");
+    lib.Export<&sceAudioOutSetUsbVolume>("X7Cfsiujm8Y");
+    lib.Export<&sceAudioOutSetVolume>("b+uAV89IlxE");
+    lib.Export<&sceAudioOutSetVolumeDown>("rho9DH-0ehs");
+    lib.Export<&sceAudioOutStartAuxBroadcast>("I91P0HAPpjw");
+    lib.Export<&sceAudioOutStartSharePlay>("uo+eoPzdQ-s");
+    lib.Export<&sceAudioOutStopAuxBroadcast>("AImiaYFrKdc");
+    lib.Export<&sceAudioOutStopSharePlay>("teCyKKZPjME");
+    lib.Export<&sceAudioOutSuspendResume>("95bdtHdNUic");
+    lib.Export<&sceAudioOutSysConfigureOutputMode>("oRJZnXxok-M");
+    lib.Export<&sceAudioOutSysGetHdmiMonitorInfo>("Tf9-yOJwF-A");
+    lib.Export<&sceAudioOutSysGetSystemInfo>("y2-hP-KoTMI");
+    lib.Export<&sceAudioOutSysHdmiMonitorInfoIsSupportedAudioOutMode>("YV+bnMvMfYg");
+
+    lib.Export<&sceAudioOutSystemControlGet>("JEHhANREcLs");
+    lib.Export<&sceAudioOutSystemControlSet>("9CHWVv6r3Dg");
+
+    auto& lib_sparkcontrol = module.AddLibrary("libSceAudioOutSparkControl", 1, "libSceAudioOut");
+    lib_sparkcontrol.Export<&sceAudioOutSparkControlSetEqCoef>("Mt7JB3lOyJk");
+
+    auto& lib_dbg = module.AddLibrary("libSceDbgAudioOut", 1, "libSceAudioOut");
+    lib_dbg.Export<&sceAudioOutSetSystemDebugState>("7UsdDOEvjlk");
 };
 
 } // namespace Libraries::AudioOut

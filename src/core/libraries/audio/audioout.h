@@ -8,9 +8,14 @@
 #include <mutex>
 
 #include "common/bit_field.h"
+#include "common/polyfill_thread.h"
 #include "core/libraries/audio/audioout_mastering.h"
-#include "core/libraries/kernel/threads.h"
+#include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/system/userservice.h"
+
+namespace Libraries {
+struct HleModuleDefinition;
+}
 
 namespace Libraries::AudioOut {
 
@@ -328,7 +333,9 @@ struct PortOut {
     bool output_ready = false;
     bool closing = false;
     u32 output_waiters = 0;
-    Kernel::Thread output_thread{};
+    Kernel::PthreadT output_thread{};
+    void* output_thread_stack{};
+    std::stop_source output_thread_stop;
 
     OrbisAudioOutPort type;
     AudioFormatInfo format_info;
@@ -431,5 +438,5 @@ s32 PS4_SYSV_ABI sceAudioOutSetSystemDebugState(OrbisAudioOutSystemDebugStateEle
                                                 OrbisAudioOutSystemDebugStateParam* param);
 s32 ForceClosePort(s32 handle);
 void AdjustVol();
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::AudioOut

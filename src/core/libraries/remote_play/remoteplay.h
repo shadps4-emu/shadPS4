@@ -6,8 +6,8 @@
 #include <core/libraries/system/userservice.h>
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 // returning codes in sceRemoteplayGetConnectionStatus pstatus
@@ -60,5 +60,5 @@ int PS4_SYSV_ABI sceRemoteplaySetRpMode();
 int PS4_SYSV_ABI sceRemoteplayTerminate();
 int PS4_SYSV_ABI Func_1D5EE365ED5FADB3();
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Remoteplay

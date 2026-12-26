@@ -21,14 +21,12 @@ asm(R"(
   pushq %r15
 
   # save stack check registers
-  movq %gs:0x08, %r14 # teb->stack_bottom
-  movq %gs:0x10, %r15 # teb->stack_top
+  movq %gs:0x08, %r14 # teb->NtTib.StackBase
+  movq %gs:0x10, %r15 # teb->NtTib.StackLimit
 
-  # disable stack checks
-  movq $-1, %rcx
-  movq %rcx, %gs:0x08 # teb->stack_bottom = -1
-  xorq %rcx, %rcx 
-  movq %rcx, %gs:0x10 # teb->stack_top = 0
+  # Set the active stack bounds for Windows stack checks and unwinding.
+  movq %r8, %gs:0x08 # teb->NtTib.StackBase
+  movq %rcx, %gs:0x10 # teb->NtTib.StackLimit
 )");
 
 #endif
@@ -37,7 +35,13 @@ asm(R"(
   movq %rsp, %r12
   movq %rbp, %r13
   movq %rdx, %rsp
-  movq %rdx, %rbp
+
+  # setup initial stack frame
+  pushq $0
+  pushq $0
+  movq %rsp, %rbp
+  subq $32, %rsp
+
   callq *%rsi
   movq %r13, %rbp
   movq %r12, %rsp
@@ -47,8 +51,8 @@ asm(R"(
 
 asm(R"(
   # restore stack check registers
-  movq %r14, %gs:0x08 # teb->stack_bottom
-  movq %r15, %gs:0x10 # teb->stack_top
+  movq %r14, %gs:0x08 # teb->NtTib.StackBase
+  movq %r15, %gs:0x10 # teb->NtTib.StackLimit
   popq %r15
   popq %r14
 )");
