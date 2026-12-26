@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "common/elf_info.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/posix_error.h"
 #include "core/libraries/kernel/threads/pthread.h"
@@ -155,7 +156,7 @@ int PS4_SYSV_ABI posix_pthread_attr_setscope(PthreadAttrT* attr, PthreadAttrFlag
     if (attr == nullptr || *attr == nullptr) {
         return POSIX_EINVAL;
     }
-    if (contentionscope != PthreadAttrFlags::ScopeProcess ||
+    if (contentionscope != PthreadAttrFlags::ScopeProcess &&
         contentionscope != PthreadAttrFlags::ScopeSystem) {
         return POSIX_EINVAL;
     }
@@ -273,10 +274,19 @@ int PS4_SYSV_ABI posix_pthread_attr_getaffinity_np(const PthreadAttrT* pattr, si
     if (attr == nullptr) {
         return POSIX_EINVAL;
     }
-    if (attr->cpuset != nullptr)
+    if (cpusetsize < sizeof(Cpuset)) {
+        return POSIX_EINVAL;
+    }
+    if (attr->cpuset != nullptr) {
         memcpy(cpusetp, attr->cpuset, std::min(cpusetsize, attr->cpusetsize));
-    else
-        memset(cpusetp, -1, cpusetsize);
+    } else {
+        auto& attrs = Common::ElfInfo::Instance().GetPSFAttributes();
+        u32 is_cpu6 = attrs.six_cpu_mode.Value();
+
+        Cpuset default_set{};
+        default_set.bits = (u64{1} << (is_cpu6 == 1 ? 6 : 7)) - 1;
+        memcpy(cpusetp, &default_set, std::min(cpusetsize, sizeof(Cpuset)));
+    }
     return 0;
 }
 
