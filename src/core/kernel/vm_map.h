@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <shared_mutex>
 #include <string_view>
 #include <vector>
@@ -124,10 +125,16 @@ struct VmMapEntry : SplayTreeNode {
     s32 wired_count{};
     u64 obj_entry_id{};
     VAddr anon_addr{};
+    VAddr budget_start{};
     char name[32]{};
 
     u64 Size() const {
         return end - start;
+    }
+
+    u64 BudgetSize() const {
+        const VAddr charged_start = std::max(start, budget_start);
+        return end > charged_start ? end - charged_start : 0;
     }
 
     bool IsFree() const {
