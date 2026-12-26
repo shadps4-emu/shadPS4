@@ -14,12 +14,12 @@
 #include "common/endian.h"
 #include "common/io_file.h"
 #include "common/logging/log.h"
-#include "common/path_util.h"
 #include "common/singleton.h"
 #include "core/file_format/psf.h"
 #include "core/file_format/rif.h"
 #include "core/file_sys/fs.h"
 #include "core/libraries/libs.h"
+#include "core/user_settings.h"
 #include "np_entitlement_access.h"
 #include "np_entitlement_access_error.h"
 
@@ -28,15 +28,10 @@ namespace Libraries::Np::NpEntitlementAccess {
 static std::atomic<bool> is_initialized{false};
 static std::atomic<u32> next_request_id{1};
 
-static std::vector<std::string> GetCandidateServiceIds() {
+static std::vector<std::string> GetCandidateServiceIds(const std::filesystem::path& licenses_dir) {
     std::vector<std::string> service_ids;
     auto* param_sfo = Common::Singleton<PSF>::Instance();
     if (!param_sfo) {
-        return service_ids;
-    }
-
-    const auto& licenses_dir = Common::FS::GetUserPath(Common::FS::PathType::LicensesDir);
-    if (!std::filesystem::exists(licenses_dir)) {
         return service_ids;
     }
 
@@ -71,39 +66,36 @@ static std::optional<u32> QueryLicenseSkuFlag() {
         }
     }
 
-    const auto& licenses_dir = Common::FS::GetUserPath(Common::FS::PathType::LicensesDir);
-    if (!std::filesystem::exists(licenses_dir)) {
-        return std::nullopt;
-    }
+    for (const auto& licenses_dir : UserManagement.GetLicenseDirectories()) {
+        const auto service_ids = GetCandidateServiceIds(licenses_dir);
+        for (const auto& service_id : service_ids) {
+            std::filesystem::path idx_path = licenses_dir / fmt::format("{}.idx", service_id);
+            std::filesystem::path rif_path = licenses_dir / fmt::format("{}.rif", service_id);
 
-    const auto service_ids = GetCandidateServiceIds();
-    for (const auto& service_id : service_ids) {
-        std::filesystem::path idx_path = licenses_dir / fmt::format("{}.idx", service_id);
-        std::filesystem::path rif_path = licenses_dir / fmt::format("{}.rif", service_id);
-
-        if (std::filesystem::exists(idx_path) && std::filesystem::exists(rif_path)) {
-            RIF rif;
-            if (rif.Open(idx_path, rif_path)) {
-                if (auto sku = rif.GetSkuFlag(); sku.has_value()) {
-                    LOG_INFO(Lib_NpCommon, "Found SKU flag 0x{:x} from license container {}", *sku,
-                             service_id);
-                    return sku;
+            if (std::filesystem::exists(idx_path) && std::filesystem::exists(rif_path)) {
+                RIF rif;
+                if (rif.Open(idx_path, rif_path)) {
+                    if (auto sku = rif.GetSkuFlag(); sku.has_value()) {
+                        LOG_INFO(Lib_NpCommon, "Found SKU flag 0x{:x} from license container {}",
+                                 *sku, service_id);
+                        return sku;
+                    }
                 }
             }
-        }
 
-        if (std::filesystem::exists(rif_path)) {
-            Common::FS::IOFile f(rif_path, Common::FS::FileAccessMode::Read);
-            if (f.IsOpen() && f.GetSize() >= sizeof(RIFData)) {
-                RIFData r{};
-                if (f.Read(r) > 0 && r.magic == RIF_MAGIC) {
-                    u16 val_le = static_cast<u16>(r.sku_flag);
-                    u16 val_be = std::byteswap(val_le);
-                    u32 flag = (val_be != 0 && val_be < 0x100) ? val_be : val_le;
-                    if (flag != 0) {
-                        LOG_INFO(Lib_NpCommon, "Found SKU flag 0x{:x} from single RIF {}", flag,
-                                 service_id);
-                        return flag;
+            if (std::filesystem::exists(rif_path)) {
+                Common::FS::IOFile f(rif_path, Common::FS::FileAccessMode::Read);
+                if (f.IsOpen() && f.GetSize() >= sizeof(RIFData)) {
+                    RIFData r{};
+                    if (f.Read(r) > 0 && r.magic == RIF_MAGIC) {
+                        u16 val_le = static_cast<u16>(r.sku_flag);
+                        u16 val_be = std::byteswap(val_le);
+                        u32 flag = (val_be != 0 && val_be < 0x100) ? val_be : val_le;
+                        if (flag != 0) {
+                            LOG_INFO(Lib_NpCommon, "Found SKU flag 0x{:x} from single RIF {}", flag,
+                                     service_id);
+                            return flag;
+                        }
                     }
                 }
             }
@@ -113,41 +105,42 @@ static std::optional<u32> QueryLicenseSkuFlag() {
     return std::nullopt;
 }
 
-static bool QueryLicenseEntitlementKey(std::string_view label, std::span<u8, 16> out_key) {
-    const auto& licenses_dir = Common::FS::GetUserPath(Common::FS::PathType::LicensesDir);
-    if (!std::filesystem::exists(licenses_dir)) {
-        return false;
-    }
+static bool QueryLicenseEntitlementKey(s32 user_id, std::string_view label,
+                                       std::span<u8, 16> out_key) {
+    const auto license_dirs = UserManagement.GetLicenseDirectories(user_id);
+    for (const auto& licenses_dir : license_dirs) {
+        const auto service_ids = GetCandidateServiceIds(licenses_dir);
+        for (const auto& service_id : service_ids) {
+            std::filesystem::path idx_path = licenses_dir / fmt::format("{}.idx", service_id);
+            std::filesystem::path rif_path = licenses_dir / fmt::format("{}.rif", service_id);
 
-    const auto service_ids = GetCandidateServiceIds();
-    for (const auto& service_id : service_ids) {
-        std::filesystem::path idx_path = licenses_dir / fmt::format("{}.idx", service_id);
-        std::filesystem::path rif_path = licenses_dir / fmt::format("{}.rif", service_id);
-
-        if (std::filesystem::exists(idx_path) && std::filesystem::exists(rif_path)) {
-            RIF rif;
-            if (rif.Open(idx_path, rif_path)) {
-                if (rif.GetEntitlementKey(label, out_key)) {
-                    LOG_INFO(Lib_NpCommon, "Found entitlement key for {} in {}", label, service_id);
-                    return true;
+            if (std::filesystem::exists(idx_path) && std::filesystem::exists(rif_path)) {
+                RIF rif;
+                if (rif.Open(idx_path, rif_path)) {
+                    if (rif.GetEntitlementKey(label, out_key)) {
+                        LOG_INFO(Lib_NpCommon, "Found entitlement key for {} in {}", label,
+                                 service_id);
+                        return true;
+                    }
                 }
             }
         }
     }
 
-    // Fallback: search all .idx files in licenses_dir if candidate service IDs didn't match
-    std::error_code ec;
-    for (const auto& entry : std::filesystem::directory_iterator(licenses_dir, ec)) {
-        if (entry.path().extension() == ".idx") {
-            const auto base_path = entry.path().parent_path() / entry.path().stem();
-            const auto rif_path = base_path.string() + ".rif";
-            if (std::filesystem::exists(rif_path)) {
-                RIF rif;
-                if (rif.Open(entry.path(), rif_path)) {
-                    if (rif.GetEntitlementKey(label, out_key)) {
-                        LOG_INFO(Lib_NpCommon, "Found entitlement key for {} in fallback {}", label,
-                                 entry.path().stem().string());
-                        return true;
+    for (const auto& licenses_dir : license_dirs) {
+        std::error_code ec;
+        for (const auto& entry : std::filesystem::directory_iterator(licenses_dir, ec)) {
+            if (entry.path().extension() == ".idx") {
+                const auto base_path = entry.path().parent_path() / entry.path().stem();
+                const auto rif_path = base_path.string() + ".rif";
+                if (std::filesystem::exists(rif_path)) {
+                    RIF rif;
+                    if (rif.Open(entry.path(), rif_path)) {
+                        if (rif.GetEntitlementKey(label, out_key)) {
+                            LOG_INFO(Lib_NpCommon, "Found entitlement key for {} in fallback {}",
+                                     label, entry.path().stem().string());
+                            return true;
+                        }
                     }
                 }
             }
@@ -157,9 +150,9 @@ static bool QueryLicenseEntitlementKey(std::string_view label, std::span<u8, 16>
     return false;
 }
 
-static bool QueryLicenseEntitlementExists(std::string_view label) {
+static bool QueryLicenseEntitlementExists(s32 user_id, std::string_view label) {
     u8 dummy_key[16];
-    return QueryLicenseEntitlementKey(label, dummy_key);
+    return QueryLicenseEntitlementKey(user_id, label, dummy_key);
 }
 
 void PS4_SYSV_ABI dummy() {}
@@ -215,7 +208,7 @@ int PS4_SYSV_ABI sceNpEntitlementAccessGetAddcontEntitlementInfo(int user_id,
         return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_PARAMETER;
     }
 
-    if (!QueryLicenseEntitlementExists(entitlement_label)) {
+    if (!QueryLicenseEntitlementExists(user_id, entitlement_label)) {
         LOG_WARNING(Lib_NpCommon, "Addcont entitlement {} not found", entitlement_label);
         return ORBIS_NP_ENTITLEMENT_ACCESS_ERROR_NOT_FOUND;
     }
@@ -236,7 +229,7 @@ int PS4_SYSV_ABI sceNpEntitlementAccessGetEntitlementKey(int user_id, const char
     }
 
     std::span<u8, 16> key_span(reinterpret_cast<u8*>(out_key), 16);
-    if (QueryLicenseEntitlementKey(entitlement_label, key_span)) {
+    if (QueryLicenseEntitlementKey(user_id, entitlement_label, key_span)) {
         return ORBIS_OK;
     }
 
