@@ -14,6 +14,7 @@ struct LibkernelImports {
     Symbol<&Kernel::sceKernelIsNeoMode, "WslcK1FQcGI"> sceKernelIsNeoMode;
     Symbol<&Kernel::sceKernelLoadStartModuleForSysmodule, "Gg3+yWL6DWU">
         sceKernelLoadStartModuleForSysmodule;
+    Symbol<&Kernel::sceKernelStopUnloadModule, "QKd0qM58Qes"> sceKernelStopUnloadModule;
 };
 
 extern const LibkernelImports* g_libkernel;

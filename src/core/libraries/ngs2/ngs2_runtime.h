@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include <array>
 #include <deque>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -31,7 +33,10 @@ enum class VoiceParamId : u32 {
     Callback = 7,
     SamplerSetup = 0x10000000,
     SamplerWaveformBlocks = 0x10000001,
+    SamplerPitch = 0x10000005,
+    SubmixerSetup = 0x20000000,
     MasteringSetup = 0x30000000,
+    MasteringOutput = 0x30000005,
 };
 
 enum class WaveformType : u32 {
@@ -43,6 +48,10 @@ enum class WaveformType : u32 {
     PcmI32BigEndian = 0x17,
     PcmF32LittleEndian = 0x18,
     PcmF32BigEndian = 0x19,
+    Vag = 0x20,
+    Hevag = 0x21,
+    Atrac9 = 0x40,
+    Atrac9Alt = 0x42,
 };
 
 constexpr u32 MaxVoiceChannels = 8;
@@ -58,16 +67,23 @@ struct VoicePort {
 
 struct SamplerBlock {
     const u8* data{};
+    std::vector<float> decodedPcm;
     u32 numFrames{};
     u32 numRepeats{};
     double position{};
     u32 countedFrames{};
 };
 
+struct Atrac9HandleDeleter {
+    void operator()(void* handle) const;
+};
+
 class SamplerVoice {
 public:
     s32 Setup(const OrbisNgs2WaveformFormat& format);
-    s32 AddBlocks(const void* data, u32 numBlocks, const OrbisNgs2WaveformBlock* blocks);
+    s32 AddBlocks(const void* data, u32 numBlocks, const OrbisNgs2WaveformBlock* blocks,
+                  u32 flags = 0);
+    void SetPitch(float ratio);
     void Reset();
     void Stop();
     void Render(std::span<float> out, u32 numFrames, u32 systemSampleRate);
@@ -102,6 +118,16 @@ private:
     u32 frameBytes{};
     u64 numDecodedSamples{};
     const void* waveformData{};
+    float pitchRatio{1.0f};
+    std::unique_ptr<void, Atrac9HandleDeleter> at9Handle;
+    int at9Channels{};
+    int at9FrameSamples{};
+    int at9SuperframeSize{};
+    int at9FramesInSuperframe{};
+    int at9FrameIndex{};
+    int at9SuperframeRemain{};
+    std::array<s32, MaxVoiceChannels> vagHist1{};
+    std::array<s32, MaxVoiceChannels> vagHist2{};
     std::deque<SamplerBlock> blocks;
 };
 
@@ -118,7 +144,16 @@ public:
         return setup;
     }
 
+    std::span<const float> Input() const {
+        return input;
+    }
+
+    u32 NumInputChannels() const {
+        return numInputChannels;
+    }
+
     bool playing{};
+    u32 outputId{};
 
 private:
     bool setup{};
