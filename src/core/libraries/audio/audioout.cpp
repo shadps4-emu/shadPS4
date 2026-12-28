@@ -94,23 +94,25 @@ constexpr struct PortRange {
 static std::atomic<u32> loudness_measurement{ORBIS_AUDIO_OUT_DEBUG_STATE_LOUDNESS_STOP};
 
 static AudioFormatInfo GetFormatInfo(const OrbisAudioOutParamFormat format) {
+    // Plain 8CH formats order the side pair before the back pair. The Std formats have the back
+    // pair first, like the host APIs (FL, FR, FC, LFE, BL, BR, SL, SR).
     static constexpr std::array<AudioFormatInfo, 8> format_infos = {{
         // S16Mono
         {false, 2, 1, {0}, false},
         // S16Stereo
         {false, 2, 2, {0, 1}, false},
         // S16_8CH
-        {false, 2, 8, {0, 1, 2, 3, 4, 5, 6, 7}, false},
+        {false, 2, 8, {0, 1, 2, 3, 6, 7, 4, 5}, false},
         // FloatMono
         {true, 4, 1, {0}, false},
         // FloatStereo
         {true, 4, 2, {0, 1}, false},
         // Float_8CH
-        {true, 4, 8, {0, 1, 2, 3, 4, 5, 6, 7}, false},
+        {true, 4, 8, {0, 1, 2, 3, 6, 7, 4, 5}, false},
         // S16_8CH_Std
-        {false, 2, 8, {0, 1, 2, 3, 6, 7, 4, 5}, true},
+        {false, 2, 8, {0, 1, 2, 3, 4, 5, 6, 7}, true},
         // Float_8CH_Std
-        {true, 4, 8, {0, 1, 2, 3, 6, 7, 4, 5}, true},
+        {true, 4, 8, {0, 1, 2, 3, 4, 5, 6, 7}, true},
     }};
     const auto index = static_cast<u32>(format);
     ASSERT_MSG(index < format_infos.size(), "Unknown audio format {}", index);

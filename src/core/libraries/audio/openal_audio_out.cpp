@@ -62,14 +62,6 @@ enum ChannelPos : u8 {
     FR = 1,
     FC = 2,
     LF = 3,
-    SL = 4,
-    SR = 5,
-    BL = 6,
-    BR = 7,
-    STD_SL = 6,
-    STD_SR = 7,
-    STD_BL = 4,
-    STD_BR = 5
 };
 
 class OpenALPortBackend : public PortBackend {
@@ -660,7 +652,7 @@ private:
                 convert = &ConvertF32Stereo;
                 break;
             case 8:
-                convert = is_std ? &ConvertF32Std8CH : &ConvertF32_8CH;
+                convert = is_std ? &ConvertF32_8CH : &ConvertF32Plain8CH;
                 break;
             default:
                 LOG_ERROR(Lib_AudioOut, "Unsupported float channel count: {}", num_channels);
@@ -681,9 +673,9 @@ private:
                 break;
             case 8:
 #ifdef HAS_SSE2
-                convert = is_std ? &ConvertF32ToS16Std8CH : &ConvertF32ToS16_8CH_SIMD;
+                convert = is_std ? &ConvertF32ToS16_8CH_SIMD : &ConvertF32ToS16Plain8CH;
 #else
-                convert = is_std ? &ConvertF32ToS16Std8CH : &ConvertF32ToS16_8CH;
+                convert = is_std ? &ConvertF32ToS16_8CH : &ConvertF32ToS16Plain8CH;
 #endif
                 break;
             default:
@@ -700,7 +692,7 @@ private:
                 convert = &ConvertS16Stereo;
                 break;
             case 8:
-                convert = is_std ? &ConvertS16Std8CH : &ConvertS16_8CH;
+                convert = is_std ? &ConvertS16_8CH : &ConvertS16Plain8CH;
                 break;
             default:
                 LOG_ERROR(Lib_AudioOut, "Unsupported S16 channel count: {}", num_channels);
@@ -768,20 +760,20 @@ private:
         const u32 num_samples = frames << 3;
         std::memcpy(d, s, num_samples * sizeof(s16));
     }
-    static void ConvertS16Std8CH(const void* src, void* dst, u32 frames, const float*) {
+
+    // Plain 8CH formats order the side pair before the back pair, OpenAL the other way around.
+    static constexpr u32 HostChannel(u32 pos) {
+        return pos < 4 ? pos : pos ^ 2;
+    }
+
+    static void ConvertS16Plain8CH(const void* src, void* dst, u32 frames, const float*) {
         const s16* s = static_cast<const s16*>(src);
         s16* d = static_cast<s16*>(dst);
 
         for (u32 i = 0; i < frames; i++) {
-            const u32 offset = i << 3;
-            d[offset + FL] = s[offset + FL];
-            d[offset + FR] = s[offset + FR];
-            d[offset + FC] = s[offset + FC];
-            d[offset + LF] = s[offset + LF];
-            d[offset + SL] = s[offset + STD_SL];
-            d[offset + SR] = s[offset + STD_SR];
-            d[offset + BL] = s[offset + STD_BL];
-            d[offset + BR] = s[offset + STD_BR];
+            for (u32 pos = 0; pos < 8; pos++) {
+                d[i * 8 + pos] = s[i * 8 + HostChannel(pos)];
+            }
         }
     }
 
@@ -976,20 +968,14 @@ private:
         std::memcpy(d, s, frames * 8 * sizeof(float));
     }
 
-    static void ConvertF32Std8CH(const void* src, void* dst, u32 frames, const float*) {
+    static void ConvertF32Plain8CH(const void* src, void* dst, u32 frames, const float*) {
         const float* s = static_cast<const float*>(src);
         float* d = static_cast<float*>(dst);
 
         for (u32 i = 0; i < frames; i++) {
-            const u32 offset = i << 3;
-            d[offset + FL] = s[offset + FL];
-            d[offset + FR] = s[offset + FR];
-            d[offset + FC] = s[offset + FC];
-            d[offset + LF] = s[offset + LF];
-            d[offset + SL] = s[offset + STD_SL];
-            d[offset + SR] = s[offset + STD_SR];
-            d[offset + BL] = s[offset + STD_BL];
-            d[offset + BR] = s[offset + STD_BR];
+            for (u32 pos = 0; pos < 8; pos++) {
+                d[i * 8 + pos] = s[i * 8 + HostChannel(pos)];
+            }
         }
     }
 
@@ -1097,21 +1083,14 @@ private:
             d[i] = OrbisFloatToS16(s[i]);
     }
 #endif
-    static void ConvertF32ToS16Std8CH(const void* src, void* dst, u32 frames, const float*) {
+    static void ConvertF32ToS16Plain8CH(const void* src, void* dst, u32 frames, const float*) {
         const float* s = static_cast<const float*>(src);
         s16* d = static_cast<s16*>(dst);
 
         for (u32 i = 0; i < frames; i++) {
-            const u32 offset = i << 3;
-
-            d[offset + FL] = OrbisFloatToS16(s[offset + FL]);
-            d[offset + FR] = OrbisFloatToS16(s[offset + FR]);
-            d[offset + FC] = OrbisFloatToS16(s[offset + FC]);
-            d[offset + LF] = OrbisFloatToS16(s[offset + LF]);
-            d[offset + SL] = OrbisFloatToS16(s[offset + STD_SL]);
-            d[offset + SR] = OrbisFloatToS16(s[offset + STD_SR]);
-            d[offset + BL] = OrbisFloatToS16(s[offset + STD_BL]);
-            d[offset + BR] = OrbisFloatToS16(s[offset + STD_BR]);
+            for (u32 pos = 0; pos < 8; pos++) {
+                d[i * 8 + pos] = OrbisFloatToS16(s[i * 8 + HostChannel(pos)]);
+            }
         }
     }
 

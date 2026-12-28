@@ -45,14 +45,6 @@ enum ChannelPos : u8 {
     FR = 1,
     FC = 2,
     LF = 3,
-    SL = 4,
-    SR = 5,
-    BL = 6,
-    BR = 7,
-    STD_SL = 6,
-    STD_SR = 7,
-    STD_BL = 4,
-    STD_BR = 5
 };
 
 class SDLPortBackend : public PortBackend {
@@ -61,7 +53,7 @@ public:
         : frame_size(port.format_info.FrameSize()), guest_buffer_size(port.BufferSize()),
           buffer_frames(port.buffer_frames), sample_rate(port.sample_rate),
           num_channels(port.format_info.num_channels), is_float(port.format_info.is_float),
-          is_std(port.format_info.is_std), channel_layout(port.format_info.channel_layout) {
+          channel_layout(port.format_info.channel_layout) {
 
         if (!Initialize(port.type)) {
             LOG_ERROR(Lib_AudioOut, "Failed to initialize SDL audio backend");
@@ -405,16 +397,7 @@ private:
             return true;
         }
 
-        std::vector<int> channel_map(num_channels);
-
-        if (is_std && num_channels == 8) {
-            // Standard 8CH layout requires remapping
-            channel_map = {FL, FR, FC, LF, STD_SL, STD_SR, STD_BL, STD_BR};
-        } else {
-            std::copy_n(channel_layout.begin(), num_channels, channel_map.begin());
-        }
-
-        if (!SDL_SetAudioStreamInputChannelMap(stream, channel_map.data(), num_channels)) {
+        if (!SDL_SetAudioStreamInputChannelMap(stream, channel_layout.data(), num_channels)) {
             LOG_ERROR(Lib_AudioOut, "Failed to set channel map: {}", SDL_GetError());
             return false;
         }
@@ -515,7 +498,7 @@ private:
                 convert = &ConvertF32Stereo;
                 break;
             case 8:
-                convert = is_std ? &ConvertF32Std8CH : &ConvertF32_8CH;
+                convert = &ConvertF32_8CH;
                 break;
             default:
                 LOG_ERROR(Lib_AudioOut, "Unsupported float channel count: {}", num_channels);
@@ -672,25 +655,6 @@ private:
         std::memcpy(dst, src, frames * 8 * sizeof(float));
     }
 
-    static void ConvertF32Std8CH(const void* src, void* dst, u32 frames, const float*) {
-        const float* s = static_cast<const float*>(src);
-        float* d = static_cast<float*>(dst);
-
-        // Channel remapping for standard 8CH layout
-        for (u32 i = 0; i < frames; i++) {
-            const u32 offset = i << 3; // * 8
-
-            d[offset + FL] = s[offset + FL];
-            d[offset + FR] = s[offset + FR];
-            d[offset + FC] = s[offset + FC];
-            d[offset + LF] = s[offset + LF];
-            d[offset + SL] = s[offset + STD_SL];
-            d[offset + SR] = s[offset + STD_SR];
-            d[offset + BL] = s[offset + STD_BL];
-            d[offset + BR] = s[offset + STD_BR];
-        }
-    }
-
     // Audio format parameters
     const u32 frame_size;
     const u32 guest_buffer_size;
@@ -698,7 +662,6 @@ private:
     const u32 sample_rate;
     const u32 num_channels;
     const bool is_float;
-    const bool is_std;
     bool ps4_downmix{false};
     bool ps4_fold_51{false};
     bool shares_main_device{false};
