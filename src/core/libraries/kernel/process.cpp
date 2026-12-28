@@ -48,6 +48,7 @@
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/posix_error.h"
 #include "core/libraries/kernel/process.h"
+#include "core/libraries/kernel/syscore.h"
 #include "core/libraries/kernel/threads.h"
 #include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/kernel/threads/thread_state.h"
@@ -1525,8 +1526,8 @@ void TerminateChildProcess(Core::Proc& proc, s32 exit_code, s32 term_sig) {
     Libraries::AudioOut::WakeProcessAudioOut(proc.pid);
     Libraries::VideoOut::WakeProcessVideoOut(proc.pid);
     Libraries::Kernel::CleanupProcessAio(proc.pid);
+    bool has_other_live_proc = false;
     if (proc.app_id != 0) {
-        bool has_other_live_proc = false;
         for (const auto& other : Core::ListProcs()) {
             if (other && other->pid != proc.pid && other->app_id == proc.app_id && !other->exited &&
                 !other->terminating.load(std::memory_order_acquire)) {
@@ -1545,6 +1546,7 @@ void TerminateChildProcess(Core::Proc& proc, s32 exit_code, s32 term_sig) {
     if (!self_exit) {
         FinalizeExitedChildProcess(proc);
     }
+    NotifySysCoreProcessExit(proc.pid, proc.app_id, !has_other_live_proc);
 }
 
 s32 PS4_SYSV_ABI exit(s32 status) {
