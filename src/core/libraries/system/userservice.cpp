@@ -9,6 +9,7 @@
 #include <queue>
 #include "common/singleton.h"
 #include "core/emulator_settings.h"
+#include "core/libraries/kernel/regmgr.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/np/np_handler/np_handler.h"
 #include "core/libraries/np/np_manager.h"
@@ -106,8 +107,12 @@ int PS4_SYSV_ABI sceUserServiceGetDefaultNewUserGroupName() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceUserServiceGetDeletedUserInfo() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
+s32 PS4_SYSV_ABI sceUserServiceGetDeletedUserInfo(u32 type, void* out_buf, u64 buf_size,
+                                                  u64* out_size) {
+    if (out_buf == nullptr || out_size == nullptr) {
+        return ORBIS_USER_SERVICE_ERROR_INVALID_ARGUMENT;
+    }
+    *out_size = 0;
     return ORBIS_OK;
 }
 
@@ -229,8 +234,11 @@ int PS4_SYSV_ABI sceUserServiceGetFileSelectorSortTitle() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceUserServiceGetForegroundUser() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
+s32 PS4_SYSV_ABI sceUserServiceGetForegroundUser(OrbisUserServiceUserId* user_id) {
+    if (user_id == nullptr) {
+        return ORBIS_USER_SERVICE_ERROR_INVALID_ARGUMENT;
+    }
+    *user_id = UserManagement.GetDefaultUser().user_id;
     return ORBIS_OK;
 }
 
@@ -938,13 +946,33 @@ int PS4_SYSV_ABI sceUserServiceGetPsnPasswordForDebug() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceUserServiceGetRegisteredHomeUserIdList() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
+s32 PS4_SYSV_ABI
+sceUserServiceGetRegisteredHomeUserIdList(OrbisUserServiceRegisteredHomeUserIdList* user_id_list) {
+    if (user_id_list == nullptr) {
+        return ORBIS_USER_SERVICE_ERROR_INVALID_ARGUMENT;
+    }
+    for (int i = 0; i < ORBIS_USER_SERVICE_MAX_REGISTER_HOME_USERS; ++i) {
+        user_id_list->userId[i] = ORBIS_USER_SERVICE_USER_ID_INVALID;
+    }
+    const auto& users = UserManagement.GetUsers().user;
+    for (size_t i = 0; i < users.size() && i < ORBIS_USER_SERVICE_MAX_REGISTER_HOME_USERS; ++i) {
+        user_id_list->userId[i] = users[i].user_id;
+    }
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceUserServiceGetRegisteredUserIdList() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
+s32 PS4_SYSV_ABI
+sceUserServiceGetRegisteredUserIdList(OrbisUserServiceRegisteredUserIdList* user_id_list) {
+    if (user_id_list == nullptr) {
+        return ORBIS_USER_SERVICE_ERROR_INVALID_ARGUMENT;
+    }
+    for (int i = 0; i < ORBIS_USER_SERVICE_MAX_REGISTER_USERS; ++i) {
+        user_id_list->userId[i] = ORBIS_USER_SERVICE_USER_ID_INVALID;
+    }
+    const auto& users = UserManagement.GetUsers().user;
+    for (size_t i = 0; i < users.size() && i < ORBIS_USER_SERVICE_MAX_REGISTER_USERS; ++i) {
+        user_id_list->userId[i] = users[i].user_id;
+    }
     return ORBIS_OK;
 }
 
@@ -1033,39 +1061,127 @@ int PS4_SYSV_ABI sceUserServiceGetTeamShowAboutTeam() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceUserServiceGetThemeBgImageDimmer() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
+namespace {
+
+constexpr u32 RegOpSetInt = 1;
+constexpr u32 RegOpGetInt = 2;
+constexpr u32 RegOpSetStr = 3;
+constexpr u32 RegOpGetStr = 4;
+
+constexpr u32 RegKeyUserIdBase = 0x07800100;
+constexpr u32 RegKeyThemeBase = 0x0780dc00;
+constexpr std::size_t MaxThemeEntitlementIdSize = 0x25;
+constexpr std::size_t MaxThemeGetEntitlementSize = 0x400;
+
+std::optional<u32> FindThemeUserSlot(OrbisUserServiceUserId user_id) {
+    if (user_id == ORBIS_USER_SERVICE_USER_ID_INVALID) {
+        return std::nullopt;
+    }
+    for (u32 slot = 0; slot < ORBIS_USER_SERVICE_MAX_REGISTER_USERS; ++slot) {
+        s32 res = 0;
+        s32 reg_uid = -1;
+        Libraries::Kernel::__sys_regmgr_call(RegOpGetInt, RegKeyUserIdBase + (slot << 16), &res,
+                                             &reg_uid, sizeof(reg_uid));
+        if (res == ORBIS_OK && reg_uid == user_id) {
+            return slot;
+        }
+    }
+    const auto& users = UserManagement.GetUsers().user;
+    for (u32 slot = 0; slot < users.size() && slot < ORBIS_USER_SERVICE_MAX_REGISTER_USERS;
+         ++slot) {
+        if (users[slot].user_id == user_id) {
+            return slot;
+        }
+    }
+    return std::nullopt;
+}
+
+u32 ThemeRegKey(u32 slot, u32 field_offset) {
+    return RegKeyThemeBase + (slot << 16) + field_offset;
+}
+
+template <typename T>
+s32 GetThemeInt(OrbisUserServiceUserId user_id, u32 field_offset, T* value) {
+    if (value == nullptr || user_id == ORBIS_USER_SERVICE_USER_ID_INVALID) {
+        return ORBIS_USER_SERVICE_ERROR_INVALID_ARGUMENT;
+    }
+    const auto slot = FindThemeUserSlot(user_id);
+    if (!slot) {
+        return ORBIS_USER_SERVICE_ERROR_NOT_LOGGED_IN;
+    }
+    s32 res = 0;
+    s32 raw = 0;
+    Libraries::Kernel::__sys_regmgr_call(RegOpGetInt, ThemeRegKey(*slot, field_offset), &res, &raw,
+                                         sizeof(raw));
+    if (res != ORBIS_OK) {
+        return res;
+    }
+    *value = static_cast<T>(raw);
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceUserServiceGetThemeBgImageWaveColor() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
+template <typename T>
+s32 SetThemeInt(OrbisUserServiceUserId user_id, u32 field_offset, T value) {
+    if (user_id == ORBIS_USER_SERVICE_USER_ID_INVALID) {
+        return ORBIS_USER_SERVICE_ERROR_INVALID_ARGUMENT;
+    }
+    const auto slot = FindThemeUserSlot(user_id);
+    if (!slot) {
+        return ORBIS_USER_SERVICE_ERROR_NOT_LOGGED_IN;
+    }
+    s32 res = 0;
+    s32 raw = static_cast<s32>(value);
+    Libraries::Kernel::__sys_regmgr_call(RegOpSetInt, ThemeRegKey(*slot, field_offset), &res, &raw,
+                                         sizeof(raw));
+    return res;
+}
+
+} // namespace
+
+s32 PS4_SYSV_ABI sceUserServiceGetThemeBgImageDimmer(OrbisUserServiceUserId user_id, s32* value) {
+    return GetThemeInt(user_id, 6, value);
+}
+
+s32 PS4_SYSV_ABI sceUserServiceGetThemeBgImageWaveColor(OrbisUserServiceUserId user_id,
+                                                        u32* value) {
+    return GetThemeInt(user_id, 5, value);
+}
+
+s32 PS4_SYSV_ABI sceUserServiceGetThemeBgImageZoom(OrbisUserServiceUserId user_id, s32* value) {
+    return GetThemeInt(user_id, 7, value);
+}
+
+s32 PS4_SYSV_ABI sceUserServiceGetThemeEntitlementId(OrbisUserServiceUserId user_id,
+                                                     char* entitlement_id, std::size_t size) {
+    if (entitlement_id == nullptr || size == 0 || user_id == ORBIS_USER_SERVICE_USER_ID_INVALID) {
+        return ORBIS_USER_SERVICE_ERROR_INVALID_ARGUMENT;
+    }
+    const auto slot = FindThemeUserSlot(user_id);
+    if (!slot) {
+        entitlement_id[0] = '\0';
+        return ORBIS_USER_SERVICE_ERROR_NOT_LOGGED_IN;
+    }
+    s32 res = 0;
+    const std::size_t max_len = std::min(size, MaxThemeGetEntitlementSize);
+    Libraries::Kernel::__sys_regmgr_call(RegOpGetStr, ThemeRegKey(*slot, 1), &res, entitlement_id,
+                                         max_len);
+    if (res != ORBIS_OK) {
+        entitlement_id[0] = '\0';
+        return res;
+    }
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceUserServiceGetThemeBgImageZoom() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
-    return ORBIS_OK;
+s32 PS4_SYSV_ABI sceUserServiceGetThemeHomeShareOwner(OrbisUserServiceUserId user_id, s32* value) {
+    return GetThemeInt(user_id, 3, value);
 }
 
-int PS4_SYSV_ABI sceUserServiceGetThemeEntitlementId() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
-    return ORBIS_OK;
+s32 PS4_SYSV_ABI sceUserServiceGetThemeTextShadow(OrbisUserServiceUserId user_id, s32* value) {
+    return GetThemeInt(user_id, 4, value);
 }
 
-int PS4_SYSV_ABI sceUserServiceGetThemeHomeShareOwner() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceUserServiceGetThemeTextShadow() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceUserServiceGetThemeWaveColor() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
-    return ORBIS_OK;
+s32 PS4_SYSV_ABI sceUserServiceGetThemeWaveColor(OrbisUserServiceUserId user_id, u32* value) {
+    return GetThemeInt(user_id, 2, value);
 }
 
 int PS4_SYSV_ABI sceUserServiceGetTopMenuLimitItem() {
@@ -2119,39 +2235,49 @@ int PS4_SYSV_ABI sceUserServiceSetTeamShowAboutTeam() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceUserServiceSetThemeBgImageDimmer() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
-    return ORBIS_OK;
+s32 PS4_SYSV_ABI sceUserServiceSetThemeBgImageDimmer(OrbisUserServiceUserId user_id, s32 value) {
+    return SetThemeInt(user_id, 6, value);
 }
 
-int PS4_SYSV_ABI sceUserServiceSetThemeBgImageWaveColor() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
-    return ORBIS_OK;
+s32 PS4_SYSV_ABI sceUserServiceSetThemeBgImageWaveColor(OrbisUserServiceUserId user_id, u32 value) {
+    return SetThemeInt(user_id, 5, value);
 }
 
-int PS4_SYSV_ABI sceUserServiceSetThemeBgImageZoom() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
-    return ORBIS_OK;
+s32 PS4_SYSV_ABI sceUserServiceSetThemeBgImageZoom(OrbisUserServiceUserId user_id, s32 value) {
+    return SetThemeInt(user_id, 7, value);
 }
 
-int PS4_SYSV_ABI sceUserServiceSetThemeEntitlementId() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
-    return ORBIS_OK;
+s32 PS4_SYSV_ABI sceUserServiceSetThemeEntitlementId(OrbisUserServiceUserId user_id,
+                                                     const char* entitlement_id) {
+    if (entitlement_id == nullptr || user_id == ORBIS_USER_SERVICE_USER_ID_INVALID) {
+        return ORBIS_USER_SERVICE_ERROR_INVALID_ARGUMENT;
+    }
+    const std::size_t len = strnlen(entitlement_id, MaxThemeEntitlementIdSize);
+    if (len >= MaxThemeEntitlementIdSize) {
+        return ORBIS_USER_SERVICE_ERROR_INVALID_ARGUMENT;
+    }
+    const auto slot = FindThemeUserSlot(user_id);
+    if (!slot) {
+        return ORBIS_USER_SERVICE_ERROR_NOT_LOGGED_IN;
+    }
+    s32 res = 0;
+    std::array<char, MaxThemeEntitlementIdSize> buf{};
+    std::memcpy(buf.data(), entitlement_id, len);
+    Libraries::Kernel::__sys_regmgr_call(RegOpSetStr, ThemeRegKey(*slot, 1), &res, buf.data(),
+                                         MaxThemeEntitlementIdSize);
+    return res;
 }
 
-int PS4_SYSV_ABI sceUserServiceSetThemeHomeShareOwner() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
-    return ORBIS_OK;
+s32 PS4_SYSV_ABI sceUserServiceSetThemeHomeShareOwner(OrbisUserServiceUserId user_id, s32 value) {
+    return SetThemeInt(user_id, 3, value);
 }
 
-int PS4_SYSV_ABI sceUserServiceSetThemeTextShadow() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
-    return ORBIS_OK;
+s32 PS4_SYSV_ABI sceUserServiceSetThemeTextShadow(OrbisUserServiceUserId user_id, s32 value) {
+    return SetThemeInt(user_id, 4, value);
 }
 
-int PS4_SYSV_ABI sceUserServiceSetThemeWaveColor() {
-    LOG_ERROR(Lib_UserService, "(STUBBED) called");
-    return ORBIS_OK;
+s32 PS4_SYSV_ABI sceUserServiceSetThemeWaveColor(OrbisUserServiceUserId user_id, u32 value) {
+    return SetThemeInt(user_id, 2, value);
 }
 
 int PS4_SYSV_ABI sceUserServiceSetTopMenuLimitItem() {

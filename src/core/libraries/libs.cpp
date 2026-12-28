@@ -14,6 +14,7 @@
 #include "core/libraries/audio3d/audio3d_openal.h"
 #include "core/libraries/audiodec/audiodec.h"
 #include "core/libraries/avplayer/avplayer.h"
+#include "core/libraries/avsetting/avsetting.h"
 #include "core/libraries/camera/camera.h"
 #include "core/libraries/companion/companion_httpd.h"
 #include "core/libraries/companion/companion_util.h"
@@ -136,6 +137,7 @@ static constexpr HleSysModule HLE_LIBRARIES[] = {
     {"libSceLibcInternal.sprx", Libraries::LibcInternal::RegisterLib},
     {"libSceGnmDriver.sprx", Libraries::GnmDriver::RegisterLib},
     {"libSceVideoOut.sprx", Libraries::VideoOut::RegisterLib},
+    {"libSceAvSetting.sprx", Libraries::AvSetting::RegisterLib},
     {"libSceComposite.sprx", Libraries::Composite::RegisterLib},
     {"libSceUserService.sprx", Libraries::UserService::RegisterLib},
     {"libSceSystemService.sprx", Libraries::SystemService::RegisterLib},
@@ -152,7 +154,6 @@ static constexpr HleSysModule HLE_LIBRARIES[] = {
     {"libSceNetCtl.sprx", Libraries::NetCtl::RegisterLib},
     {"libSceSaveData.sprx", Libraries::SaveData::RegisterLib},
     {"libSceSaveDataDialog.sprx", Libraries::SaveData::Dialog::RegisterLib},
-    {"libSceSsl2.sprx", Libraries::Ssl2::RegisterLib},
     {"libSceSysmodule.sprx", Libraries::SysModule::RegisterLib},
     {"libSceNpCommerce.sprx", Libraries::Np::NpCommerce::RegisterLib},
     {"libSceNpCommon.sprx", Libraries::Np::NpCommon::RegisterLib},
@@ -298,6 +299,9 @@ static constexpr HleSysModule ALLOWED_LLE_MODULES[] = {
     {"libSceManxWtf.sprx", nullptr},
     {"libSceVnaInternal.sprx", nullptr},
     {"libSceVnaWebsocket.sprx", nullptr},
+    {"libSceSsl2.sprx", &Libraries::Ssl2::RegisterLib},
+    {"libSceLibreSsl.sprx", nullptr},
+    {"libSceLibreSsl3.sprx", nullptr},
     {"libcurl.sprx", nullptr},
     {"libicu.sprx", nullptr},
     {"libcairo.sprx", nullptr},

@@ -176,6 +176,7 @@ WindowSDL::WindowSDL(s32 width_, s32 height_, Input::GameControllers* controller
         LOG_WARNING(Frontend, "Failed to register suspend notifications: {}", notification_result);
     }
 #endif
+    window_guard_->store(window, std::memory_order_release);
 
     SDL_SetWindowMinimumSize(window, 640, 360);
 
@@ -236,12 +237,31 @@ WindowSDL::WindowSDL(s32 width_, s32 height_, Input::GameControllers* controller
 }
 
 WindowSDL::~WindowSDL() {
+    window_guard_->store(nullptr, std::memory_order_release);
 #ifdef _WIN32
     if (suspend_notification) {
         PowerUnregisterSuspendResumeNotification(suspend_notification);
     }
 #endif
     SDL_RemoveEventWatch(WatchApplicationActivity, nullptr);
+}
+
+void WindowSDL::SetTitle(std::string_view title) {
+    struct TitleUpdate {
+        std::shared_ptr<std::atomic<SDL_Window*>> guard;
+        std::string title;
+    };
+    auto* update = new TitleUpdate{window_guard_, std::string(title)};
+    if (!SDL_RunOnMainThread(
+            [](void* userdata) {
+                std::unique_ptr<TitleUpdate> data(static_cast<TitleUpdate*>(userdata));
+                if (SDL_Window* w = data->guard->load(std::memory_order_acquire)) {
+                    SDL_SetWindowTitle(w, data->title.c_str());
+                }
+            },
+            update, false)) {
+        delete update;
+    }
 }
 
 void WindowSDL::SetIcon(std::span<const u8> png_data) {
@@ -484,6 +504,24 @@ void WindowSDL::OnGamepadEvent(const SDL_Event* event) {
         controllers[controllers.GetGamepadIndexFromJoystickId(event->gbutton.which)]->Button(
             OrbisPadButtonDataOffset::TouchPad, input_down);
         return;
+    }
+    if ((event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
+         event->type == SDL_EVENT_GAMEPAD_BUTTON_UP) &&
+        event->gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) {
+        controllers[controllers.GetGamepadIndexFromJoystickId(event->gbutton.which)]->Button(
+            OrbisPadButtonDataOffset::PS, input_down);
+        return;
+    }
+    if ((event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
+         event->type == SDL_EVENT_GAMEPAD_BUTTON_UP) &&
+        event->gbutton.button == SDL_GAMEPAD_BUTTON_BACK) {
+        auto* controller =
+            controllers[controllers.GetGamepadIndexFromJoystickId(event->gbutton.which)];
+        if (controller->m_sdl_gamepad != nullptr &&
+            SDL_GamepadHasButton(controller->m_sdl_gamepad, SDL_GAMEPAD_BUTTON_TOUCHPAD)) {
+            controller->Button(OrbisPadButtonDataOffset::Share, input_down);
+            return;
+        }
     }
 
     u8 gamepad;

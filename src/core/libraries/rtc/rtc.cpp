@@ -15,6 +15,7 @@ namespace Libraries::Rtc {
 
 struct LibkernelImports {
     Symbol<&Kernel::__Error, "9BcDykPmo1I"> __Error;
+    Symbol<&Kernel::posix_clock_settime, "d7nUj1LOdDU"> posix_clock_settime;
     Symbol<&Kernel::sceKernelClockGettime, "QBi7HCK03hw"> sceKernelClockGettime;
     Symbol<&Kernel::sceKernelConvertLocaltimeToUtc, "0NTHN1NKONI"> sceKernelConvertLocaltimeToUtc;
     Symbol<&Kernel::sceKernelConvertUtcToLocaltime, "-o5uEDpN+oY"> sceKernelConvertUtcToLocaltime;
@@ -23,12 +24,7 @@ struct LibkernelImports {
     Symbol<&Kernel::sceKernelSettimeofday, "ChCOChPU-YM"> sceKernelSettimeofday;
 };
 
-struct LibkernelPosixImports {
-    Symbol<&Kernel::posix_clock_settime, "d7nUj1LOdDU"> posix_clock_settime;
-};
-
 static const LibkernelImports* g_libkernel{};
-static const LibkernelPosixImports* g_libkernel_posix{};
 
 int PS4_SYSV_ABI sceRtcCheckValid(OrbisRtcDateTime* pTime) {
     LOG_TRACE(Lib_Rtc, "called");
@@ -872,9 +868,9 @@ int PS4_SYSV_ABI sceRtcSetCurrentAdNetworkTick(OrbisRtcTick* pTick) {
     if (pTick != nullptr) {
         u64 temp = pTick->tick - UNIX_EPOCH_TICKS;
         Kernel::OrbisKernelTimespec ts(temp / 1000000, temp % 1000000);
-        ret = g_libkernel_posix->posix_clock_settime(ORBIS_RTC_CLOCK_ID_AD_NETWORK, &ts);
+        ret = g_libkernel->posix_clock_settime(ORBIS_RTC_CLOCK_ID_AD_NETWORK, &ts);
     } else {
-        ret = g_libkernel_posix->posix_clock_settime(ORBIS_RTC_CLOCK_ID_AD_NETWORK, nullptr);
+        ret = g_libkernel->posix_clock_settime(ORBIS_RTC_CLOCK_ID_AD_NETWORK, nullptr);
     }
     if (ret < 0) {
         return Kernel::ErrnoToSceKernelError(*g_libkernel->__Error());
@@ -891,9 +887,9 @@ int PS4_SYSV_ABI sceRtcSetCurrentDebugNetworkTick(OrbisRtcTick* pTick) {
     if (pTick != nullptr) {
         u64 temp = pTick->tick - UNIX_EPOCH_TICKS;
         Kernel::OrbisKernelTimespec ts(temp / 1000000, temp % 1000000);
-        ret = g_libkernel_posix->posix_clock_settime(ORBIS_RTC_CLOCK_ID_DEBUG_NETWORK, &ts);
+        ret = g_libkernel->posix_clock_settime(ORBIS_RTC_CLOCK_ID_DEBUG_NETWORK, &ts);
     } else {
-        ret = g_libkernel_posix->posix_clock_settime(ORBIS_RTC_CLOCK_ID_DEBUG_NETWORK, nullptr);
+        ret = g_libkernel->posix_clock_settime(ORBIS_RTC_CLOCK_ID_DEBUG_NETWORK, nullptr);
     }
     if (ret < 0) {
         return Kernel::ErrnoToSceKernelError(*g_libkernel->__Error());
@@ -910,9 +906,9 @@ int PS4_SYSV_ABI sceRtcSetCurrentNetworkTick(OrbisRtcTick* pTick) {
     if (pTick != nullptr) {
         u64 temp = pTick->tick - UNIX_EPOCH_TICKS;
         Kernel::OrbisKernelTimespec ts(temp / 1000000, temp % 1000000);
-        ret = g_libkernel_posix->posix_clock_settime(ORBIS_RTC_CLOCK_ID_NETWORK, &ts);
+        ret = g_libkernel->posix_clock_settime(ORBIS_RTC_CLOCK_ID_NETWORK, &ts);
     } else {
-        ret = g_libkernel_posix->posix_clock_settime(ORBIS_RTC_CLOCK_ID_NETWORK, nullptr);
+        ret = g_libkernel->posix_clock_settime(ORBIS_RTC_CLOCK_ID_NETWORK, nullptr);
     }
     if (ret < 0) {
         return Kernel::ErrnoToSceKernelError(*g_libkernel->__Error());
@@ -1205,7 +1201,6 @@ int PS4_SYSV_ABI sceRtcTickAddYears(OrbisRtcTick* pTick1, OrbisRtcTick* pTick2, 
 
 void RegisterLib(HleModuleDefinition& module) {
     g_libkernel = &module.AddImports<LibkernelImports>("libkernel", "libkernel", 1);
-    g_libkernel_posix = &module.AddImports<LibkernelPosixImports>("libkernel", "libScePosix", 1);
 
     auto& lib = module.AddLibrary("libSceRtc", 1, "libSceRtc");
     lib.Export<&sceRtcCheckValid>("lPEBYdVX0XQ");
