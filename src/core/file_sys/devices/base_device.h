@@ -84,6 +84,12 @@ public:
     virtual s64 pwrite(const void* buf, u64 nbytes, s64 offset) {
         return ORBIS_KERNEL_ERROR_EBADF;
     }
+
+    virtual bool IsReadReady() const {
+        return true;
+    }
+
+    virtual void Close() {}
 };
 
 } // namespace Core::Devices

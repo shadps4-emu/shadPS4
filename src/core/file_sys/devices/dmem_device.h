@@ -19,11 +19,20 @@ public:
         GetMemorySize = 0x4008800a,
         GetMemoryType = 0xc0208004,
         AllocateMemory = 0xc0288001,
+        AllocateMiniAppMemory = 0xc0288010,
         AllocateMainMemory = 0xc0288011,
         ReleaseMemory = 0x80108002,
         CheckedReleaseMemory = 0x80108015,
         AvailableMemorySize = 0xc0208016,
         MemoryQuery = 0x80288012,
+        ProtectMemory = 0xc018800f,
+    };
+
+    struct ProtectMemoryArgs {
+        PAddr start;
+        u64 size;
+        s32 pid;
+        u32 prot;
     };
 
     struct GetMemoryTypeArgs {
