@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include "common/types.h"
 
@@ -27,7 +28,7 @@ void SetCurrentThreadName(const char* name);
 void SetThreadName(void* thread, const char* name);
 
 bool AccurateSleep(std::chrono::nanoseconds duration, std::chrono::nanoseconds* remaining,
-                   bool interruptible);
+                   bool interruptible, const std::atomic<bool>* stop_flag = nullptr);
 
 class AccurateTimer {
     std::chrono::nanoseconds target_interval{};

@@ -48,4 +48,7 @@ Tcb* GetTcbBase();
 /// Makes sure TLS is initialized for the thread before entering guest.
 void InitializeTLS();
 
+/// Restores the thread's %fs TCB selector when a signal handler entry clears it on macOS.
+void EnsureTcbSelector();
+
 } // namespace Core

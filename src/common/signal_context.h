@@ -11,6 +11,8 @@ void* GetXmmPointer(void* ctx, u8 index);
 
 void* GetRip(void* ctx);
 
+void SetRip(void* ctx, void* rip);
+
 void IncrementRip(void* ctx, u64 length);
 
 bool IsWriteError(void* ctx);

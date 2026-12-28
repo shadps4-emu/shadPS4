@@ -39,11 +39,11 @@ class SxLock {
         return Owner() >> SX_SHARERS_SHIFT;
     }
 
+public:
     bool IsXLocked() const {
         return (raw & ~(FlagMask & ~Shared)) == CurrentTid();
     }
 
-public:
     void lock() {
         u64 tid = CurrentTid();
         u64 expected = SX_LOCK_UNLOCKED;
