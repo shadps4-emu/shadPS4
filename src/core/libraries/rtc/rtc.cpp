@@ -17,6 +17,7 @@ struct LibkernelImports {
     Symbol<&Kernel::__Error, "9BcDykPmo1I"> __Error;
     Symbol<&Kernel::sceKernelClockGettime, "QBi7HCK03hw"> sceKernelClockGettime;
     Symbol<&Kernel::sceKernelConvertLocaltimeToUtc, "0NTHN1NKONI"> sceKernelConvertLocaltimeToUtc;
+    Symbol<&Kernel::sceKernelConvertUtcToLocaltime, "-o5uEDpN+oY"> sceKernelConvertUtcToLocaltime;
     Symbol<&Kernel::sceKernelGetCompiledSdkVersion, "WB66evu8bsU"> sceKernelGetCompiledSdkVersion;
     Symbol<&Kernel::sceKernelGettimezone, "kOcnerypnQA"> sceKernelGettimezone;
     Symbol<&Kernel::sceKernelSettimeofday, "ChCOChPU-YM"> sceKernelSettimeofday;
@@ -89,14 +90,15 @@ int PS4_SYSV_ABI sceRtcConvertLocalTimeToUtc(OrbisRtcTick* pTickLocal, OrbisRtcT
         return ORBIS_RTC_ERROR_INVALID_POINTER;
 
     time_t seconds;
-    Kernel::OrbisKernelTimezone timezone;
+    Kernel::OrbisTimesec st{};
 
     int convertValue = g_libkernel->sceKernelConvertLocaltimeToUtc(
-        (pTickLocal->tick - UNIX_EPOCH_TICKS) / 1000000, 0xffffffff, &seconds, &timezone, 0);
+        (pTickLocal->tick - UNIX_EPOCH_TICKS) / 1000000, -1, &seconds, &st, 0);
 
     if (convertValue >= 0) {
-        convertValue = sceRtcTickAddMinutes(pTickUtc, pTickLocal,
-                                            -(timezone.tz_minuteswest + timezone.tz_dsttime));
+        convertValue = sceRtcTickAddMinutes(
+            pTickUtc, pTickLocal,
+            -(static_cast<s32>(st.west_sec) + static_cast<s32>(st.dst_sec)) / 60);
     }
 
     return convertValue;
@@ -108,12 +110,17 @@ int PS4_SYSV_ABI sceRtcConvertUtcToLocalTime(OrbisRtcTick* pTickUtc, OrbisRtcTic
     if (pTickUtc == nullptr)
         return ORBIS_RTC_ERROR_INVALID_POINTER;
 
-    Kernel::OrbisKernelTimezone timeZone;
-    int returnValue = g_libkernel->sceKernelGettimezone(&timeZone);
+    time_t seconds{};
+    Kernel::OrbisTimesec st{};
 
-    sceRtcTickAddMinutes(pTickLocal, pTickUtc, timeZone.tz_minuteswest + timeZone.tz_dsttime);
+    const int result = g_libkernel->sceKernelConvertUtcToLocaltime(
+        (pTickUtc->tick - UNIX_EPOCH_TICKS) / 1000000, &seconds, &st, nullptr);
+    if (result < 0) {
+        return result;
+    }
 
-    return 0;
+    const s64 offset_minutes = (static_cast<s32>(st.west_sec) + static_cast<s32>(st.dst_sec)) / 60;
+    return sceRtcTickAddMinutes(pTickLocal, pTickUtc, offset_minutes);
 }
 
 int PS4_SYSV_ABI sceRtcEnd() {
