@@ -8,6 +8,7 @@
 #include "common/signal_context.h"
 #include "core/cpu_patches.h" // Windows static guest red-zone protection
 #include "core/debug_state.h"
+#include "core/kernel/process.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/threads/exception.h"
 #include "core/libraries/kernel/threads/pthread.h"
@@ -140,6 +141,14 @@ static LONG WINAPI SignalHandler(EXCEPTION_POINTERS* pExp) noexcept {
         if (g_curthread &&
             g_curthread->DispatchSignal(guest_info._si_signo, &guest_info, &guest_context)) {
             return EXCEPTION_CONTINUE_EXECUTION;
+        }
+        if (auto* proc = Core::TryCurProc(); proc != nullptr &&
+                                             proc->pid != Core::PrimaryProc().pid &&
+                                             (proc->terminating.load(std::memory_order_acquire) ||
+                                              guest_info._si_signo != POSIX_SIGSEGV)) {
+            if (RedirectChildFatalAbort(pExp)) {
+                return EXCEPTION_CONTINUE_EXECUTION;
+            }
         }
     }
 
@@ -288,6 +297,12 @@ void SignalHandler(int sig, siginfo_t* info, void* raw_context) {
             if (thread && thread->DispatchSignal(NativeToOrbisSignal(sig), info_p, context_p)) {
                 return;
             }
+            if (auto* proc = Core::TryCurProc();
+                proc != nullptr && proc->pid != Core::PrimaryProc().pid &&
+                proc->terminating.load(std::memory_order_acquire) &&
+                RedirectChildFatalAbort(raw_context)) {
+                return;
+            }
             const auto& mc = context.uc_mcontext;
             LOG_CRITICAL(Core,
                          "Fault regs: rip={:#x} rsp={:#x} rbp={:#x} rax={:#x} rbx={:#x} rcx={:#x} "
@@ -332,6 +347,13 @@ void SignalHandler(int sig, siginfo_t* info, void* raw_context) {
     case SIGABRT:
     case SIGSYS: {
         if (thread && thread->DispatchSignal(NativeToOrbisSignal(sig), info_p, context_p)) {
+            return;
+        }
+        if (auto* proc = Core::TryCurProc(); proc != nullptr &&
+                                             proc->pid != Core::PrimaryProc().pid &&
+                                             RedirectChildFatalAbort(raw_context)) {
+            LOG_CRITICAL(Core, "Child process {} (pid={}) unhandled signal {} at {}",
+                         proc->process_name, proc->pid, sig, fmt::ptr(code_address));
             return;
         }
         const auto& mc = context.uc_mcontext;

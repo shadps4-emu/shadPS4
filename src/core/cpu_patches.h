@@ -77,6 +77,9 @@ void RegisterPatchModule(void* module_ptr, u64 module_size, void* trampoline_are
                          u64 trampoline_area_size);
 void UnregisterPatchModule(void* module_ptr);
 
+/// Unregisters a previously registered module on unload.
+void UnregisterPatchModule(void* module_ptr);
+
 struct GuestTscScale {
     u64 frac_multiplier;
     u64 integer_part;
@@ -85,6 +88,7 @@ struct GuestTscScale {
 /// Updates the guest TSC scaling factor when CPU/TSC frequency changes.
 void UpdateGuestTscMultiplier();
 GuestTscScale GetGuestTscScale();
+bool RedirectChildFatalAbort(void* ctx);
 u64 ScaleHostTsc(u64 host_tsc);
 
 /// Applies CPU patches that need to be done before beginning executions.
