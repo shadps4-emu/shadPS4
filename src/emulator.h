@@ -4,9 +4,12 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <vector>
 
 #include "common/singleton.h"
 #include "core/kernel/dynlib.h"
@@ -17,6 +20,10 @@ namespace Core {
 
 struct ExecveImage;
 struct Proc;
+
+std::map<s32, std::string> ExtractTrophies(std::string_view npbind_guest,
+                                           std::string_view trophy_dir_guest,
+                                           std::vector<std::string>* out_np_comm_ids = nullptr);
 
 class Emulator {
 public:
