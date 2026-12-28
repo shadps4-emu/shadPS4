@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <fmt/format.h>
@@ -242,6 +242,11 @@ void Elf::Open(std::unique_ptr<Core::FileSys::IFile> handle) {
         m_elf_phdr.clear();
         return;
     }
+    if (!ValidateProgramHeaders()) {
+        m_elf_header = {};
+        m_elf_phdr.clear();
+        return;
+    }
     if (m_elf_header.e_shoff > m_f.GetSize() ||
         !load_headers(m_elf_shdr, elf_header_pos + m_elf_header.e_shoff, m_elf_header.e_shnum)) {
         m_elf_shdr.clear();
@@ -354,6 +359,64 @@ bool Elf::IsElfFile() const {
         return false;
     }
 
+    return true;
+}
+
+bool Elf::ValidateProgramHeaders() const {
+    if (m_elf_phdr.size() != m_elf_header.e_phnum) {
+        return false;
+    }
+
+    const u64 file_size = m_f.GetSize();
+    u32 tls_count = 0;
+    for (const auto& ph : m_elf_phdr) {
+        switch (ph.p_type) {
+        case PT_LOAD:
+        case PT_SCE_RELRO:
+            if (ph.p_filesz > ph.p_memsz) {
+                LOG_ERROR(Loader, "Invalid segment p_filesz ({:#x}) > p_memsz ({:#x})", ph.p_filesz,
+                          ph.p_memsz);
+                return false;
+            }
+            if (ph.p_align != 0 && (ph.p_align & (ph.p_align - 1)) != 0) {
+                LOG_ERROR(Loader, "Invalid non-power-of-two p_align ({:#x})", ph.p_align);
+                return false;
+            }
+            if (!is_self && ph.p_filesz > 0 &&
+                (ph.p_offset > file_size || ph.p_filesz > file_size - ph.p_offset)) {
+                LOG_ERROR(Loader,
+                          "Segment exceeds ELF file bounds (off={:#x}, fsz={:#x}, sz={:#x})",
+                          ph.p_offset, ph.p_filesz, file_size);
+                return false;
+            }
+            break;
+        case PT_TLS:
+            if (++tls_count > 1) {
+                LOG_ERROR(Loader, "Multiple PT_TLS segments are invalid");
+                return false;
+            }
+            if (ph.p_filesz > ph.p_memsz) {
+                LOG_ERROR(Loader, "Invalid PT_TLS p_filesz ({:#x}) > p_memsz ({:#x})", ph.p_filesz,
+                          ph.p_memsz);
+                return false;
+            }
+            if (ph.p_align != 0 && (ph.p_align & (ph.p_align - 1)) != 0) {
+                LOG_ERROR(Loader, "Invalid PT_TLS p_align ({:#x})", ph.p_align);
+                return false;
+            }
+            break;
+        case PT_DYNAMIC:
+        case PT_SCE_DYNLIBDATA:
+            if (!is_self && ph.p_filesz > 0 &&
+                (ph.p_offset > file_size || ph.p_filesz > file_size - ph.p_offset)) {
+                LOG_ERROR(Loader, "Dynamic metadata exceeds file bounds");
+                return false;
+            }
+            break;
+        default:
+            break;
+        }
+    }
     return true;
 }
 

@@ -11,6 +11,7 @@
 #include "core/kernel/dynlib.h"
 #include "core/kernel/exec.h"
 #include "core/kernel/kernel.h"
+#include "core/kernel/process.h"
 #include "core/kernel/self.h"
 
 namespace Core {
@@ -62,6 +63,9 @@ namespace {
 
 constexpr VAddr DefaultUserStackTop = 0x7eeffc000;
 constexpr u64 DefaultMaxStackSize = 2_MB;
+constexpr VAddr ChildStackArenaMin = 0x702000000;
+constexpr u64 PrimaryStackReserve = 256_MB;
+constexpr std::array<u64, 4> ChildStackWindowSizes{256_MB, 128_MB, 64_MB, 32_MB};
 constexpr u64 MaxArgumentStringBytes = 0x40000;
 constexpr u64 AuxVectorEntryCapacity = 16;
 constexpr u64 AuxVectorGuardSize = 0x1058;
@@ -202,21 +206,57 @@ KernelError ExecCopyoutStrings(LibraryInfo& obj, std::span<const std::string> ar
 
 KernelError ExecMapMainStack(MemoryManager& memory, ExecStack& stack) {
     // TODO: add exec_new_vmspace map replacement, sysvec ASLR/shared page, and stack wiring.
-    stack.user_stack_top = DefaultUserStackTop;
     stack.stack_size = DefaultMaxStackSize;
-    stack.stack_start = stack.user_stack_top - stack.stack_size;
     stack.stack_protection = static_cast<u32>(MemoryProt::CpuReadWrite);
-    if (memory.GetVmMap().GetProcessBudget() == BudgetPtype::BigApp) {
+    if (!Core::CurProc().p_dynlib.is_system_proc &&
+        memory.GetVmMap().GetProcessBudget() == BudgetPtype::BigApp) {
         memory.GrowBigAppFmem(stack.stack_size);
     }
-    VAddr map_addr = stack.stack_start;
-    const KernelError error = memory.MapMemory(
-        &map_addr, stack.stack_size, MemoryProt::CpuReadWrite,
-        MemoryMapFlags::Fixed | MemoryMapFlags::Stack | MemoryMapFlags::Anon, -1, 0, "main stack");
-    if (error != KernelError::Ok) {
-        stack = {};
+    if (&Core::CurProc() == &Core::PrimaryProc()) {
+        stack.user_stack_top = DefaultUserStackTop;
+        stack.stack_start = stack.user_stack_top - stack.stack_size;
+        VAddr map_addr = stack.stack_start;
+        const KernelError error =
+            memory.MapMemory(&map_addr, stack.stack_size, MemoryProt::CpuReadWrite,
+                             MemoryMapFlags::Fixed | MemoryMapFlags::Stack | MemoryMapFlags::Anon,
+                             -1, 0, "main stack");
+        if (error != KernelError::Ok) {
+            stack = {};
+        }
+        return error;
     }
-    return error;
+
+    constexpr VAddr ChildStackArenaMax = DefaultUserStackTop - PrimaryStackReserve;
+    for (const u64 window_size : ChildStackWindowSizes) {
+        VAddr search_start = ChildStackArenaMin;
+        while (search_start + window_size <= ChildStackArenaMax) {
+            VAddr window_start{};
+            {
+                auto& vm_map = memory.GetVmMap();
+                std::scoped_lock lk{vm_map.lock};
+                window_start = vm_map.FindSpaceAligned(search_start, window_size, stack.stack_size);
+            }
+            if (window_start == 0 || window_start + window_size > ChildStackArenaMax) {
+                break;
+            }
+            VAddr map_addr = window_start + window_size - stack.stack_size;
+            const KernelError error =
+                memory.MapMemory(&map_addr, stack.stack_size, MemoryProt::CpuReadWrite,
+                                 MemoryMapFlags::Stack | MemoryMapFlags::Anon, -1, 0, "main stack");
+            if (error == KernelError::Ok) {
+                stack.stack_start = map_addr;
+                stack.user_stack_top = map_addr + stack.stack_size;
+                return KernelError::Ok;
+            }
+            if (error != KernelError::NoMem) {
+                stack = {};
+                return error;
+            }
+            search_start = window_start + stack.stack_size;
+        }
+    }
+    stack = {};
+    return KernelError::NoMem;
 }
 
 KernelError SelfOrbisFixup(const ElfAuxArgs& auxargs, ExecStack& stack) {
