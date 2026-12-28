@@ -4,13 +4,18 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <mutex>
+#include <optional>
+#include <string_view>
+#include <utility>
 #include <queue>
 #include "common/logging/log.h"
 #include "common/scope_exit.h"
 #include "core/emulator_settings.h"
 #include "core/kernel/dynlib.h"
+#include "core/kernel/kernel.h"
 #include "core/libraries/ime/ime.h"
 #include "core/libraries/ime/ime_dialog.h"
 #include "core/libraries/ime/ime_imports.h"
@@ -19,6 +24,7 @@
 #include "core/libraries/ime/ime_ui_shared.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
+#include "core/libraries/system/systemservice.h"
 #include "core/user_settings.h"
 
 namespace Libraries::Ime {
@@ -27,6 +33,8 @@ static std::recursive_mutex g_ime_api_mutex;
 static std::shared_ptr<ImeState> g_ime_state;
 static std::shared_ptr<ImeUi> g_ime_ui;
 static std::atomic<ImeFrontend> g_ime_frontend{ImeFrontend::None};
+static std::mutex ime_keyboard_preference_mutex;
+static bool ime_keyboard_preference_dirty = false;
 
 std::recursive_mutex& GetImeMutex() {
     return g_ime_api_mutex;
@@ -34,6 +42,28 @@ std::recursive_mutex& GetImeMutex() {
 
 bool IsRegisteredImeUser(s32 user_id) {
     return user_id >= 0 && UserManagement.GetUserByID(user_id) != nullptr;
+}
+
+bool IsImeGuestMemory(const void* ptr, std::size_t size, bool writable) {
+    auto* memory = ::Core::Memory::Instance();
+    const auto address = reinterpret_cast<VAddr>(ptr);
+    if (!ptr || !memory || !memory->IsValidMapping(address, size)) {
+        return false;
+    }
+    const auto required =
+        static_cast<u32>(writable ? ::Core::MemoryProt::CpuReadWrite : ::Core::MemoryProt::CpuRead);
+    const auto end = address + size;
+    for (auto cursor = address; cursor < end;) {
+        VAddr mapping_end = 0;
+        u32 protection = 0;
+        if (memory->QueryProtection(cursor, nullptr, &mapping_end, &protection) !=
+                ::Core::KernelError::Ok ||
+            mapping_end <= cursor || (protection & required) != required) {
+            return false;
+        }
+        cursor = mapping_end;
+    }
+    return true;
 }
 
 bool TryAcquireImeFrontend(ImeFrontend frontend) {
@@ -62,6 +92,40 @@ const LibkernelImports* Libkernel() {
 }
 
 namespace {
+
+constexpr std::size_t ImeWorkSize = 0x5000;
+
+std::size_t ImeTextCapacity(const OrbisImeParam& param) {
+    const bool expanded = True(param.option & OrbisImeOption::EXPANDED_PREEDIT_BUFFER);
+    const auto preedit_length =
+        expanded ? ORBIS_IME_MAX_EXPANDED_PREEDIT_LENGTH : ORBIS_IME_MAX_PREEDIT_LENGTH;
+    return static_cast<std::size_t>(param.maxTextLength) + preedit_length + 1;
+}
+
+std::optional<u32> ReadImeTextLength(const char16_t* text, u32 limit) {
+    auto* memory = ::Core::Memory::Instance();
+    auto address = reinterpret_cast<VAddr>(text);
+    if (!text || !memory || address % alignof(char16_t) != 0 ||
+        !memory->IsValidMapping(address, 1)) {
+        return std::nullopt;
+    }
+    VAddr mapping_end = 0;
+    for (u32 length = 0; length < limit; ++length, address += sizeof(char16_t)) {
+        if (address >= mapping_end) {
+            u32 protection = 0;
+            if (memory->QueryProtection(address, nullptr, &mapping_end, &protection) !=
+                    ::Core::KernelError::Ok ||
+                (protection & static_cast<u32>(::Core::MemoryProt::CpuRead)) == 0 ||
+                mapping_end <= address) {
+                return std::nullopt;
+            }
+        }
+        if (*reinterpret_cast<const char16_t*>(address) == 0) {
+            return length;
+        }
+    }
+    return limit;
+}
 
 u32 GetCompiledSdkVersion() {
     s32 ver = 0;
@@ -176,22 +240,9 @@ bool HasInvalidWorkOverlap(const OrbisImeParam* param) {
 
     const auto input_addr = reinterpret_cast<uintptr_t>(param->inputTextBuffer);
     const auto work_addr = reinterpret_cast<uintptr_t>(param->work);
-    const bool expanded = True(param->option & OrbisImeOption::EXPANDED_PREEDIT_BUFFER);
-    const u32 scratch_chars = param->maxTextLength + (expanded ? 0x79U : 0x1fU);
-
-    if (input_addr <= work_addr) {
-        const uintptr_t input_end =
-            input_addr + static_cast<uintptr_t>(scratch_chars) * sizeof(char16_t);
-        if (work_addr < input_end) {
-            return true;
-        }
-    }
-
-    if (work_addr <= input_addr && input_addr <= (work_addr + 0x4fffU)) {
-        return true;
-    }
-
-    return false;
+    return input_addr <= work_addr
+               ? work_addr - input_addr < ImeTextCapacity(*param) * sizeof(char16_t)
+               : input_addr - work_addr < ImeWorkSize;
 }
 
 } // namespace
@@ -275,6 +326,7 @@ std::vector<ImeKbVariant> GetImeInputKeyboards(OrbisImeLanguage languages, Orbis
 }
 
 std::string GetLastImeKeyboard(s32 user_id) {
+    std::scoped_lock lock(ime_keyboard_preference_mutex);
     const auto* user = UserManagement.GetUserByID(user_id);
     return user ? user->ime_last_keyboard : std::string{};
 }
@@ -283,31 +335,41 @@ void RememberImeKeyboard(s32 user_id, const ImeKbLayoutSelection& selection) {
     if (selection.input_type == OrbisImeType::Number) {
         return;
     }
+    std::scoped_lock lock(ime_keyboard_preference_mutex);
     if (auto* user = UserManagement.GetUserByID(user_id)) {
         const auto* name = GetImeKeyboardLanguageProfile(selection.variant).name;
         if (user->ime_last_keyboard != name) {
             user->ime_last_keyboard = name;
-            UserManagement.Save();
+            ime_keyboard_preference_dirty = true;
         }
+    }
+}
+
+void SaveImeKeyboardPreference() {
+    std::scoped_lock lock(ime_keyboard_preference_mutex);
+    if (ime_keyboard_preference_dirty && UserManagement.Save()) {
+        ime_keyboard_preference_dirty = false;
     }
 }
 
 class ImeHandler {
 public:
-    ImeHandler(const OrbisImeParam* param, const OrbisImeParamExtended* extended = nullptr) {
+    ImeHandler(const OrbisImeParam* param, const OrbisImeParamExtended* extended,
+               u64 application_deactivations) {
         m_param.ime = *param;
         m_param.ime_ext = extended ? *extended : OrbisImeParamExtended{};
         g_ime_state = std::make_shared<ImeState>(&m_param.ime);
+        g_ime_state->opening_deactivations = application_deactivations;
         g_ime_ui = std::make_shared<ImeUi>(g_ime_state.get(), &m_param.ime, &m_param.ime_ext);
         OrbisImeEvent event{};
         event.id = OrbisImeEventId::Open;
-        sceImeGetPanelSize(param, &event.param.rect.width, &event.param.rect.height);
+        GetImePanelSize(*param, event.param.rect.width, event.param.rect.height);
         event.param.rect.x = param->posx;
         event.param.rect.y = param->posy;
         g_ime_state->SendEvent(&event);
     }
 
-    Error Update(OrbisImeEventHandler handler) {
+    Error Update(OrbisImeEventHandler handler, std::unique_lock<std::recursive_mutex>& api_lock) {
         if (!g_ime_state) {
             LOG_ERROR(Lib_Ime, "ImeHandler::Update called without active IME state");
             return Error::INTERNAL;
@@ -315,49 +377,145 @@ public:
 
         auto state = g_ime_state;
         auto ui = g_ime_ui;
+        if (state->updating) {
+            return Error::OK;
+        }
+        state->updating = true;
+        SCOPE_EXIT {
+            state->updating = false;
+        };
         const auto callback = handler;
         const auto filter = m_param.ime.filter;
         const u32 max_length = m_param.ime.maxTextLength;
         void* const arg = m_param.ime.arg;
-        while (g_ime_state == state && g_ime_ui == ui) {
-            std::scoped_lock draw_lock(ui->draw_mutex);
+        const auto activity = SystemService::GetApplicationActivity();
+        if (!state->aborted && activity.deactivations != state->opening_deactivations &&
+            True(m_param.ime.option & OrbisImeOption::DISABLE_RESUME)) {
+            state->aborted = true;
+            state->abort_pending = true;
+            ui->DisableController();
+            ConfigureImeKeyboard(false);
+            std::scoped_lock queue_lock(state->queue_mutex);
+            state->event_queue = {};
+            state->event_overflow = false;
+            state->lost_text_event = false;
+            state->overflow_finish_event.reset();
+        }
+        const auto keyboard_result = DispatchImeKeyboard(handler, g_rtc, api_lock, true);
+        if (keyboard_result != Error::OK || g_ime_state != state) {
+            return keyboard_result;
+        }
+        if (std::exchange(state->abort_pending, false)) {
+            OrbisImeEvent event{};
+            event.id = OrbisImeEventId::Abort;
+            callback(arg, &event);
+            return Error::OK;
+        }
+        const auto application_active = [&] {
+            const auto now = SystemService::GetApplicationActivity();
+            return !now.background && now.deactivations == activity.deactivations;
+        };
+        if (state->aborted || !application_active()) {
+            return Error::OK;
+        }
+        {
+            std::scoped_lock queue_lock(state->queue_mutex);
+            if (state->event_queue.empty() && !state->event_overflow) {
+                return TakeImeKeyboardOverflow() ? Error::EVENT_OVERFLOW : Error::OK;
+            }
+        }
+        bool overflow = false;
+        constexpr std::size_t max_dispatch_events = ImeState::MaxQueuedEvents + 7;
+        for (std::size_t i = 0; i < max_dispatch_events && g_ime_state == state && g_ime_ui == ui &&
+                                application_active();
+             ++i) {
+            std::unique_lock draw_lock(ui->draw_mutex);
             ImeState::QueuedEvent queued;
             {
                 std::unique_lock queue_lock(state->queue_mutex);
                 if (state->event_queue.empty()) {
+                    if (!std::exchange(state->event_overflow, false)) {
+                        break;
+                    }
+                    overflow = true;
+                    auto finish = std::exchange(state->overflow_finish_event, std::nullopt);
+                    if (finish && finish->device != state->reported_device) {
+                        state->event_queue.push(state->CaptureDeviceChange(finish->device));
+                    }
+                    if (finish && finish->text) {
+                        state->event_queue.push(std::move(*finish->text));
+                    }
+                    const bool active_candidates =
+                        std::exchange(ui->candidate_events_active, false);
+                    ui->published_candidates.clear();
+                    if (active_candidates || state->reported_candidate_list) {
+                        OrbisImeEvent cancel{};
+                        cancel.id = OrbisImeEventId::CandidateCancel;
+                        state->event_queue.push(state->CaptureEvent(cancel, false, -1, {}));
+                    }
+                    if (finish) {
+                        OrbisImeEvent end{};
+                        end.id = finish->id;
+                        auto queued = state->CaptureEvent(end, false, -1, {});
+                        queued.keyboard_link = std::move(finish->keyboard_link);
+                        state->event_queue.push(std::move(queued));
+                    }
+                    const auto previous_device = finish ? finish->device : state->reported_device;
+                    if (previous_device != state->input_device) {
+                        state->event_queue.push(state->CaptureDeviceChange(state->input_device));
+                    }
+                    if (std::exchange(state->lost_text_event, false)) {
+                        state->event_queue.push(state->CaptureResync());
+                    }
+                    continue;
+                }
+                if (IsImeKeyboardEventPending(state->event_queue.front().keyboard_link)) {
                     break;
                 }
                 queued = std::move(state->event_queue.front());
                 state->event_queue.pop();
             }
+            if (queued.keyboard_link) {
+                draw_lock.unlock();
+                DispatchQueuedImeKeyboard(handler, api_lock, queued.keyboard_link);
+                draw_lock.lock();
+            }
             auto& event = queued.event;
             const bool candidate_event = event.id >= OrbisImeEventId::CandidateListStart &&
                                          event.id <= OrbisImeEventId::CandidateCancel;
-            if (candidate_event && queued.candidate_revision != state->candidate_revision) {
-                continue;
-            }
             const bool text_event = event.id == OrbisImeEventId::UpdateText ||
                                     event.id == OrbisImeEventId::UpdateCaret || candidate_event;
-            if (text_event && queued.revision != state->text_revision) {
+            const auto still_current = [&] {
+                return g_ime_state == state &&
+                       (!text_event || queued.revision == state->text_revision) &&
+                       (!candidate_event ||
+                        queued.candidate_revision == state->candidate_revision) &&
+                       (event.id != OrbisImeEventId::UpdateText || queued.text_edit ||
+                        queued.caret_revision == state->caret_revision);
+            };
+            if (!still_current()) {
                 continue;
-            }
-            if (event.id == OrbisImeEventId::UpdateText && !queued.text_edit &&
-                queued.caret_revision != state->caret_revision) {
-                continue;
-            }
-            if (event.id == OrbisImeEventId::PressEnter ||
-                event.id == OrbisImeEventId::PressClose) {
-                queued.text = state->reported_text;
-                event.param.text.caret_index = state->reported_caret_index;
             }
             if (event.id == OrbisImeEventId::UpdateText && !queued.text_edit) {
                 queued.text = state->reported_text;
                 event.param.text.caret_index =
                     std::min(event.param.text.caret_index, static_cast<u32>(queued.text.size()));
-            } else if (event.id == OrbisImeEventId::UpdateText && filter && !queued.preedit) {
+            } else if (queued.resync && !queued.preedit) {
+                const auto first =
+                    std::mismatch(state->reported_text.begin(), state->reported_text.end(),
+                                  queued.text.begin(), queued.text.end())
+                        .first;
+                auto& edit = event.param.text.text_area[0];
+                edit.index = static_cast<u32>(first - state->reported_text.begin());
+                edit.length = static_cast<s32>(queued.text.size()) -
+                              static_cast<s32>(state->reported_text.size());
+            } else if (event.id == OrbisImeEventId::UpdateText && filter && !queued.preedit &&
+                       event.param.text.text_area[0].length > 0) {
                 const auto original = queued.text;
                 auto caret = event.param.text.caret_index;
+                draw_lock.unlock();
                 const bool filtered = FilterImeText(filter, queued.text, max_length, caret);
+                draw_lock.lock();
                 if (g_ime_state != state || g_ime_ui != ui ||
                     queued.revision != state->text_revision) {
                     break;
@@ -374,19 +532,26 @@ public:
                     edit.length = static_cast<s32>(queued.text.size()) -
                                   static_cast<s32>(state->reported_text.size());
 
-                    std::array<char16_t, ORBIS_IME_MAX_TEXT_LENGTH + 1> editor_text{};
-                    state->ConvertUTF8ToOrbis(state->current_text.begin(),
-                                              state->current_text.size(), editor_text.data(),
-                                              editor_text.size());
-                    if (original == editor_text.data()) {
-                        state->ConvertOrbisToUTF8(queued.text.data(), queued.text.size(),
-                                                  state->current_text.begin(),
-                                                  state->current_text.capacity());
+                    if (!state->composition.Active() && original == state->CurrentText()) {
+                        ConvertOrbisToUTF8(queued.text.data(), queued.text.size(),
+                                           state->current_text.begin(),
+                                           state->current_text.capacity());
                         state->caret_index = static_cast<int>(caret);
                         state->caret_byte_index = Utf8ByteIndexFromUtf16Index(
                             state->current_text.begin(), state->caret_index);
                         state->caret_dirty = true;
                     }
+                }
+            }
+            if (queued.keyboard_link) {
+                if (event.id == OrbisImeEventId::UpdateText && !CanWriteText(*state, queued.text)) {
+                    return Error::INVALID_INPUT_TEXT_BUFFER;
+                }
+                draw_lock.unlock();
+                DispatchPairedImeKeyboard(queued.keyboard_link, api_lock);
+                draw_lock.lock();
+                if (!still_current()) {
+                    continue;
                 }
             }
             const bool preserve_caret = event.id == OrbisImeEventId::UpdateText &&
@@ -396,51 +561,61 @@ public:
                     std::min(state->reported_caret_index, static_cast<u32>(queued.text.size()));
             }
             if (event.id == OrbisImeEventId::UpdateText) {
+                if (!WriteText(*state, queued.text)) {
+                    return Error::INVALID_INPUT_TEXT_BUFFER;
+                }
+                state->reported_preedit.reset();
                 for (u32 area = 1; area < std::min(event.param.text.area_num, 4U); ++area) {
                     auto& range = event.param.text.text_area[area];
                     range.index = std::min(range.index, static_cast<u32>(queued.text.size()));
                     range.length = std::clamp(range.length, 0,
                                               static_cast<s32>(queued.text.size() - range.index));
+                    if (range.mode == OrbisImeTextAreaMode::Preedit && range.length != 0) {
+                        state->reported_preedit = range;
+                    }
+                }
+                event.param.text.str = state->text_buffer;
+                state->reported_text = std::move(queued.text);
+                state->reported_caret_index = event.param.text.caret_index;
+                if (preserve_caret) {
+                    ui->SetCaret(event.param.text.caret_index);
                 }
             }
             if (event.id == OrbisImeEventId::UpdateCaret) {
                 ui->text_select_mode = queued.selection_anchor >= 0;
                 ui->text_select_anchor_utf16 = queued.selection_anchor;
             }
-            if (event.id == OrbisImeEventId::UpdateText ||
-                event.id == OrbisImeEventId::PressEnter ||
-                event.id == OrbisImeEventId::PressClose) {
-                auto* text = reinterpret_cast<char16_t*>(state->work_buffer);
-                std::copy(queued.text.begin(), queued.text.end(), text);
-                text[queued.text.size()] = 0;
-                event.param.text.str = text;
-                const auto& committed = queued.preedit ? queued.committed_text : queued.text;
-                std::copy(committed.begin(), committed.end(), state->text_buffer);
-                state->text_buffer[committed.size()] = 0;
-                state->reported_text = queued.text;
-                state->reported_caret_index = event.param.text.caret_index;
-                if (preserve_caret) {
-                    ui->SetCaret(event.param.text.caret_index);
-                }
+            if (event.id == OrbisImeEventId::ChangeDevice) {
+                state->reported_device = event.param.device_type;
             }
             if (event.id == OrbisImeEventId::CandidateListStart) {
                 state->candidate_count = 0;
+                state->reported_candidate_list = true;
             } else if (event.id == OrbisImeEventId::CandidateWord) {
                 ++state->candidate_count;
                 event.param.candidate_word = queued.text.data();
             } else if (event.id == OrbisImeEventId::CandidateDone ||
                        event.id == OrbisImeEventId::CandidateCancel) {
                 state->candidate_count = -1;
+                state->reported_candidate_list = false;
             }
             const bool was_dispatching_caret = ui->dispatching_caret_move;
             ui->dispatching_caret_move = event.id == OrbisImeEventId::UpdateCaret;
             SCOPE_EXIT {
                 ui->dispatching_caret_move = was_dispatching_caret;
             };
+            draw_lock.unlock();
             callback(arg, &event);
+            draw_lock.lock();
         }
 
-        return Error::OK;
+        if (g_ime_state == state && application_active()) {
+            DispatchQueuedImeKeyboard(handler, api_lock);
+            if (g_ime_state == state) {
+                overflow |= TakeImeKeyboardOverflow();
+            }
+        }
+        return overflow ? Error::EVENT_OVERFLOW : Error::OK;
     }
 
     Error SetText(const char16_t* text, u32 length) {
@@ -454,7 +629,18 @@ public:
         }
         auto ui = g_ime_ui;
         std::scoped_lock lock(ui->draw_mutex);
-        g_ime_state->SetText(text, length);
+        auto& state = *g_ime_state;
+        const auto capacity = state.max_text_length + state.max_preedit_length + 1;
+        if (!IsImeGuestMemory(state.text_buffer, capacity * sizeof(char16_t), true)) {
+            return Error::INVALID_INPUT_TEXT_BUFFER;
+        }
+        state.SetText(text, length);
+        std::copy(state.reported_text.begin(), state.reported_text.end(), state.text_buffer);
+        state.text_buffer[state.reported_text.size()] = 0;
+        {
+            std::scoped_lock queue_lock(state.queue_mutex);
+            state.lost_text_event = false;
+        }
         ui->published_candidates.clear();
         ui->candidate_events_active = false;
         ui->text_select_mode = false;
@@ -488,7 +674,7 @@ public:
         }
         auto state = g_ime_state;
         auto ui = g_ime_ui;
-        std::scoped_lock lock(ui->draw_mutex);
+        std::unique_lock lock(ui->draw_mutex);
         const auto old_selection_index = state->selection_index;
         const auto old_selection_length = state->selection_length;
         const bool moved = state->reported_caret_index != caret->index;
@@ -503,8 +689,8 @@ public:
             (state->selection_length != 0 && old_selection_index != state->selection_index)) {
             OrbisImeEvent event{};
             event.id = OrbisImeEventId::UpdateText;
-            event.param.text.str = reinterpret_cast<char16_t*>(g_ime_state->work_buffer);
-            event.param.text.caret_index = caret->index;
+            event.param.text.str = state->text_buffer;
+            event.param.text.caret_index = state->reported_caret_index;
             event.param.text.area_num = 1;
             event.param.text.text_area[0].mode = OrbisImeTextAreaMode::Edit;
             if (state->selection_length != 0) {
@@ -513,14 +699,16 @@ public:
                                                  state->selection_index,
                                                  static_cast<s32>(state->selection_length)};
             }
-            std::copy(state->reported_text.begin(), state->reported_text.end(),
-                      event.param.text.str);
-            event.param.text.str[state->reported_text.size()] = 0;
-            std::copy(state->reported_text.begin(), state->reported_text.end(), state->text_buffer);
-            state->text_buffer[state->reported_text.size()] = 0;
-            if (m_param.ime.handler) {
-                m_param.ime.handler(m_param.ime.arg, &event);
+            if (state->reported_preedit) {
+                event.param.text.text_area[event.param.text.area_num++] = *state->reported_preedit;
             }
+            if (!WriteText(*state, state->reported_text)) {
+                return Error::INVALID_INPUT_TEXT_BUFFER;
+            }
+            const auto callback = m_param.ime.handler;
+            void* const arg = m_param.ime.arg;
+            lock.unlock();
+            callback(arg, &event);
         }
         return Error::OK;
     }
@@ -553,6 +741,20 @@ public:
     }
 
 private:
+    static bool CanWriteText(const ImeState& state, std::u16string_view text) {
+        return text.size() <= state.max_text_length + state.max_preedit_length &&
+               IsImeGuestMemory(state.text_buffer, (text.size() + 1) * sizeof(char16_t), true);
+    }
+
+    static bool WriteText(const ImeState& state, std::u16string_view text) {
+        if (!CanWriteText(state, text)) {
+            return false;
+        }
+        std::copy(text.begin(), text.end(), state.text_buffer);
+        state.text_buffer[text.size()] = 0;
+        return true;
+    }
+
     struct ImeParam {
         OrbisImeParam ime;
         OrbisImeParamExtended ime_ext;
@@ -572,17 +774,17 @@ int PS4_SYSV_ABI InitializeImeModule() {
 }
 
 int PS4_SYSV_ABI sceImeCheckFilterText(char16_t* text, bool repair) {
-    if (!text) {
-        return -3;
-    }
     constexpr u32 filter_text_limit = 152;
-    u32 length = 0;
-    while (length < filter_text_limit && text[length]) {
-        ++length;
+    const auto length = ReadImeTextLength(text, filter_text_limit);
+    if (!length) {
+        return -3;
     }
     if (length == filter_text_limit) {
         if (!repair) {
             return -2;
+        }
+        if (!IsImeGuestMemory(text + filter_text_limit, sizeof(char16_t), true)) {
+            return -3;
         }
         text[filter_text_limit] = 0;
     }
@@ -590,7 +792,7 @@ int PS4_SYSV_ABI sceImeCheckFilterText(char16_t* text, bool repair) {
 }
 
 int PS4_SYSV_ABI sceImeCheckRemoteEventParam(OrbisImeEvent* event, bool repair) {
-    if (!event) {
+    if (!IsImeGuestMemory(event, sizeof(*event))) {
         return -3;
     }
     if (event->id == OrbisImeEventId::UpdateText) {
@@ -600,14 +802,16 @@ int PS4_SYSV_ABI sceImeCheckRemoteEventParam(OrbisImeEvent* event, bool repair) 
 }
 
 int PS4_SYSV_ABI sceImeCheckUpdateTextInfo(OrbisImeEditText* text, bool repair) {
-    if (!text) {
+    if (!IsImeGuestMemory(text, sizeof(*text), repair)) {
         return -3;
     }
     u32 length = 0;
     if (text->str) {
-        while (length < ORBIS_IME_MAX_TEXT_LENGTH && text->str[length]) {
-            ++length;
+        const auto text_length = ReadImeTextLength(text->str, ORBIS_IME_MAX_TEXT_LENGTH);
+        if (!text_length) {
+            return -3;
         }
+        length = *text_length;
     }
     auto checked = *text;
     checked.area_num = std::min<u32>(checked.area_num, std::size(checked.text_area));
@@ -650,10 +854,12 @@ Error PS4_SYSV_ABI sceImeClose() {
         return Error::NOT_OPENED;
     }
 
+    g_ime_ui->Close();
     ConfigureImeKeyboard(false);
     g_ime_handler.reset();
     g_ime_ui.reset();
     g_ime_state.reset();
+    SaveImeKeyboardPreference();
     ReleaseImeFrontend(ImeFrontend::Ime);
 
     LOG_DEBUG(Lib_Ime, "IME closed successfully");
@@ -733,40 +939,46 @@ int PS4_SYSV_ABI sceImeGetPanelPositionAndForm(OrbisImePositionAndForm* posForm)
     if (!g_ime_handler) {
         return static_cast<int>(Error::NOT_OPENED);
     }
-    if (!posForm) {
+    if (!IsImeGuestMemory(posForm, sizeof(*posForm), true)) {
         return static_cast<int>(Error::INVALID_ADDRESS);
     }
     return static_cast<int>(g_ime_handler->GetPanelPosition(posForm));
 }
 
 Error PS4_SYSV_ABI sceImeGetPanelSize(const OrbisImeParam* param, u32* width, u32* height) {
-    if (!param || !width || !height) {
+    if (!IsImeGuestMemory(param, sizeof(*param)) ||
+        !IsImeGuestMemory(width, sizeof(*width), true) ||
+        !IsImeGuestMemory(height, sizeof(*height), true)) {
         return Error::INVALID_ADDRESS;
     }
-    if (static_cast<u32>(param->type) > static_cast<u32>(OrbisImeType::Number)) {
+    return GetImePanelSize(*param, *width, *height);
+}
+
+Error GetImePanelSize(const OrbisImeParam& param, u32& width, u32& height) {
+    if (static_cast<u32>(param.type) > static_cast<u32>(OrbisImeType::Number)) {
         return Error::INVALID_TYPE;
     }
 
-    const u32 option = static_cast<u32>(param->option);
+    const u32 option = static_cast<u32>(param.option);
     if (HasInvalidImeOption(option)) {
         return Error::INVALID_OPTION;
     }
 
     const u32 sdk = GetCompiledSdkVersion();
-    if (param->type == OrbisImeType::Number) {
-        *width = 0x172U;
-        *height = (sdk > 0x16fffffU) ? 0x192U : 0x170U;
-    } else if (param->type == OrbisImeType::BasicLatin || (option & 0xc0000004U) == 4U) {
-        *width = 0x319U;
-        *height = (sdk > 0x16fffffU) ? 0x198U : 0x170U;
+    if (param.type == OrbisImeType::Number) {
+        width = 0x172U;
+        height = (sdk > 0x16fffffU) ? 0x192U : 0x170U;
+    } else if (param.type == OrbisImeType::BasicLatin || (option & 0xc0000004U) == 4U) {
+        width = 0x319U;
+        height = (sdk > 0x16fffffU) ? 0x198U : 0x170U;
     } else {
-        *width = 0x319U;
-        *height = 0x198U;
+        width = 0x319U;
+        height = 0x198U;
     }
 
     if ((option & static_cast<u32>(OrbisImeOption::USE_OVER_2K_COORDINATES)) != 0) {
-        *width <<= 1;
-        *height <<= 1;
+        width <<= 1;
+        height <<= 1;
     }
     return Error::OK;
 }
@@ -785,8 +997,8 @@ Error PS4_SYSV_ABI sceImeOpen(const OrbisImeParam* param, const OrbisImeParamExt
         return Error::BUSY;
     }
 
-    if (!param) {
-        LOG_ERROR(Lib_Ime, "Invalid param: NULL");
+    if (!IsImeGuestMemory(param, sizeof(*param))) {
+        LOG_ERROR(Lib_Ime, "Invalid param address");
         return Error::INVALID_ADDRESS;
     } else {
         // LOG_DEBUG values for debugging purposes
@@ -816,6 +1028,9 @@ Error PS4_SYSV_ABI sceImeOpen(const OrbisImeParam* param, const OrbisImeParamExt
     if (!extended) {
         LOG_DEBUG(Lib_Ime, "Not used extended: NULL");
     } else {
+        if (!IsImeGuestMemory(extended, sizeof(*extended))) {
+            return Error::INVALID_ADDRESS;
+        }
         LOG_DEBUG(Lib_Ime, "extended->option: {:032b}", static_cast<u32>(extended->option));
         LOG_DEBUG(Lib_Ime, "extended->color_base: {{{},{},{},{}}}", extended->color_base.r,
                   extended->color_base.g, extended->color_base.b, extended->color_base.a);
@@ -905,13 +1120,15 @@ Error PS4_SYSV_ABI sceImeOpen(const OrbisImeParam* param, const OrbisImeParamExt
         return Error::INVALID_PARAM;
     }
 
-    if (param->maxTextLength == 0 || param->maxTextLength > ORBIS_IME_DIALOG_MAX_TEXT_LENGTH) {
+    if (param->maxTextLength == 0 || param->maxTextLength > ORBIS_IME_MAX_TEXT_LENGTH) {
         LOG_ERROR(Lib_Ime, "Invalid maxTextLength: {}", param->maxTextLength);
         return Error::INVALID_MAX_TEXT_LENGTH;
     }
 
-    if (!param->inputTextBuffer) {
-        LOG_ERROR(Lib_Ime, "Invalid inputTextBuffer: NULL");
+    if (reinterpret_cast<VAddr>(param->inputTextBuffer) % alignof(char16_t) != 0 ||
+        !IsImeGuestMemory(param->inputTextBuffer, ImeTextCapacity(*param) * sizeof(char16_t),
+                          true)) {
+        LOG_ERROR(Lib_Ime, "Invalid inputTextBuffer range");
         return Error::INVALID_INPUT_TEXT_BUFFER;
     }
 
@@ -924,11 +1141,11 @@ Error PS4_SYSV_ABI sceImeOpen(const OrbisImeParam* param, const OrbisImeParamExt
         maxHeight = use_high_res ? 2160.0f : 1080.0f;
     }
 
-    if (param->posx < 0.0f || param->posx >= maxWidth) {
+    if (!std::isfinite(param->posx) || param->posx < 0.0f || param->posx >= maxWidth) {
         LOG_ERROR(Lib_Ime, "Invalid posx: {}, range: 0.0 - {}", param->posx, maxWidth);
         return Error::INVALID_POSX;
     }
-    if (param->posy < 0.0f || param->posy >= maxHeight) {
+    if (!std::isfinite(param->posy) || param->posy < 0.0f || param->posy >= maxHeight) {
         LOG_ERROR(Lib_Ime, "Invalid posy: {}, range: 0.0 - {}", param->posy, maxHeight);
         return Error::INVALID_POSY;
     }
@@ -988,8 +1205,8 @@ Error PS4_SYSV_ABI sceImeOpen(const OrbisImeParam* param, const OrbisImeParamExt
         }
     }
 
-    if (!param->work) {
-        LOG_ERROR(Lib_Ime, "Invalid work: NULL");
+    if (!IsImeGuestMemory(param->work, ImeWorkSize, true)) {
+        LOG_ERROR(Lib_Ime, "Invalid work buffer range");
         return Error::INVALID_WORK;
     }
     if ((reinterpret_cast<uintptr_t>(param->work) & 0x3U) != 0) {
@@ -1019,24 +1236,26 @@ Error PS4_SYSV_ABI sceImeOpen(const OrbisImeParam* param, const OrbisImeParamExt
         return Error::INVALID_TEXT;
     }
 
-    if (!TryAcquireImeFrontend(ImeFrontend::Ime)) {
+    const auto activity = SystemService::GetApplicationActivity();
+    if (activity.background || !TryAcquireImeFrontend(ImeFrontend::Ime)) {
         return Error::NOT_ACTIVE;
     }
 
-    std::memset(param->work, 0, 0x5000);
+    const OrbisImeParam param_copy = *param;
+    const auto extended_copy = extended ? std::optional{*extended} : std::nullopt;
+    const auto* ext = extended_copy ? &*extended_copy : nullptr;
+    std::memset(param_copy.work, 0, ImeWorkSize);
 
-    if (extended) {
-        g_ime_handler = std::make_unique<ImeHandler>(param, extended);
-    } else {
-        g_ime_handler = std::make_unique<ImeHandler>(param);
-    }
+    g_ime_handler = std::make_unique<ImeHandler>(&param_copy, ext, activity.deactivations);
     if (!g_ime_handler) {
         LOG_ERROR(Lib_Ime, "Failed to create IME handler");
         ReleaseImeFrontend(ImeFrontend::Ime);
         return Error::NO_MEMORY; // or Error::INTERNAL
     }
 
-    ConfigureImeKeyboard(true, param->user_id, extended);
+    ConfigureImeKeyboard(true, param_copy.user_id, ext, param_copy.option, param_copy.handler,
+                         activity.deactivations);
+    ImGui::Layer::AddLayer(g_ime_ui);
     LOG_DEBUG(Lib_Ime, "IME handler created successfully");
     return Error::OK;
 }
@@ -1049,7 +1268,7 @@ int PS4_SYSV_ABI sceImeOpenInternal() {
 void PS4_SYSV_ABI sceImeParamInit(OrbisImeParam* param) {
     LOG_INFO(Lib_Ime, "called");
 
-    if (!param) {
+    if (!IsImeGuestMemory(param, sizeof(*param), true)) {
         return;
     }
 
@@ -1074,10 +1293,11 @@ Error PS4_SYSV_ABI sceImeSetCaret(const OrbisImeCaret* caret) {
         return Error::NOT_OPENED;
     }
     const u32 sdk = GetCompiledSdkVersion();
-    if (!caret) {
+    if (!IsImeGuestMemory(caret, sizeof(*caret))) {
         return (sdk < 0x1500000U) ? Error::INVALID_PARAM : Error::INVALID_ADDRESS;
     }
-    if (caret->index > g_ime_handler->GetImeCurrentTextLength()) {
+    if (!std::isfinite(caret->x) || !std::isfinite(caret->y) ||
+        caret->index > g_ime_handler->GetImeCurrentTextLength()) {
         return Error::INVALID_PARAM;
     }
 
@@ -1101,15 +1321,21 @@ Error PS4_SYSV_ABI sceImeSetText(const char16_t* text, u32 length) {
     if (sdk < 0x1560000U && length == 0) {
         return Error::INVALID_PARAM;
     }
+    u32 checked_length = 0;
     if (length != 0) {
+        const auto text_length = ReadImeTextLength(text, length);
+        if (!text_length) {
+            return Error::INVALID_ADDRESS;
+        }
+        checked_length = *text_length;
         const bool multiline =
             (g_ime_handler->GetImeOptionBits() & static_cast<u32>(OrbisImeOption::MULTILINE)) != 0;
-        if (!IsValidImeText(text, length, multiline, sdk)) {
+        if (!IsValidImeText(text, checked_length, multiline, sdk)) {
             return Error::INVALID_TEXT;
         }
     }
 
-    return g_ime_handler->SetText(text, length);
+    return g_ime_handler->SetText(text, checked_length);
 }
 
 int PS4_SYSV_ABI sceImeSetTextGeometry(OrbisImeTextAreaMode mode,
@@ -1118,13 +1344,14 @@ int PS4_SYSV_ABI sceImeSetTextGeometry(OrbisImeTextAreaMode mode,
     if (!g_ime_handler) {
         return static_cast<int>(Error::NOT_OPENED);
     }
-    if (!geometry) {
+    if (!IsImeGuestMemory(geometry, sizeof(*geometry))) {
         return static_cast<int>(Error::INVALID_ADDRESS);
     }
 
     const float x = geometry->x;
     const float y = geometry->y;
-    if (x < 0.0f || x >= 1920.0f || y < 0.0f || y >= 1080.0f) {
+    if (!std::isfinite(x) || !std::isfinite(y) || x < 0.0f || x >= 1920.0f || y < 0.0f ||
+        y >= 1080.0f) {
         return static_cast<int>(Error::INVALID_PARAM);
     }
 
@@ -1136,23 +1363,16 @@ int PS4_SYSV_ABI sceImeSetTextGeometry(OrbisImeTextAreaMode mode,
 }
 
 Error PS4_SYSV_ABI sceImeUpdate(OrbisImeEventHandler handler) {
-    std::scoped_lock api_lock(g_ime_api_mutex);
+    std::unique_lock api_lock(g_ime_api_mutex);
     const bool keyboard = HasImeKeyboardHandler(handler);
     if (!g_ime_handler && !keyboard) {
         return Error::NOT_OPENED;
     }
     if (g_ime_handler && handler == g_ime_handler->GetHandler()) {
-        const auto keyboard_result = DispatchImeKeyboard(handler, g_rtc);
-        if (keyboard_result != Error::OK) {
-            return keyboard_result;
-        }
-        if (g_ime_handler && handler == g_ime_handler->GetHandler()) {
-            return g_ime_handler->Update(handler);
-        }
-        return Error::OK;
+        return g_ime_handler->Update(handler, api_lock);
     }
     if (keyboard) {
-        return DispatchImeKeyboard(handler, g_rtc);
+        return DispatchImeKeyboard(handler, g_rtc, api_lock);
     }
     return GetCompiledSdkVersion() < 0x1500000U ? Error::OK : Error::NOT_OPENED;
 }

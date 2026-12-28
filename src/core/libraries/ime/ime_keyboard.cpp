@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -21,6 +22,7 @@
 #include "core/libraries/ime/ime_imports.h"
 #include "core/libraries/ime/ime_kb_layout.h"
 #include "core/libraries/ime/ime_keyboard.h"
+#include "core/libraries/system/systemservice.h"
 #include "core/user_settings.h"
 #include "input/input_handler.h"
 
@@ -28,61 +30,297 @@ namespace Libraries::Ime {
 
 extern const RtcImports* g_rtc;
 
+struct ImeKeyboardUse {
+    enum class Kind : u16 {
+        Pending,
+        Operation,
+        DirectText,
+    };
+
+    Kind kind = Kind::Pending;
+    char16_t character = 0;
+};
+
+struct ImeKeyboardEventLink {
+    u64 ime_generation;
+    u64 keyboard_generation;
+    bool pair_callbacks;
+    std::shared_ptr<std::atomic<ImeKeyboardUse>> use;
+    bool submitted = false;
+    bool queued = false;
+};
+
 namespace {
 
 struct KeyboardClient;
+using KeyboardResourceIds =
+    std::array<u32, std::size(OrbisImeKeyboardResourceIdArray{}.resource_id)>;
+constexpr u32 OskResourceId = 1;
+constexpr s32 EveryoneUserId = 0xfe;
+constexpr std::size_t MaxKeyboardEvents = 4096;
+constexpr std::size_t MaxKeyboardsPerUser = 3;
+constexpr std::size_t MaxDisconnectedKeyboards = 16;
+constexpr u32 KeyboardRepeatDelayMs = 500;
+constexpr u32 KeyboardRepeatIntervalMs = 30;
+constexpr u64 KeyboardRepeatDelayNs = SDL_MS_TO_NS(KeyboardRepeatDelayMs);
+constexpr u64 KeyboardRepeatIntervalNs = SDL_MS_TO_NS(KeyboardRepeatIntervalMs);
 
 struct KeyboardInput {
     SDL_Event event{};
     std::string text;
     u64 generation = 0;
     SDL_Keycode character = 0;
+    bool route_to_ime = false;
     bool synthesize_text = false;
     bool normalize_text = false;
     bool method_key = false;
+    u32 resource_id = 0;
+    s32 user_id = -1;
+    s32 assigned_user = -1;
     ImeKbVariant variant = ImeKbVariant::Automatic;
     std::optional<u32> external_mode;
     std::optional<OrbisImeKeycode> osk_code;
     std::weak_ptr<KeyboardClient> client;
+    ImeKeyboardLink link;
+    OrbisImeKeyboardResourceIdArray resources{};
+};
+
+struct RepeatingKey {
+    SDL_KeyboardEvent event;
+    u32 resource_id;
+    s32 user_id;
+    u64 next_repeat;
+};
+
+struct KeyboardOutputState {
+    u32 mode = 0;
+    bool shift_pending = false;
+    bool caps_locked = false;
+    char16_t previous_character = 0;
+
+    void SetMode(u32 new_mode) {
+        mode = new_mode;
+        shift_pending = false;
+        previous_character = 0;
+    }
+};
+
+struct KeyboardEvent {
+    OrbisImeEvent event;
+    std::weak_ptr<ImeKeyboardEventLink> link;
+    std::shared_ptr<std::atomic<ImeKeyboardUse>> use;
+    bool can_pair;
 };
 
 struct KeyboardClient {
     s32 user_id;
     OrbisImeKeyboardParam param;
-    u32 mode = 0;
-    bool shift_pending = false;
-    char16_t previous_character = 0;
-    std::deque<OrbisImeEvent> events;
+    u32 default_mode = 0;
+    bool initial_caps_locked = false;
+    std::map<s32, KeyboardOutputState> output_states;
+    std::deque<KeyboardEvent> events;
     std::atomic<bool> event_overflow = false;
+    std::vector<RepeatingKey> repeating_keys;
+    SDL_Keymod repeat_modifiers = SDL_KMOD_NONE;
+    u64 opening_deactivations = 0;
+    bool abort_reported = false;
 
-    void QueueEvent(const OrbisImeEvent& event) {
-        if (events.size() >= 4096) {
+    bool IsAborted(const SystemService::ApplicationActivity& activity) const {
+        return activity.deactivations != opening_deactivations &&
+               True(param.option & OrbisImeKeyboardOption::DisableResume);
+    }
+
+    bool ReceivesKeycodes(bool ime_active) const {
+        return !ime_active || True(param.option & OrbisImeKeyboardOption::EffectiveWithIme);
+    }
+
+    bool ReceivesUser(s32 user) const {
+        return user_id == EveryoneUserId || user_id == user;
+    }
+
+    KeyboardOutputState& OutputFor(s32 user) {
+        return output_states
+            .try_emplace(
+                user, KeyboardOutputState{.mode = default_mode, .caps_locked = initial_caps_locked})
+            .first->second;
+    }
+
+    bool RepeatsEachKey() const {
+        constexpr auto options =
+            OrbisImeKeyboardOption::Repeat | OrbisImeKeyboardOption::RepeatEachKey;
+        return (param.option & options) == options;
+    }
+
+    void QueueEvent(const OrbisImeEvent& event, const ImeKeyboardLink& link = {},
+                    bool last_keycode = true) {
+        if (events.size() >= MaxKeyboardEvents) {
             event_overflow = true;
             return;
         }
-        events.push_back(event);
+        const bool can_pair = link && link->pair_callbacks && last_keycode;
+        events.push_back({event, link, link ? link->use : nullptr, can_pair});
+        if (can_pair) {
+            link->queued = true;
+        }
     }
+};
+
+struct PhysicalKeyboard {
+    SDL_KeyboardID device;
+    u32 resource_id;
+    int slot;
+    s32 assigned_user;
+
+    s32 UserId(s32 default_user) const {
+        return assigned_user >= 0 ? assigned_user : default_user;
+    }
+};
+
+struct KeyboardResource {
+    u32 id = 0;
+    s32 user_id = -1;
+};
+
+using KeyboardRoster = std::array<KeyboardResource, std::tuple_size_v<KeyboardResourceIds>>;
+
+struct KeyboardTextSource {
+    SDL_WindowID window_id;
+    u32 resource_id;
+    s32 assigned_user;
+    SDL_Scancode scancode;
+    std::weak_ptr<ImeKeyboardEventLink> link;
+};
+
+struct ImeCapsText {
+    SDL_WindowID window_id;
+    SDL_Keycode original;
+    SDL_Keycode replacement;
 };
 
 std::shared_ptr<KeyboardClient> keyboard_client;
 std::mutex input_mutex;
 std::deque<KeyboardInput> keyboard_input;
 std::deque<KeyboardInput> filtered_input;
-std::vector<u32> keyboard_resources;
+std::vector<PhysicalKeyboard> keyboard_resources;
+std::optional<KeyboardTextSource> keyboard_text_source;
+std::deque<std::pair<u32, OrbisImeKeyboardInfo>> disconnected_keyboards;
+u32 next_keyboard_resource_id = OskResourceId + 1;
+OrbisImeKeyboardType osk_keyboard_type{};
 std::atomic<bool> ime_active = false;
+std::optional<u64> ime_resume_limit;
+u64 observed_deactivations = 0;
 s32 ime_user_id = -1;
+OrbisImeEventHandler ime_event_handler = nullptr;
 OrbisImeParamExtended ime_extended{};
 ImeKbVariant ime_variant = ImeKbVariant::Automatic;
 char16_t ime_dead_key = 0;
 std::array<SDL_Scancode, 11> ime_keypad_keys{};
 u32 ime_method_state = 0;
 bool ime_shift_pending = false;
+bool ime_eisuu_enables_caps = false;
+bool ime_eisuu_mode_active = false;
+bool ime_caps_locked = false;
+std::optional<ImeCapsText> ime_caps_text;
 u64 ime_generation = 0;
+u64 keyboard_generation = 0;
+bool ime_keyboard_overflow = false;
 bool dispatching = false;
 bool discard_filtered_text = false;
-std::map<u32, ImeKeyboardContext> keyboard_event_contexts;
-thread_local const SDL_Event* replayed_event = nullptr;
-thread_local std::optional<ImeKeyboardContext> replayed_context;
+std::map<u32, ImeKeyboardEventContext> keyboard_event_contexts;
+thread_local const SDL_Event* context_event = nullptr;
+thread_local std::optional<ImeKeyboardEventContext> event_context;
+
+void ResetKeyboardInputState() {
+    ime_caps_text.reset();
+    keyboard_text_source.reset();
+    if (keyboard_client) {
+        keyboard_client->repeating_keys.clear();
+        keyboard_client->repeat_modifiers = SDL_KMOD_NONE;
+    }
+}
+
+SystemService::ApplicationActivity SynchronizeKeyboardActivity() {
+    const auto activity = SystemService::GetApplicationActivity();
+    if (observed_deactivations != activity.deactivations) {
+        observed_deactivations = activity.deactivations;
+        ResetKeyboardInputState();
+    }
+    return activity;
+}
+
+bool RawImeAcceptsKeyboard(const SystemService::ApplicationActivity& activity) {
+    return ime_active && (!ime_resume_limit || *ime_resume_limit == activity.deactivations);
+}
+
+ImeKeyboardLink MakeImeKeyboardLink(const KeyboardClient& client, bool external_keyboard) {
+    const bool pair_callbacks =
+        ime_user_id == client.user_id && ime_event_handler == client.param.handler;
+    if (!pair_callbacks && !external_keyboard) {
+        return {};
+    }
+    auto use = external_keyboard ? std::make_shared<std::atomic<ImeKeyboardUse>>() : nullptr;
+    return std::make_shared<ImeKeyboardEventLink>(ime_generation, keyboard_generation,
+                                                  pair_callbacks, std::move(use));
+}
+
+bool IsCurrentKeyboardLink(const ImeKeyboardLink& link) {
+    return link && keyboard_client && link->keyboard_generation == keyboard_generation &&
+           link->ime_generation == ime_generation &&
+           !keyboard_client->IsAborted(SystemService::GetApplicationActivity());
+}
+
+void SendKeyboardEvent(KeyboardClient& client, std::unique_lock<std::recursive_mutex>& api_lock,
+                       bool paired = false) {
+    auto queued = std::move(client.events.front());
+    client.events.pop_front();
+    if (queued.can_pair) {
+        if (const auto link = queued.link.lock()) {
+            link->queued = false;
+        }
+    }
+    if (queued.use) {
+        const auto use = queued.use->load();
+        if (use.kind != ImeKeyboardUse::Kind::Pending) {
+            auto& key = queued.event.param.keycode;
+            const bool direct_text =
+                use.kind == ImeKeyboardUse::Kind::DirectText && key.character == use.character &&
+                (key.status & static_cast<u32>(OrbisImeKeycodeState::CHARACTER_VALID));
+            const auto source = direct_text ? OrbisImeKeycodeState::FROM_IME_INPUT
+                                            : OrbisImeKeycodeState::FROM_IME_OPERATION;
+            key.status |= static_cast<u32>(source);
+        }
+    }
+    if (paired) {
+        queued.event.param.keycode.status |= static_cast<u32>(OrbisImeKeycodeState::WITH_IME);
+    }
+    api_lock.unlock();
+    client.param.handler(client.param.arg, &queued.event);
+    api_lock.lock();
+}
+
+void DrainKeyboardEvents(const std::shared_ptr<KeyboardClient>& client,
+                         OrbisImeEventHandler handler,
+                         std::unique_lock<std::recursive_mutex>& api_lock, bool combined,
+                         const ImeKeyboardLink& before = {}) {
+    while (client && keyboard_client == client && client->param.handler == handler &&
+           !client->events.empty()) {
+        const auto& queued = client->events.front();
+        const auto activity = SystemService::GetApplicationActivity();
+        if (queued.event.id != OrbisImeEventId::KeyboardAbort &&
+            (activity.background || client->IsAborted(activity))) {
+            break;
+        }
+        const auto link = queued.link.lock();
+        const bool waiting_for_ime =
+            IsCurrentKeyboardLink(link) &&
+            ((combined && queued.can_pair) ||
+             (queued.use && queued.use->load().kind == ImeKeyboardUse::Kind::Pending));
+        if (before ? queued.can_pair && link == before : waiting_for_ime) {
+            break;
+        }
+        SendKeyboardEvent(*client, api_lock);
+    }
+}
 
 ImeKbVariant KeyboardVariant() {
     const auto profiles = GetImeKeyboardLanguageProfiles();
@@ -143,15 +381,242 @@ OrbisImeKeyboardType KeyboardType() {
 bool ValidUser(s32 user_id) {
     s32 sdk = 0;
     Libkernel()->sceKernelGetCompiledSdkVersion(&sdk);
-    if (user_id == 0xfe || (sdk < 0x1500000 && (user_id == -1 || user_id == 0xff))) {
+    if (user_id == EveryoneUserId || (sdk < 0x1500000 && (user_id == -1 || user_id == 0xff))) {
         return true;
     }
     return IsRegisteredImeUser(user_id);
 }
 
-std::vector<u32> KeyboardResources() {
-    std::scoped_lock lock(input_mutex);
-    return keyboard_resources;
+s32 KeyboardResourceUser(s32 user_id) {
+    if (user_id == EveryoneUserId) {
+        if (const auto* user = UserManagement.GetUserByPlayerIndex(1)) {
+            return user->user_id;
+        }
+        return -1;
+    }
+    return user_id;
+}
+
+bool IsOskResourceConnected(const KeyboardClient& client) {
+    constexpr auto osk_options =
+        OrbisImeKeyboardOption::AddOsk | OrbisImeKeyboardOption::EffectiveWithIme;
+    return ime_active && (client.param.option & osk_options) == osk_options &&
+           (client.user_id == EveryoneUserId ||
+            client.user_id == KeyboardResourceUser(ime_user_id));
+}
+
+KeyboardRoster GetKeyboardRoster(const KeyboardClient& client) {
+    KeyboardRoster roster{};
+    const auto default_user = KeyboardResourceUser(client.user_id);
+    const auto osk_user = KeyboardResourceUser(ime_user_id);
+    const bool include_osk = IsOskResourceConnected(client);
+    const auto physical_limit = roster.size() - include_osk;
+    std::size_t count = 0;
+    for (const auto& keyboard : keyboard_resources) {
+        if (count == physical_limit) {
+            break;
+        }
+        const auto user = keyboard.UserId(default_user);
+        const auto limit = MaxKeyboardsPerUser - (include_osk && osk_user == user);
+        if (client.ReceivesUser(user) &&
+            std::ranges::count(std::span{roster}.first(count), user, &KeyboardResource::user_id) <
+                static_cast<std::ptrdiff_t>(limit)) {
+            roster[count++] = {keyboard.resource_id, user};
+        }
+    }
+    if (include_osk) {
+        roster[count] = {OskResourceId, osk_user};
+    }
+    return roster;
+}
+
+KeyboardResourceIds GetKeyboardResources(const KeyboardRoster& roster, s32 user_id) {
+    KeyboardResourceIds resources{};
+    std::size_t count = 0;
+    for (const auto& entry : roster) {
+        if (entry.id == 0) {
+            break;
+        }
+        if (user_id == EveryoneUserId || entry.user_id == user_id) {
+            resources[count++] = entry.id;
+        }
+    }
+    return resources;
+}
+
+OrbisImeKeyboardInfo KeyboardInfo(s32 user_id, OrbisImeKeyboardDeviceType device,
+                                  OrbisImeKeyboardType type, bool connected) {
+    OrbisImeKeyboardInfo info{};
+    info.user_id = user_id;
+    info.device = device;
+    info.type = type;
+    info.repeat_delay = KeyboardRepeatDelayMs;
+    info.repeat_rate = KeyboardRepeatIntervalMs;
+    info.status =
+        connected ? OrbisImeKeyboardStatus::Connected : OrbisImeKeyboardStatus::Disconnected;
+    return info;
+}
+
+void RememberDisconnectedKeyboard(u32 resource_id, s32 user_id, OrbisImeKeyboardDeviceType device,
+                                  OrbisImeKeyboardType type) {
+    std::erase_if(disconnected_keyboards,
+                  [resource_id](const auto& entry) { return entry.first == resource_id; });
+    if (disconnected_keyboards.size() == MaxDisconnectedKeyboards) {
+        disconnected_keyboards.pop_front();
+    }
+    disconnected_keyboards.emplace_back(resource_id, KeyboardInfo(user_id, device, type, false));
+}
+
+void QueueKeyboardTopology(const std::shared_ptr<KeyboardClient>& client, u32 type, s32 user_id,
+                           const KeyboardResourceIds& resources) {
+    if (keyboard_input.size() >= MaxKeyboardEvents) {
+        client->event_overflow = true;
+        return;
+    }
+    KeyboardInput input{};
+    input.event.type = type;
+    input.client = client;
+    input.resources.user_id = user_id;
+    std::ranges::copy(resources, input.resources.resource_id);
+    keyboard_input.push_back(std::move(input));
+}
+
+void QueueKeyboardRosterChanges(const std::shared_ptr<KeyboardClient>& client,
+                                const KeyboardRoster& before, u32 transition) {
+    if (!client || client->IsAborted(SystemService::GetApplicationActivity())) {
+        return;
+    }
+    const auto after = GetKeyboardRoster(*client);
+    std::array<s32, std::tuple_size_v<KeyboardRoster> * 2> users{};
+    std::size_t count = 0;
+    for (const auto* roster : {&before, &after}) {
+        for (const auto& entry : *roster) {
+            if (entry.id == 0) {
+                break;
+            }
+            if (std::ranges::contains(std::span{users}.first(count), entry.user_id)) {
+                continue;
+            }
+            users[count++] = entry.user_id;
+            const auto previous = GetKeyboardResources(before, entry.user_id);
+            const auto current = GetKeyboardResources(after, entry.user_id);
+            if (previous == current) {
+                continue;
+            }
+            const bool lost = std::ranges::any_of(previous, [&current](u32 id) {
+                return id != 0 && !std::ranges::contains(current, id);
+            });
+            const bool gained = std::ranges::any_of(current, [&previous](u32 id) {
+                return id != 0 && !std::ranges::contains(previous, id);
+            });
+            const u32 type = lost && gained ? transition
+                             : gained       ? SDL_EVENT_KEYBOARD_ADDED
+                                            : SDL_EVENT_KEYBOARD_REMOVED;
+            QueueKeyboardTopology(client, type, entry.user_id, current);
+        }
+    }
+}
+
+void QueueKeyboardRepeats(const std::shared_ptr<KeyboardClient>& client, u64 now,
+                          std::size_t reserved_slots = 0) {
+    auto& keys = client->repeating_keys;
+    while (!keys.empty()) {
+        const auto key = std::ranges::min_element(keys, {}, &RepeatingKey::next_repeat);
+        if (key->next_repeat > now) {
+            return;
+        }
+        if (keyboard_input.size() >= MaxKeyboardEvents - reserved_slots) {
+            client->event_overflow = true;
+            for (auto& pending : keys) {
+                if (pending.next_repeat <= now) {
+                    const auto elapsed = now - pending.next_repeat;
+                    pending.next_repeat =
+                        now + KeyboardRepeatIntervalNs - elapsed % KeyboardRepeatIntervalNs;
+                }
+            }
+            return;
+        }
+        KeyboardInput input{};
+        input.event.key = key->event;
+        input.event.key.timestamp = key->next_repeat;
+        input.event.key.repeat = true;
+        input.event.key.mod = client->repeat_modifiers;
+        input.event.key.key =
+            SDL_GetKeyFromScancode(key->event.scancode, client->repeat_modifiers, true);
+        input.character =
+            SDL_GetKeyFromScancode(key->event.scancode, client->repeat_modifiers, false);
+        input.generation = ime_generation;
+        input.resource_id = key->resource_id;
+        input.user_id = key->user_id;
+        input.client = client;
+        keyboard_input.push_back(std::move(input));
+        key->next_repeat += KeyboardRepeatIntervalNs;
+    }
+}
+
+void UpdateKeyboardRepeat(KeyboardClient& client, const SDL_KeyboardEvent& event, u32 resource_id,
+                          s32 user_id, bool admitted, u64 now) {
+    client.repeat_modifiers = event.mod;
+    const auto scancode = event.scancode;
+    if (event.repeat || scancode <= SDL_SCANCODE_UNKNOWN || scancode >= SDL_SCANCODE_COUNT ||
+        (scancode >= SDL_SCANCODE_LCTRL && scancode <= SDL_SCANCODE_RGUI) ||
+        scancode == SDL_SCANCODE_CAPSLOCK || scancode == SDL_SCANCODE_NUMLOCKCLEAR ||
+        scancode == SDL_SCANCODE_SCROLLLOCK) {
+        return;
+    }
+    auto& keys = client.repeating_keys;
+    const auto existing =
+        std::ranges::find_if(keys, [scancode, resource_id](const RepeatingKey& key) {
+            return key.resource_id == resource_id && key.event.scancode == scancode;
+        });
+    if (event.type == SDL_EVENT_KEY_UP) {
+        if (existing != keys.end()) {
+            keys.erase(existing);
+        }
+    } else if (admitted && existing == keys.end()) {
+        keys.push_back({event, resource_id, user_id, now + KeyboardRepeatDelayNs});
+    }
+}
+
+const PhysicalKeyboard* FindPhysicalKeyboard(SDL_KeyboardID device) {
+    if (device == 0 && !keyboard_resources.empty()) {
+        return &*std::ranges::min_element(keyboard_resources, {}, &PhysicalKeyboard::slot);
+    }
+    const auto found = std::ranges::find(keyboard_resources, device, &PhysicalKeyboard::device);
+    return found == keyboard_resources.end() ? nullptr : &*found;
+}
+
+const PhysicalKeyboard& GetPhysicalKeyboardResource(SDL_KeyboardID device) {
+    if (const auto* found = FindPhysicalKeyboard(device)) {
+        return *found;
+    }
+    int slot = 1;
+    while (std::ranges::contains(keyboard_resources, slot, &PhysicalKeyboard::slot)) {
+        ++slot;
+    }
+    const auto users = EmulatorSettings.GetImeKeyboardUsers();
+    const auto index = static_cast<std::size_t>(slot - 1);
+    const auto user = index < users.size() ? users[index] : -1;
+    return keyboard_resources.emplace_back(device, next_keyboard_resource_id++, slot,
+                                           IsRegisteredImeUser(user) ? user : -1);
+}
+
+void DisconnectPhysicalKeyboard(SDL_KeyboardID device, s32 default_user) {
+    const auto found = std::ranges::find(keyboard_resources, device, &PhysicalKeyboard::device);
+    if (found != keyboard_resources.end()) {
+        const auto id = found->resource_id;
+        const auto user = found->UserId(default_user);
+        if (keyboard_client) {
+            std::erase_if(keyboard_client->repeating_keys,
+                          [id](const RepeatingKey& key) { return key.resource_id == id; });
+        }
+        if (keyboard_text_source && keyboard_text_source->resource_id == id) {
+            keyboard_text_source.reset();
+        }
+        RememberDisconnectedKeyboard(id, user, OrbisImeKeyboardDeviceType::Keyboard,
+                                     KeyboardType());
+        keyboard_resources.erase(found);
+    }
 }
 
 u32 KeyStatus(SDL_Keymod modifiers) {
@@ -180,6 +645,60 @@ SDL_Keymod KeyModifiers(u32 status) {
         }
     }
     return modifiers;
+}
+
+bool IsJapaneseKeyboard(ImeKbVariant variant) {
+    return variant == ImeKbVariant::Japanese || variant == ImeKbVariant::Japanese_Gojuon;
+}
+
+bool IsJapaneseAlphanumericKey(ImeKbVariant variant, SDL_Scancode key) {
+    if (!IsJapaneseKeyboard(variant)) {
+        return false;
+    }
+#ifdef SDL_PLATFORM_MACOS
+    return key == SDL_SCANCODE_LANG2;
+#else
+    return key == SDL_SCANCODE_LANG2 || key == SDL_SCANCODE_CAPSLOCK;
+#endif
+}
+
+void UpdateCapsLock(bool& locked, const SDL_KeyboardEvent& key, bool enable_without_shift,
+                    bool switching_to_alphanumeric) {
+    if (key.type != SDL_EVENT_KEY_DOWN || key.repeat) {
+        return;
+    }
+    if (switching_to_alphanumeric && enable_without_shift) {
+        locked = true;
+    } else if (locked || enable_without_shift || (key.mod & SDL_KMOD_SHIFT)) {
+        locked = !locked;
+    }
+}
+
+SDL_Keymod ApplyCapsLock(SDL_Keymod modifiers, bool locked) {
+    return locked ? modifiers | SDL_KMOD_CAPS : modifiers & ~SDL_KMOD_CAPS;
+}
+
+void ApplyRawImeCapsLock(SDL_KeyboardEvent& key) {
+    const bool eisuu = IsJapaneseAlphanumericKey(ime_variant, key.scancode);
+    if (eisuu || key.scancode == SDL_SCANCODE_CAPSLOCK) {
+        UpdateCapsLock(ime_caps_locked, key, !eisuu || ime_eisuu_enables_caps,
+                       eisuu && (ime_method_state & 0x04000000U));
+    }
+    key.mod = ApplyCapsLock(key.mod, ime_caps_locked);
+}
+
+void ApplyRawImeCapsText(SDL_Event& event) {
+    const auto pending = std::exchange(ime_caps_text, std::nullopt);
+    if (!pending || event.text.windowID != pending->window_id || !event.text.text) {
+        return;
+    }
+    unsigned int character = 0;
+    const auto bytes = ImTextCharFromUtf8(&character, event.text.text, nullptr);
+    if (character == pending->original && event.text.text[bytes] == '\0') {
+        static thread_local char replacement[5]{};
+        ImTextCharToUtf8(replacement, pending->replacement);
+        event.text.text = replacement;
+    }
 }
 
 bool UpdateKeyboardMethod(ImeKbVariant variant, const SDL_KeyboardEvent& event, u32& mode,
@@ -211,13 +730,16 @@ bool UpdateKeyboardMethod(ImeKbVariant variant, const SDL_KeyboardEvent& event, 
     if ((variant == ImeKbVariant::Arabic ? arabic_chord : chord) ||
         (variant == ImeKbVariant::Korean &&
          (key == SDL_SCANCODE_RALT || key == SDL_SCANCODE_LANG1)) ||
-        ((variant == ImeKbVariant::Japanese || variant == ImeKbVariant::Japanese_Gojuon) &&
-         (key == SDL_SCANCODE_LANG5 || key == SDL_SCANCODE_GRAVE))) {
+        (IsJapaneseKeyboard(variant) && (key == SDL_SCANCODE_LANG5 || key == SDL_SCANCODE_GRAVE))) {
         mode ^= 0x04000000U;
         shift_pending = false;
         return true;
     }
-    if (variant == ImeKbVariant::Japanese || variant == ImeKbVariant::Japanese_Gojuon) {
+    if (IsJapaneseKeyboard(variant)) {
+        if (IsJapaneseAlphanumericKey(variant, key)) {
+            mode &= ~0x0c000000U;
+            return true;
+        }
         if (key == SDL_SCANCODE_INTERNATIONAL2 || key == SDL_SCANCODE_LANG3 ||
             key == SDL_SCANCODE_LANG4) {
             const bool katakana =
@@ -326,26 +848,46 @@ std::string ImeExternalKeyText(char16_t character, SDL_Scancode key,
                                   dead_key);
 }
 
-void QueueKeyboardOutput(KeyboardClient& client, OrbisImeEvent event, const SDL_KeyboardEvent& key,
-                         ImeKbVariant variant) {
+void QueueKeyboardOutput(KeyboardClient& client, OrbisImeEvent event, SDL_KeyboardEvent key,
+                         ImeKbVariant variant, const ImeKeyboardLink& link) {
     auto& code = event.param.keycode;
-    bool method_key = false;
-    if (!(client.mode & 1U)) {
-        u32 method =
-            ((client.mode & 2U) ? 0x04000000U : 0U) | ((client.mode & 8U) ? 0x08000000U : 0U);
-        if (UpdateKeyboardMethod(variant, key, method, client.shift_pending)) {
-            method_key = true;
-            client.mode = (client.mode & ~2U) | ((method & 0x04000000U) ? 2U : 0U);
-            if (variant == ImeKbVariant::Japanese_Gojuon) {
-                client.mode = (client.mode & ~8U) | ((method & 0x08000000U) ? 8U : 0U);
+    auto& output = client.OutputFor(code.user_id);
+    const bool shift_required =
+        True(client.param.option & OrbisImeKeyboardOption::DisableCapslockWithoutShift);
+    if (shift_required || IsJapaneseKeyboard(variant)) {
+        const bool eisuu = IsJapaneseAlphanumericKey(variant, key.scancode);
+        if (eisuu || key.scancode == SDL_SCANCODE_CAPSLOCK) {
+            UpdateCapsLock(output.caps_locked, key, !shift_required, eisuu && (output.mode & 2U));
+        }
+        const auto modifiers = ApplyCapsLock(key.mod, output.caps_locked);
+        if (modifiers != key.mod) {
+            code.status ^= static_cast<u32>(OrbisImeKeycodeState::LED_CAPS_LOCK);
+            const auto original = SDL_GetKeyFromScancode(key.scancode, key.mod, false);
+            const auto replacement = SDL_GetKeyFromScancode(key.scancode, modifiers, false);
+            if ((code.status & static_cast<u32>(OrbisImeKeycodeState::CHARACTER_VALID)) &&
+                original == code.character && replacement >= 0x20 && replacement <= 0xffff) {
+                code.character = static_cast<char16_t>(replacement);
             }
-            client.previous_character = 0;
+            key.mod = modifiers;
+        }
+    }
+    bool method_key = false;
+    if (!(output.mode & 1U)) {
+        u32 method =
+            ((output.mode & 2U) ? 0x04000000U : 0U) | ((output.mode & 8U) ? 0x08000000U : 0U);
+        if (UpdateKeyboardMethod(variant, key, method, output.shift_pending)) {
+            method_key = true;
+            output.mode = (output.mode & ~2U) | ((method & 0x04000000U) ? 2U : 0U);
+            if (variant == ImeKbVariant::Japanese_Gojuon) {
+                output.mode = (output.mode & ~8U) | ((method & 0x08000000U) ? 8U : 0U);
+            }
+            output.previous_character = 0;
         }
     }
     if (event.id == OrbisImeEventId::KeyboardKeycodeUp || method_key) {
         code.character = 0;
         code.status &= ~static_cast<u32>(OrbisImeKeycodeState::CHARACTER_VALID);
-        client.QueueEvent(event);
+        client.QueueEvent(event, link);
         return;
     }
     const bool changeable =
@@ -355,9 +897,9 @@ void QueueKeyboardOutput(KeyboardClient& client, OrbisImeEvent event, const SDL_
     std::u16string characters;
     if (changeable) {
         OrbisImeParamExtended settings{};
-        settings.ext_keyboard_mode = ((client.mode & 2U) ? 0x04000000U : 0U) |
-                                     ((client.mode & 32U) ? 0U : 1U) |
-                                     ((client.mode & 64U) ? 0U : 2U);
+        settings.ext_keyboard_mode = ((output.mode & 2U) ? 0x04000000U : 0U) |
+                                     ((output.mode & 32U) ? 0U : 1U) |
+                                     ((output.mode & 64U) ? 0U : 2U);
         const auto alphabet = ImeAlphabetKey(key.scancode, key.mod, settings, variant);
         if (alphabet) {
             char text[5]{};
@@ -376,8 +918,8 @@ void QueueKeyboardOutput(KeyboardClient& client, OrbisImeEvent event, const SDL_
                 }
             }
             if (variant == ImeKbVariant::Japanese_Gojuon) {
-                characters = ImeKeyboardKanaText(characters, (client.mode & 8U) != 0,
-                                                 (client.mode & 16U) != 0);
+                characters = ImeKeyboardKanaText(characters, (output.mode & 8U) != 0,
+                                                 (output.mode & 16U) != 0);
             }
         }
     } else if (code.status & static_cast<u32>(OrbisImeKeycodeState::CHARACTER_VALID)) {
@@ -387,28 +929,28 @@ void QueueKeyboardOutput(KeyboardClient& client, OrbisImeEvent event, const SDL_
     code.status &= ~static_cast<u32>(OrbisImeKeycodeState::CHARACTER_VALID);
     if (characters.empty()) {
         if (key.scancode < SDL_SCANCODE_LCTRL || key.scancode > SDL_SCANCODE_RGUI) {
-            client.previous_character = 0;
+            output.previous_character = 0;
         }
-        client.QueueEvent(event);
+        client.QueueEvent(event, link);
         return;
     }
     bool replace = false;
-    if (!(client.mode & 4U) && client.previous_character && characters.size() == 1) {
+    if (!(output.mode & 4U) && output.previous_character && characters.size() == 1) {
         const auto original = characters.front();
         if (variant == ImeKbVariant::Greek && original == u' ' &&
-            std::u16string_view(u"΄¨΅").contains(client.previous_character)) {
-            client.previous_character = 0;
-            client.QueueEvent(event);
+            std::u16string_view(u"΄¨΅").contains(output.previous_character)) {
+            output.previous_character = 0;
+            client.QueueEvent(event, link);
             return;
         }
-        auto combined = CombineImeKeyboardCharacter(client.previous_character, original, variant);
-        if (combined.size() > 1 && combined.front() == client.previous_character) {
+        auto combined = CombineImeKeyboardCharacter(output.previous_character, original, variant);
+        if (combined.size() > 1 && combined.front() == output.previous_character) {
             combined.erase(combined.begin());
         } else {
             replace = combined != characters ||
                       (variant == ImeKbVariant::Greek &&
-                       UpdateImeGreekDeadKey(client.previous_character, original) != 0 &&
-                       std::u16string_view(u"΄¨΅").contains(client.previous_character));
+                       UpdateImeGreekDeadKey(output.previous_character, original) != 0 &&
+                       std::u16string_view(u"΄¨΅").contains(output.previous_character));
         }
         characters = std::move(combined);
     }
@@ -423,22 +965,37 @@ void QueueKeyboardOutput(KeyboardClient& client, OrbisImeEvent event, const SDL_
         if (i + 1 < characters.size()) {
             output.param.keycode.status |= static_cast<u32>(OrbisImeKeycodeState::CONTINUOUS_EVENT);
         }
-        client.QueueEvent(output);
+        client.QueueEvent(output, link, i + 1 == characters.size());
     }
-    client.previous_character = characters.back();
+    output.previous_character = characters.back();
+}
+
+void QueueFilteredInput(KeyboardInput input, bool before_queued_input = false) {
+    SDL_Event wake{};
+    wake.type = SDL_EVENT_IME_KEYBOARD;
+    wake.user.code = static_cast<Sint32>(ime_generation);
+    if (filtered_input.size() >= MaxKeyboardEvents || !SDL_PushEvent(&wake)) {
+        ime_keyboard_overflow = true;
+        return;
+    }
+    if (before_queued_input) {
+        filtered_input.push_front(std::move(input));
+    } else {
+        filtered_input.push_back(std::move(input));
+    }
 }
 
 void ReplayInput(KeyboardInput input) {
     std::scoped_lock lock(input_mutex);
-    if (input.generation != ime_generation || !ime_active) {
+    const auto activity = SystemService::GetApplicationActivity();
+    if (input.generation != ime_generation || activity.background ||
+        !RawImeAcceptsKeyboard(activity)) {
         return;
     }
-    filtered_input.push_back(std::move(input));
-    SDL_Event wake{};
-    wake.type = SDL_EVENT_IME_KEYBOARD;
-    if (!SDL_PushEvent(&wake)) {
-        filtered_input.pop_back();
+    if (input.event.type == SDL_EVENT_TEXT_INPUT) {
+        input.external_mode = ResolveImeExternalKeyboardMode(input.variant, ime_method_state);
     }
+    QueueFilteredInput(std::move(input));
 }
 
 } // namespace
@@ -450,37 +1007,44 @@ void DiscardImeKeyboardContexts() {
     }
 }
 
-void TrackImeKeyboardEvents(const SDL_Event* event, u32 first, u32 last) {
-    if (event != replayed_event || !replayed_context) {
-        return;
+bool TrackImeKeyboardEvents(const SDL_Event* event, u32 first, u32 last) {
+    if (event != context_event || !event_context) {
+        return true;
     }
+    const auto context = std::exchange(event_context, std::nullopt);
+    context_event = nullptr;
     std::scoped_lock lock(input_mutex);
-    for (auto id = first; id != last; ++id) {
-        if (keyboard_event_contexts.size() >= 4096) {
-            if (keyboard_client) {
-                keyboard_client->event_overflow = true;
-            }
-            break;
-        }
-        keyboard_event_contexts.insert_or_assign(id, *replayed_context);
+    const auto activity = SystemService::GetApplicationActivity();
+    if (context->generation != ime_generation || activity.background ||
+        !RawImeAcceptsKeyboard(activity)) {
+        return false;
     }
+    if (last - first > MaxKeyboardEvents - keyboard_event_contexts.size()) {
+        ime_keyboard_overflow = true;
+        return false;
+    }
+    for (auto id = first; id != last; ++id) {
+        keyboard_event_contexts.insert_or_assign(id, *context);
+    }
+    return true;
 }
 
-std::optional<ImeKeyboardContext> TakeImeKeyboardContext(u32 event_id) {
+std::optional<ImeKeyboardEventContext> TakeImeKeyboardEventContext(u32 event_id) {
     std::scoped_lock lock(input_mutex);
     const auto found = keyboard_event_contexts.find(event_id);
     if (found == keyboard_event_contexts.end()) {
         return std::nullopt;
     }
-    const auto context = found->second;
+    auto context = std::move(found->second);
     keyboard_event_contexts.erase(found);
     return context;
 }
 
 std::optional<ImeKeyboardContext> GetImeExternalKeyboardContext(bool settled_only) {
     std::scoped_lock lock(input_mutex);
-    if (!ime_active || (False(ime_extended.option & OrbisImeExtOption::INIT_EXT_KEYBOARD_MODE) &&
-                        !ime_extended.ext_keyboard_filter)) {
+    if (!ime_active ||
+        (False(ime_extended.option & OrbisImeExtOption::INIT_EXT_KEYBOARD_MODE) &&
+         !ime_extended.ext_keyboard_filter && (!settled_only || !ime_eisuu_mode_active))) {
         return std::nullopt;
     }
     if (settled_only &&
@@ -491,21 +1055,29 @@ std::optional<ImeKeyboardContext> GetImeExternalKeyboardContext(bool settled_onl
         ime_variant, ResolveImeExternalKeyboardMode(ime_variant, ime_method_state), ime_generation};
 }
 
+bool IsCurrentImeKeyboardInput(u64 generation) {
+    std::scoped_lock lock(input_mutex);
+    return ime_active && generation == ime_generation;
+}
+
 void SetImeKeyboardCompositionState(bool preedit, bool selected) {
     std::scoped_lock lock(input_mutex);
     ime_method_state = (ime_method_state & ~0x03000000U) | (preedit ? 0x01000000U : 0U) |
                        (selected ? 0x02000000U : 0U);
 }
 
-void QueueImeOskKey(ImeKbKeyAction action, const char* text, ImeKbVariant variant, bool uppercase,
-                    bool repeat, bool shortcut) {
+ImeKeyboardLink QueueImeOskKey(ImeKbKeyAction action, const char* text, ImeKbVariant variant,
+                               bool uppercase, bool repeat, bool shortcut) {
+    if (action == ImeKbKeyAction::None) {
+        return {};
+    }
     std::scoped_lock lock(input_mutex);
     const auto client = keyboard_client;
-    if (!ime_active || !client || (client->user_id != ime_user_id && client->user_id != 0xfe) ||
-        False(client->param.option & OrbisImeKeyboardOption::AddOsk) ||
-        False(client->param.option & OrbisImeKeyboardOption::EffectiveWithIme) ||
+    const auto activity = SynchronizeKeyboardActivity();
+    if (!client || activity.background || !RawImeAcceptsKeyboard(activity) ||
+        client->IsAborted(activity) || !IsOskResourceConnected(*client) ||
         (repeat && False(client->param.option & OrbisImeKeyboardOption::Repeat))) {
-        return;
+        return {};
     }
     SDL_Scancode key = SDL_SCANCODE_UNKNOWN;
     std::string_view characters;
@@ -545,11 +1117,13 @@ void QueueImeOskKey(ImeKbKeyAction action, const char* text, ImeKbVariant varian
         key = SDL_SCANCODE_LSHIFT;
         break;
     default:
-        return;
+        return {};
     }
     OrbisImeKeycode code{};
     code.type = KeyboardType(variant);
-    code.user_id = ime_user_id;
+    osk_keyboard_type = code.type;
+    code.user_id = KeyboardResourceUser(ime_user_id);
+    code.resource_id = OskResourceId;
     code.status = static_cast<u32>(OrbisImeKeycodeState::FROM_OSK) |
                   (shortcut ? static_cast<u32>(OrbisImeKeycodeState::FROM_OSK_SHORTCUT) : 0U) |
                   (uppercase ? static_cast<u32>(OrbisImeKeycodeState::MODIFIER_L_SHIFT) : 0U);
@@ -596,15 +1170,21 @@ void QueueImeOskKey(ImeKbKeyAction action, const char* text, ImeKbVariant varian
         }
     }
     const auto count = std::max<std::size_t>(1, output.size());
-    if (keyboard_input.size() + count + 1 > 4096) {
+    if (keyboard_input.size() + count + 1 > MaxKeyboardEvents) {
         client->event_overflow = true;
-        return;
+        return {};
+    }
+    const auto received_at = SDL_GetTicksNS();
+    if (!client->repeating_keys.empty()) {
+        QueueKeyboardRepeats(client, received_at, count + 1);
     }
     KeyboardInput input{};
     input.client = client;
     input.generation = ime_generation;
     input.event.type = SDL_EVENT_KEY_DOWN;
+    input.event.key.timestamp = received_at;
     input.event.key.repeat = repeat;
+    const auto link = MakeImeKeyboardLink(*client, false);
     for (std::size_t i = 0; i < count; ++i) {
         input.osk_code = code;
         if (!output.empty()) {
@@ -612,6 +1192,8 @@ void QueueImeOskKey(ImeKbKeyAction action, const char* text, ImeKbVariant varian
         }
         if (i + 1 < count) {
             input.osk_code->status |= static_cast<u32>(OrbisImeKeycodeState::CONTINUOUS_EVENT);
+        } else {
+            input.link = link;
         }
         keyboard_input.push_back(input);
     }
@@ -619,63 +1201,129 @@ void QueueImeOskKey(ImeKbKeyAction action, const char* text, ImeKbVariant varian
     input.event.type = SDL_EVENT_KEY_UP;
     input.osk_code->character = 0;
     input.osk_code->status &= ~static_cast<u32>(OrbisImeKeycodeState::CHARACTER_VALID);
+    input.link.reset();
     keyboard_input.push_back(std::move(input));
+    return link;
 }
 
 void InitializeImeKeyboard() {
     int count = 0;
     auto* keyboards = SDL_GetKeyboards(&count);
-    std::vector<u32> resources;
-    if (keyboards) {
-        resources.assign(keyboards, keyboards + std::min(count, 5));
-        SDL_free(keyboards);
-    }
-    if (resources.empty() && SDL_HasKeyboard()) {
-        resources.push_back(1);
-    }
     std::scoped_lock lock(input_mutex);
-    keyboard_resources = std::move(resources);
+    for (int i = 0; keyboards && i < count; ++i) {
+        GetPhysicalKeyboardResource(keyboards[i]);
+    }
+    SDL_free(keyboards);
+    if (keyboard_resources.empty() && SDL_HasKeyboard()) {
+        GetPhysicalKeyboardResource(0);
+    }
 }
 
 bool IsImeKeyboardActive() {
     return ime_active;
 }
 
-void ConfigureImeKeyboard(bool active, s32 user_id, const OrbisImeParamExtended* extended) {
+void ConfigureImeKeyboard(bool active, s32 user_id, const OrbisImeParamExtended* extended,
+                          OrbisImeOption options, OrbisImeEventHandler handler,
+                          u64 application_deactivations) {
     std::scoped_lock api_lock(GetImeMutex());
     std::scoped_lock lock(input_mutex);
+    const auto& client = keyboard_client;
+    const auto activity = SynchronizeKeyboardActivity();
+    if (client && !activity.background && !client->IsAborted(activity) &&
+        !client->repeating_keys.empty()) {
+        QueueKeyboardRepeats(client, SDL_GetTicksNS(), 2);
+    }
+    const auto previous_roster = client ? GetKeyboardRoster(*client) : KeyboardRoster{};
+    const bool had_osk = client && IsOskResourceConnected(*client);
+    const auto previous_osk_user = KeyboardResourceUser(ime_user_id);
+    const auto previous_osk_type = osk_keyboard_type;
     ++ime_generation;
     ime_active = active;
+    ime_resume_limit = active && True(options & OrbisImeOption::DISABLE_RESUME)
+                           ? std::optional{application_deactivations}
+                           : std::nullopt;
     ime_variant = active ? KeyboardVariant() : ImeKbVariant::Automatic;
+    osk_keyboard_type = active ? KeyboardType(ime_variant) : OrbisImeKeyboardType::NONE;
     ime_dead_key = 0;
     ime_keypad_keys.fill(SDL_SCANCODE_UNKNOWN);
     ime_user_id = user_id;
+    ime_event_handler = handler;
     ime_extended = extended ? *extended : OrbisImeParamExtended{};
     if (False(ime_extended.option & OrbisImeExtOption::INIT_EXT_KEYBOARD_MODE)) {
-        const auto mode = keyboard_client ? keyboard_client->mode : 0U;
-        ime_extended.ext_keyboard_mode =
-            0x04000000U | ((mode & 32U) ? 0U : 1U) | ((mode & 64U) ? 0U : 2U);
+        constexpr auto default_mode = OrbisImeInitExtKeyboardMode::INPUT_METHOD_STATE_NATIVE |
+                                      OrbisImeInitExtKeyboardMode::DISABLE_ARABIC_INDIC_NUMERALS |
+                                      OrbisImeInitExtKeyboardMode::ENABLE_FORMAT_CHARACTERS;
+        ime_extended.ext_keyboard_mode = static_cast<u32>(default_mode);
     }
     ime_method_state = ResolveImeExternalKeyboardMode(ime_variant, ime_extended.ext_keyboard_mode);
     ime_shift_pending = false;
+    ime_eisuu_enables_caps = True(options & OrbisImeOption::USE_JAPANESE_EISUU_KEY_AS_CAPSLOCK);
+    ime_eisuu_mode_active = false;
+    ime_caps_locked = active && (SDL_GetModState() & SDL_KMOD_CAPS);
+    ime_caps_text.reset();
+    std::erase_if(keyboard_input, [&client](const KeyboardInput& input) {
+        return !client || input.client.lock() != client;
+    });
     filtered_input.clear();
+    ime_keyboard_overflow = false;
     discard_filtered_text = false;
+    const auto osk_user = KeyboardResourceUser(ime_user_id);
+    const bool has_osk = client && IsOskResourceConnected(*client);
+    if (client && !client->repeating_keys.empty()) {
+        if (!client->ReceivesKeycodes(active)) {
+            client->repeating_keys.clear();
+        } else if (has_osk) {
+            const auto ids = GetKeyboardResources(GetKeyboardRoster(*client), EveryoneUserId);
+            std::erase_if(client->repeating_keys, [&ids](const RepeatingKey& key) {
+                return !std::ranges::contains(ids, key.resource_id);
+            });
+        }
+    }
+    if (had_osk && (!has_osk || previous_osk_user != osk_user)) {
+        RememberDisconnectedKeyboard(OskResourceId, previous_osk_user,
+                                     OrbisImeKeyboardDeviceType::Osk, previous_osk_type);
+    }
+    QueueKeyboardRosterChanges(client, previous_roster,
+                               has_osk ? SDL_EVENT_KEYBOARD_ADDED : SDL_EVENT_KEYBOARD_REMOVED);
 }
 
 bool ProcessImeKeyboardEvent(SDL_Event& event) {
-    replayed_event = nullptr;
-    replayed_context.reset();
-    if (event.type == SDL_EVENT_KEYBOARD_ADDED || event.type == SDL_EVENT_KEYBOARD_REMOVED) {
-        InitializeImeKeyboard();
+    context_event = nullptr;
+    event_context.reset();
+    const bool key_event = event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP;
+    const bool topology_event =
+        event.type == SDL_EVENT_KEYBOARD_ADDED || event.type == SDL_EVENT_KEYBOARD_REMOVED;
+    const bool focus_lost = event.type == SDL_EVENT_WINDOW_FOCUS_LOST;
+    if (!key_event && !topology_event && !focus_lost && event.type != SDL_EVENT_TEXT_INPUT &&
+        event.type != SDL_EVENT_IME_KEYBOARD) {
+        return false;
     }
     std::scoped_lock lock(input_mutex);
+    const auto& client = keyboard_client;
+    const auto activity = SynchronizeKeyboardActivity();
+    const bool receive_keyboard = client && !client->IsAborted(activity);
+    const bool repeat_each_key = receive_keyboard && client->RepeatsEachKey();
+    if (activity.background && (key_event || event.type == SDL_EVENT_TEXT_INPUT)) {
+        return event.type != SDL_EVENT_KEY_UP;
+    }
+    u64 now = 0;
+    if (repeat_each_key && (key_event || topology_event || focus_lost)) {
+        now = SDL_GetTicksNS();
+        QueueKeyboardRepeats(client, now, 3);
+    }
+    if (focus_lost) {
+        ResetKeyboardInputState();
+        return false;
+    }
     if (event.type == SDL_EVENT_IME_KEYBOARD) {
-        if (filtered_input.empty()) {
+        if (filtered_input.empty() || event.user.code != static_cast<Sint32>(ime_generation)) {
             return true;
         }
         auto input = std::move(filtered_input.front());
         filtered_input.pop_front();
-        if (input.generation != ime_generation || !ime_active) {
+        if (input.generation != ime_generation || activity.background ||
+            !RawImeAcceptsKeyboard(activity)) {
             return true;
         }
         event = input.event;
@@ -721,12 +1369,8 @@ bool ProcessImeKeyboardEvent(SDL_Event& event) {
                     text_input.generation = input.generation;
                     text_input.external_mode = input.external_mode;
                     text_input.variant = variant;
-                    filtered_input.push_front(std::move(text_input));
-                    SDL_Event wake{};
-                    wake.type = SDL_EVENT_IME_KEYBOARD;
-                    if (!SDL_PushEvent(&wake)) {
-                        filtered_input.pop_front();
-                    }
+                    text_input.link = input.link;
+                    QueueFilteredInput(std::move(text_input), true);
                 }
             }
         }
@@ -735,47 +1379,169 @@ bool ProcessImeKeyboardEvent(SDL_Event& event) {
             text = std::move(input.text);
             event.text.text = text.c_str();
         }
-        if (input.external_mode) {
-            replayed_event = &event;
-            replayed_context = ImeKeyboardContext{variant, *input.external_mode, input.generation};
+        if (input.external_mode || input.link) {
+            context_event = &event;
+            const auto mode = input.external_mode
+                                  ? std::optional{ImeKeyboardContext{variant, *input.external_mode,
+                                                                     input.generation}}
+                                  : std::nullopt;
+            event_context = ImeKeyboardEventContext{mode, std::move(input.link), input.generation};
         }
         return false;
     }
-    if (event.type != SDL_EVENT_KEY_DOWN && event.type != SDL_EVENT_KEY_UP &&
-        event.type != SDL_EVENT_TEXT_INPUT && event.type != SDL_EVENT_KEYBOARD_ADDED &&
-        event.type != SDL_EVENT_KEYBOARD_REMOVED) {
+    if (topology_event) {
+        const auto default_user = KeyboardResourceUser(client ? client->user_id : EveryoneUserId);
+        const auto before = client ? GetKeyboardRoster(*client) : KeyboardRoster{};
+        if (event.type == SDL_EVENT_KEYBOARD_ADDED && event.kdevice.which != 0) {
+            DisconnectPhysicalKeyboard(0, default_user);
+            GetPhysicalKeyboardResource(event.kdevice.which);
+        } else if (event.type == SDL_EVENT_KEYBOARD_REMOVED) {
+            DisconnectPhysicalKeyboard(event.kdevice.which, default_user);
+        }
+        QueueKeyboardRosterChanges(client, before, event.type);
         return false;
     }
-    if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) {
-        if (keyboard_resources.empty()) {
-            keyboard_resources.push_back(1);
-        }
+    const auto* keyboard = key_event ? FindPhysicalKeyboard(event.key.which) : nullptr;
+    if (!keyboard && event.type == SDL_EVENT_KEY_DOWN) {
+        const auto before = client ? GetKeyboardRoster(*client) : KeyboardRoster{};
+        keyboard = &GetPhysicalKeyboardResource(event.key.which);
+        QueueKeyboardRosterChanges(client, before, SDL_EVENT_KEYBOARD_ADDED);
+    } else if (!keyboard && event.type == SDL_EVENT_KEY_UP && event.key.which != 0) {
+        return false;
     }
-    const bool route =
-        ime_active && (True(ime_extended.option & OrbisImeExtOption::INIT_EXT_KEYBOARD_MODE) ||
-                       ime_extended.ext_keyboard_filter ||
-                       True(ime_extended.disable_device & OrbisImeDisableDevice::EXT_KEYBOARD));
-    if (keyboard_client || route) {
-        KeyboardInput input{event, {}, ime_generation};
-        input.client = keyboard_client;
-        if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) {
-            input.character = SDL_GetKeyFromScancode(event.key.scancode, event.key.mod, false);
+    const bool other_key = key_event && (event.key.scancode < SDL_SCANCODE_LCTRL ||
+                                         event.key.scancode > SDL_SCANCODE_RGUI);
+    if (event.type == SDL_EVENT_KEY_DOWN && other_key) {
+        keyboard_text_source.reset();
+        if (keyboard) {
+            keyboard_text_source = KeyboardTextSource{event.key.windowID, keyboard->resource_id,
+                                                      keyboard->assigned_user, event.key.scancode};
         }
-        if (event.type == SDL_EVENT_TEXT_INPUT) {
-            input.text = event.text.text;
+    } else if (event.type == SDL_EVENT_KEY_UP && keyboard && keyboard_text_source &&
+               event.key.windowID == keyboard_text_source->window_id &&
+               keyboard->resource_id == keyboard_text_source->resource_id &&
+               event.key.scancode == keyboard_text_source->scancode) {
+        keyboard_text_source->link.reset();
+    }
+    const auto* text_source =
+        !key_event && keyboard_text_source && keyboard_text_source->window_id == event.text.windowID
+            ? &*keyboard_text_source
+            : nullptr;
+    const auto resource_id = keyboard      ? keyboard->resource_id
+                             : text_source ? text_source->resource_id
+                                           : 0U;
+    const auto assigned_user = keyboard      ? keyboard->assigned_user
+                               : text_source ? text_source->assigned_user
+                                             : -1;
+    const bool active = RawImeAcceptsKeyboard(activity);
+    const bool disabled = True(ime_extended.disable_device & OrbisImeDisableDevice::EXT_KEYBOARD);
+    const bool foreign_input = active && assigned_user >= 0 && ime_user_id >= 0 &&
+                               ime_user_id != EveryoneUserId && assigned_user != ime_user_id;
+    const bool capture =
+        active && (True(ime_extended.option & OrbisImeExtOption::INIT_EXT_KEYBOARD_MODE) ||
+                   ime_extended.ext_keyboard_filter || disabled || foreign_input);
+    const bool route = capture && !disabled && !foreign_input;
+    const auto user_id = assigned_user >= 0 ? assigned_user
+                         : client           ? KeyboardResourceUser(client->user_id)
+                                            : -1;
+    bool receive =
+        receive_keyboard && client->ReceivesKeycodes(active) && client->ReceivesUser(user_id);
+    if (key_event && receive) {
+        const auto ids = GetKeyboardResources(GetKeyboardRoster(*client), EveryoneUserId);
+        receive =
+            keyboard && std::ranges::contains(ids, resource_id) &&
+            (!event.key.repeat ||
+             (!repeat_each_key && True(client->param.option & OrbisImeKeyboardOption::Repeat)));
+    }
+    const bool input_admitted = keyboard_input.size() < MaxKeyboardEvents;
+    if (repeat_each_key && key_event) {
+        UpdateKeyboardRepeat(*client, event.key, resource_id, user_id, receive && input_admitted,
+                             now);
+    }
+    ImeKeyboardLink link;
+    if (text_source) {
+        link = text_source->link.lock();
+        if (!IsCurrentKeyboardLink(link)) {
+            link.reset();
         }
-        if (keyboard_input.size() < 4096) {
+    } else if (client && receive && input_admitted && active && !disabled && !foreign_input &&
+               event.type == SDL_EVENT_KEY_DOWN && other_key) {
+        link = MakeImeKeyboardLink(*client, true);
+    }
+    if (receive || route) {
+        if (input_admitted) {
+            KeyboardInput input{event, {}, ime_generation};
+            input.route_to_ime = route;
+            input.resource_id = resource_id;
+            input.assigned_user = assigned_user;
+            input.link = link;
+            if (receive) {
+                input.client = client;
+                input.user_id = user_id;
+            }
+            if (key_event) {
+                input.event.key.timestamp = repeat_each_key ? now : SDL_GetTicksNS();
+                input.character = SDL_GetKeyFromScancode(event.key.scancode, event.key.mod, false);
+                if (link && keyboard_text_source && input.character >= 0x20 &&
+                    input.character <= 0x10ffff) {
+                    keyboard_text_source->link = link;
+                }
+            } else {
+                input.text = event.text.text;
+            }
             keyboard_input.push_back(std::move(input));
-        } else if (keyboard_client) {
-            keyboard_client->event_overflow = true;
+        } else {
+            ime_keyboard_overflow |= route;
+            if (receive) {
+                client->event_overflow = true;
+            }
         }
     }
-    if (ime_active && !route &&
-        (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP)) {
-        NormalizeImeKeypadEvent(event.key);
+    if (active && !capture) {
+        if (key_event) {
+            if (IsJapaneseKeyboard(ime_variant)) {
+                const auto modifiers = event.key.mod;
+                ApplyRawImeCapsLock(event.key);
+                if (event.type == SDL_EVENT_KEY_DOWN) {
+                    ime_caps_text.reset();
+                    if (modifiers != event.key.mod) {
+                        const auto original =
+                            SDL_GetKeyFromScancode(event.key.scancode, modifiers, false);
+                        const auto replacement =
+                            SDL_GetKeyFromScancode(event.key.scancode, event.key.mod, false);
+                        if (original != replacement && original >= 0x20 && original <= 0x10ffff &&
+                            replacement >= 0x20 && replacement <= 0x10ffff) {
+                            ime_caps_text = ImeCapsText{event.key.windowID, original, replacement};
+                        }
+                    }
+                    ime_eisuu_mode_active |=
+                        !event.key.repeat &&
+                        IsJapaneseAlphanumericKey(ime_variant, event.key.scancode);
+                }
+                UpdateKeyboardMethod(ime_variant, event.key, ime_method_state, ime_shift_pending);
+            }
+            NormalizeImeKeypadEvent(event.key);
+        } else {
+            ApplyRawImeCapsText(event);
+        }
+        if (ime_eisuu_mode_active || link) {
+            context_event = &event;
+            const auto mode =
+                ime_eisuu_mode_active
+                    ? std::optional{ImeKeyboardContext{
+                          ime_variant,
+                          ResolveImeExternalKeyboardMode(ime_variant, ime_method_state),
+                          ime_generation}}
+                    : std::nullopt;
+            event_context = ImeKeyboardEventContext{mode, std::move(link), ime_generation};
+        }
     }
-    return route && (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP ||
-                     event.type == SDL_EVENT_TEXT_INPUT);
+    return capture;
+}
+
+bool TakeImeKeyboardOverflow() {
+    std::scoped_lock lock(input_mutex);
+    return std::exchange(ime_keyboard_overflow, false);
 }
 
 bool HasImeKeyboardHandler(OrbisImeEventHandler handler) {
@@ -783,8 +1549,57 @@ bool HasImeKeyboardHandler(OrbisImeEventHandler handler) {
     return keyboard_client && keyboard_client->param.handler == handler;
 }
 
-Error DispatchImeKeyboard(OrbisImeEventHandler handler, const RtcImports* rtc) {
-    std::scoped_lock api_lock(GetImeMutex());
+bool IsImeKeyboardEventPending(const ImeKeyboardLink& link) {
+    return IsCurrentKeyboardLink(link) && !link->submitted;
+}
+
+ImeKeyboardLink RecordImeKeyboardEvent(const ImeKeyboardLink& link, char16_t input_character) {
+    if (!link) {
+        return {};
+    }
+    if (link->use) {
+        ImeKeyboardUse pending{};
+        const auto kind =
+            input_character ? ImeKeyboardUse::Kind::DirectText : ImeKeyboardUse::Kind::Operation;
+        link->use->compare_exchange_strong(pending, ImeKeyboardUse{kind, input_character});
+    }
+    return link->pair_callbacks ? link : ImeKeyboardLink{};
+}
+
+void DispatchQueuedImeKeyboard(OrbisImeEventHandler handler,
+                               std::unique_lock<std::recursive_mutex>& api_lock,
+                               const ImeKeyboardLink& before) {
+    if (dispatching || (before && (!IsCurrentKeyboardLink(before) || !before->queued))) {
+        return;
+    }
+    const auto client = keyboard_client;
+    dispatching = true;
+    SCOPE_EXIT {
+        dispatching = false;
+    };
+    DrainKeyboardEvents(client, handler, api_lock, true, before);
+}
+
+void DispatchPairedImeKeyboard(const ImeKeyboardLink& link,
+                               std::unique_lock<std::recursive_mutex>& api_lock) {
+    if (dispatching || SystemService::GetApplicationActivity().background ||
+        !IsCurrentKeyboardLink(link) || !link->queued) {
+        return;
+    }
+    const auto client = keyboard_client;
+    if (client->events.empty() || !client->events.front().can_pair ||
+        client->events.front().link.lock() != link) {
+        return;
+    }
+    dispatching = true;
+    SCOPE_EXIT {
+        dispatching = false;
+    };
+    SendKeyboardEvent(*client, api_lock, true);
+}
+
+Error DispatchImeKeyboard(OrbisImeEventHandler handler, const RtcImports* rtc,
+                          std::unique_lock<std::recursive_mutex>& api_lock, bool combined) {
     if (dispatching) {
         return Error::OK;
     }
@@ -800,24 +1615,47 @@ Error DispatchImeKeyboard(OrbisImeEventHandler handler, const RtcImports* rtc) {
     u64 generation;
     bool active;
     bool overflow = false;
-    std::vector<u32> resources;
+    bool abort_keyboard = false;
     {
         std::scoped_lock lock(input_mutex);
+        const auto activity = SynchronizeKeyboardActivity();
         client = keyboard_client;
-        inputs.swap(keyboard_input);
+        abort_keyboard = client && client->IsAborted(activity);
+        if (!activity.background) {
+            if (client && !abort_keyboard && !client->repeating_keys.empty()) {
+                QueueKeyboardRepeats(client, SDL_GetTicksNS());
+            }
+            inputs.swap(keyboard_input);
+        }
         extended = ime_extended;
         variant = ime_variant;
         user_id = ime_user_id;
         generation = ime_generation;
-        active = ime_active;
-        if (!inputs.empty()) {
-            resources = keyboard_resources;
-        }
-        if (client && client->param.handler == handler) {
+        active = RawImeAcceptsKeyboard(activity);
+        if (client && client->param.handler == handler && !abort_keyboard) {
             overflow = client->event_overflow.exchange(false);
         }
     }
-    const auto keyboard_type = inputs.empty() ? OrbisImeKeyboardType::NONE : KeyboardType();
+    if (abort_keyboard && !client->abort_reported && client->param.handler == handler) {
+        client->abort_reported = true;
+        client->events.clear();
+        client->event_overflow = false;
+        OrbisImeEvent event{};
+        event.id = OrbisImeEventId::KeyboardAbort;
+        client->QueueEvent(event);
+    }
+    const auto keyboard_variant = inputs.empty() ? ImeKbVariant::Automatic : KeyboardVariant();
+    const auto keyboard_type = KeyboardType(keyboard_variant);
+    std::optional<std::pair<u64, Rtc::OrbisRtcTick>> clock_sample;
+    const auto timestamp_for = [&clock_sample, rtc](u64 received_at) {
+        if (!clock_sample) {
+            auto& [monotonic, tick] = clock_sample.emplace(SDL_GetTicksNS(), Rtc::OrbisRtcTick{});
+            rtc->sceRtcGetCurrentTick(&tick);
+        }
+        const auto& [monotonic, tick] = *clock_sample;
+        const u64 age_us = SDL_NS_TO_US(monotonic - std::min(monotonic, received_at));
+        return Rtc::OrbisRtcTick{tick.tick - std::min(tick.tick, age_us)};
+    };
     bool discard_text = discard_filtered_text;
     const bool managed_mode = True(extended.option & OrbisImeExtOption::INIT_EXT_KEYBOARD_MODE) ||
                               extended.ext_keyboard_filter;
@@ -825,7 +1663,13 @@ Error DispatchImeKeyboard(OrbisImeEventHandler handler, const RtcImports* rtc) {
     for (std::size_t i = 0; i < inputs.size(); ++i) {
         auto input = std::move(inputs[i]);
         const auto type = input.event.type;
-        const bool receive = client && input.client.lock() == client;
+        const bool receive = client && !abort_keyboard && input.client.lock() == client;
+        const auto link = input.link;
+        SCOPE_EXIT {
+            if (link && type == SDL_EVENT_KEY_DOWN) {
+                link->submitted = true;
+            }
+        };
         if (input.osk_code) {
             if (receive) {
                 OrbisImeEvent event{};
@@ -833,8 +1677,8 @@ Error DispatchImeKeyboard(OrbisImeEventHandler handler, const RtcImports* rtc) {
                            : input.event.key.repeat ? OrbisImeEventId::KeyboardKeycodeRepeat
                                                     : OrbisImeEventId::KeyboardKeycodeDown;
                 event.param.keycode = *input.osk_code;
-                rtc->sceRtcGetCurrentTick(&event.param.keycode.timestamp);
-                client->QueueEvent(event);
+                event.param.keycode.timestamp = timestamp_for(input.event.key.timestamp);
+                client->QueueEvent(event, link);
             }
             continue;
         }
@@ -844,37 +1688,33 @@ Error DispatchImeKeyboard(OrbisImeEventHandler handler, const RtcImports* rtc) {
                 event.id = type == SDL_EVENT_KEYBOARD_ADDED
                                ? OrbisImeEventId::KeyboardConnection
                                : OrbisImeEventId::KeyboardDisconnection;
-                event.param.resource_id_array.user_id = client->user_id;
-                event.param.resource_id_array.resource_id[0] = input.event.kdevice.which;
+                event.param.resource_id_array = input.resources;
                 client->QueueEvent(event);
             }
             continue;
         }
-        const bool route = active && input.generation == generation;
+        const bool route = active && input.route_to_ime && input.generation == generation;
         if (type == SDL_EVENT_TEXT_INPUT) {
             if (route && managed_mode && !discard_text &&
                 False(extended.disable_device & OrbisImeDisableDevice::EXT_KEYBOARD)) {
                 input.variant = variant;
-                input.external_mode = ResolveImeExternalKeyboardMode(variant, ime_method_state);
                 ReplayInput(std::move(input));
             }
             continue;
         }
+        if (!receive && !route) {
+            continue;
+        }
         OrbisImeKeycode code{};
+        const auto raw_user = user_id == EveryoneUserId && input.assigned_user >= 0
+                                  ? input.assigned_user
+                                  : KeyboardResourceUser(user_id);
         code.keycode = static_cast<u16>(input.event.key.scancode);
         code.status = KeyStatus(input.event.key.mod);
         code.type = keyboard_type;
-        code.user_id = client ? client->user_id : user_id;
-        if (code.user_id == 0xfe) {
-            code.user_id = UserManagement.GetDefaultUser().user_id;
-        }
-        code.resource_id = input.event.key.which;
-        if (code.resource_id == 0) {
-            if (!resources.empty()) {
-                code.resource_id = resources.front();
-            }
-        }
-        rtc->sceRtcGetCurrentTick(&code.timestamp);
+        code.user_id = receive ? input.user_id : raw_user;
+        code.resource_id = input.resource_id;
+        code.timestamp = timestamp_for(input.event.key.timestamp);
         if (type == SDL_EVENT_KEY_DOWN && input.event.key.key >= 0x20 &&
             input.event.key.key <= 0xffff &&
             (input.event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) == 0) {
@@ -885,8 +1725,13 @@ Error DispatchImeKeyboard(OrbisImeEventHandler handler, const RtcImports* rtc) {
             code.character = static_cast<char16_t>(character);
             code.status |= static_cast<u32>(OrbisImeKeycodeState::CHARACTER_VALID);
         }
-        if (type == SDL_EVENT_KEY_DOWN && i + 1 < inputs.size() &&
-            inputs[i + 1].event.type == SDL_EVENT_TEXT_INPUT) {
+        const bool independent_repeat =
+            receive && input.event.key.repeat && client->RepeatsEachKey();
+        if (type == SDL_EVENT_KEY_DOWN && !independent_repeat && i + 1 < inputs.size() &&
+            inputs[i + 1].event.type == SDL_EVENT_TEXT_INPUT &&
+            inputs[i + 1].generation == input.generation &&
+            (inputs[i + 1].resource_id == 0 || inputs[i + 1].resource_id == input.resource_id) &&
+            inputs[i + 1].event.text.windowID == input.event.key.windowID) {
             unsigned int character = 0;
             ImTextCharFromUtf8(&character, inputs[i + 1].text.c_str(), nullptr);
             if (character > 0 && character <= 0xffff &&
@@ -895,16 +1740,13 @@ Error DispatchImeKeyboard(OrbisImeEventHandler handler, const RtcImports* rtc) {
                 code.status |= static_cast<u32>(OrbisImeKeycodeState::CHARACTER_VALID);
             }
         }
-        if (receive &&
-            (!active || True(client->param.option & OrbisImeKeyboardOption::EffectiveWithIme)) &&
-            (!input.event.key.repeat ||
-             True(client->param.option & OrbisImeKeyboardOption::Repeat))) {
+        if (receive) {
             OrbisImeEvent event{};
             event.id = type == SDL_EVENT_KEY_UP ? OrbisImeEventId::KeyboardKeycodeUp
                        : input.event.key.repeat ? OrbisImeEventId::KeyboardKeycodeRepeat
                                                 : OrbisImeEventId::KeyboardKeycodeDown;
             event.param.keycode = code;
-            QueueKeyboardOutput(*client, event, input.event.key, KeyboardVariant());
+            QueueKeyboardOutput(*client, event, input.event.key, keyboard_variant, link);
         }
         if (!route || True(extended.disable_device & OrbisImeDisableDevice::EXT_KEYBOARD)) {
             continue;
@@ -912,9 +1754,13 @@ Error DispatchImeKeyboard(OrbisImeEventHandler handler, const RtcImports* rtc) {
         {
             std::scoped_lock lock(input_mutex);
             if (generation != ime_generation) {
-                break;
+                continue;
             }
             if (managed_mode) {
+                if (IsJapaneseKeyboard(variant)) {
+                    ApplyRawImeCapsLock(input.event.key);
+                    code.status = KeyStatus(input.event.key.mod);
+                }
                 input.method_key = UpdateKeyboardMethod(variant, input.event.key, ime_method_state,
                                                         ime_shift_pending);
                 input.variant = variant;
@@ -938,25 +1784,24 @@ Error DispatchImeKeyboard(OrbisImeEventHandler handler, const RtcImports* rtc) {
             }
             continue;
         }
-        code.user_id = user_id;
+        code.user_id = raw_user;
         const u16 original = code.keycode;
         u16 key = original;
         code.character = 0;
         code.status &= ~static_cast<u32>(OrbisImeKeycodeState::CHARACTER_VALID);
         u32 status = code.status;
+        api_lock.unlock();
         const int filtered = extended.ext_keyboard_filter(&code, &key, &status, nullptr);
-        {
-            std::scoped_lock lock(input_mutex);
-            if (generation != ime_generation) {
-                break;
-            }
-        }
+        api_lock.lock();
         if (filtered != 0) {
             key = original;
             status = code.status;
         }
         {
             std::scoped_lock lock(input_mutex);
+            if (generation != ime_generation) {
+                continue;
+            }
             ime_method_state = (ime_method_state & ~0x1c000000U) |
                                ResolveImeExternalKeyboardMode(variant, status & 0x1c000000U);
             extended.ext_keyboard_mode = ResolveImeExternalKeyboardMode(variant, ime_method_state);
@@ -988,22 +1833,17 @@ Error DispatchImeKeyboard(OrbisImeEventHandler handler, const RtcImports* rtc) {
         if (generation == ime_generation) {
             discard_filtered_text = discard_text;
         }
-        if (client && client->param.handler == handler) {
+        if (client && client->param.handler == handler && !abort_keyboard) {
             overflow |= client->event_overflow.exchange(false);
         }
     }
-    while (client && keyboard_client == client && client->param.handler == handler &&
-           !client->events.empty()) {
-        const auto event = client->events.front();
-        client->events.pop_front();
-        client->param.handler(client->param.arg, &event);
-    }
+    DrainKeyboardEvents(client, handler, api_lock, combined);
     return overflow ? Error::EVENT_OVERFLOW : Error::OK;
 }
 
 Error PS4_SYSV_ABI sceImeKeyboardOpen(s32 user_id, const OrbisImeKeyboardParam* param) {
     std::scoped_lock api_lock(GetImeMutex());
-    if (!param) {
+    if (!IsImeGuestMemory(param, sizeof(*param))) {
         return Error::INVALID_ADDRESS;
     }
     if (!param->handler) {
@@ -1025,17 +1865,24 @@ Error PS4_SYSV_ABI sceImeKeyboardOpen(s32 user_id, const OrbisImeKeyboardParam* 
         std::ranges::any_of(param->reserved2, [](auto value) { return value != 0; })) {
         return Error::INVALID_RESERVED;
     }
+    const auto activity = SystemService::GetApplicationActivity();
+    if (activity.background) {
+        return Error::NOT_ACTIVE;
+    }
     auto client = std::make_shared<KeyboardClient>();
     client->user_id = user_id;
     client->param = *param;
+    client->opening_deactivations = activity.deactivations;
+    client->initial_caps_locked = (SDL_GetModState() & SDL_KMOD_CAPS) != 0;
     OrbisImeEvent event{};
     event.id = OrbisImeEventId::KeyboardOpen;
     event.param.resource_id_array.user_id = user_id;
-    const auto resources = KeyboardResources();
+    std::scoped_lock lock(input_mutex);
+    const auto resources = GetKeyboardResources(GetKeyboardRoster(*client), user_id);
     std::copy(resources.begin(), resources.end(), event.param.resource_id_array.resource_id);
     client->QueueEvent(event);
-    std::scoped_lock lock(input_mutex);
     keyboard_client = std::move(client);
+    ++keyboard_generation;
     return Error::OK;
 }
 
@@ -1048,7 +1895,11 @@ Error PS4_SYSV_ABI sceImeKeyboardClose(s32 user_id) {
         return Error::INVALID_USER_ID;
     }
     std::scoped_lock lock(input_mutex);
+    std::erase_if(keyboard_input, [](const KeyboardInput& input) {
+        return !input.route_to_ime || input.generation != ime_generation;
+    });
     keyboard_client.reset();
+    ++keyboard_generation;
     return Error::OK;
 }
 
@@ -1057,21 +1908,31 @@ int PS4_SYSV_ABI sceImeKeyboardGetInfo(u32 resource_id, OrbisImeKeyboardInfo* in
     if (!keyboard_client) {
         return static_cast<int>(Error::NOT_OPENED);
     }
-    if (!info) {
+    if (!IsImeGuestMemory(info, sizeof(*info), true)) {
         return static_cast<int>(Error::INVALID_ADDRESS);
     }
-    const auto resources = KeyboardResources();
-    if (std::ranges::find(resources, resource_id) == resources.end()) {
-        return static_cast<int>(Error::NO_RESOURCE_ID);
+    std::scoped_lock lock(input_mutex);
+    if (resource_id == OskResourceId && IsOskResourceConnected(*keyboard_client)) {
+        *info = KeyboardInfo(KeyboardResourceUser(ime_user_id), OrbisImeKeyboardDeviceType::Osk,
+                             osk_keyboard_type, true);
+        return static_cast<int>(Error::OK);
     }
-    *info = {};
-    info->user_id = keyboard_client->user_id;
-    info->device = OrbisImeKeyboardDeviceType::Keyboard;
-    info->type = KeyboardType();
-    info->repeat_delay = 500;
-    info->repeat_rate = 30;
-    info->status = OrbisImeKeyboardStatus::Connected;
-    return static_cast<int>(Error::OK);
+    const auto keyboard =
+        std::ranges::find(keyboard_resources, resource_id, &PhysicalKeyboard::resource_id);
+    if (keyboard != keyboard_resources.end()) {
+        *info = KeyboardInfo(keyboard->UserId(KeyboardResourceUser(keyboard_client->user_id)),
+                             OrbisImeKeyboardDeviceType::Keyboard, KeyboardType(), true);
+        return static_cast<int>(Error::OK);
+    }
+    const auto history = std::ranges::find(disconnected_keyboards, resource_id,
+                                           &std::pair<u32, OrbisImeKeyboardInfo>::first);
+    if (history != disconnected_keyboards.end() &&
+        (keyboard_client->user_id == EveryoneUserId ||
+         keyboard_client->user_id == history->second.user_id)) {
+        *info = history->second;
+        return static_cast<int>(Error::OK);
+    }
+    return static_cast<int>(Error::NO_RESOURCE_ID);
 }
 
 Error PS4_SYSV_ABI sceImeKeyboardGetResourceId(s32 user_id,
@@ -1080,17 +1941,19 @@ Error PS4_SYSV_ABI sceImeKeyboardGetResourceId(s32 user_id,
     if (!keyboard_client) {
         return Error::NOT_OPENED;
     }
-    if (!resources) {
+    if (!IsImeGuestMemory(resources, sizeof(*resources), true)) {
         return Error::INVALID_ADDRESS;
     }
-    if (!ValidUser(user_id) || (keyboard_client->user_id != user_id &&
-                                keyboard_client->user_id != 0xfe && user_id != 0xfe)) {
+    if (!ValidUser(user_id) ||
+        (keyboard_client->user_id != user_id && keyboard_client->user_id != EveryoneUserId &&
+         user_id != EveryoneUserId)) {
         return Error::INVALID_USER_ID;
     }
     *resources = {};
     resources->user_id = user_id;
-    const auto ids = KeyboardResources();
-    std::copy(ids.begin(), ids.end(), resources->resource_id);
+    std::scoped_lock lock(input_mutex);
+    const auto ids = GetKeyboardResources(GetKeyboardRoster(*keyboard_client), user_id);
+    std::ranges::copy(ids, resources->resource_id);
     return Error::OK;
 }
 
@@ -1105,21 +1968,26 @@ int PS4_SYSV_ABI sceImeKeyboardSetMode(s32 user_id, u32 mode) {
     if ((mode & ~allowed_mode) != 0) {
         return static_cast<int>(Error::INVALID_MODE);
     }
-    if (keyboard_client->user_id != user_id) {
+    if (!ValidUser(user_id) || !keyboard_client->ReceivesUser(user_id)) {
         return static_cast<int>(Error::INVALID_USER_ID);
     }
-    keyboard_client->mode = mode;
-    keyboard_client->previous_character = 0;
-    keyboard_client->shift_pending = false;
+    if (user_id == EveryoneUserId) {
+        keyboard_client->default_mode = mode;
+        for (auto& entry : keyboard_client->output_states) {
+            entry.second.SetMode(mode);
+        }
+    } else {
+        keyboard_client->OutputFor(user_id).SetMode(mode);
+    }
     return static_cast<int>(Error::OK);
 }
 
 int PS4_SYSV_ABI sceImeKeyboardUpdate(OrbisImeEventHandler handler) {
-    std::scoped_lock api_lock(GetImeMutex());
+    std::unique_lock api_lock(GetImeMutex());
     if (!HasImeKeyboardHandler(handler)) {
         return static_cast<int>(Error::NOT_OPENED);
     }
-    return static_cast<int>(DispatchImeKeyboard(handler, g_rtc));
+    return static_cast<int>(DispatchImeKeyboard(handler, g_rtc, api_lock));
 }
 
 } // namespace Libraries::Ime

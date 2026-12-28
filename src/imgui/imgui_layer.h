@@ -3,12 +3,15 @@
 
 #pragma once
 
+#include <memory>
+
 namespace ImGui {
 
 class Layer {
 public:
     virtual ~Layer() = default;
     static void AddLayer(Layer* layer);
+    static void AddLayer(const std::shared_ptr<Layer>& layer);
     static void RemoveLayer(Layer* layer);
 
     virtual void Draw() = 0;
