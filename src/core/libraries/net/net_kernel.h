@@ -17,6 +17,7 @@ namespace Libraries::Net {
 
 // Called from the kernel's RegisterLib, before any net object exists.
 void InstallKernelIntegration();
+s32 KernelAbort(s32 fd);
 s32 KernelClose(s32 fd);
 s64 KernelRead(s32 fd, void* buf, u64 nbytes);
 s64 KernelWrite(s32 fd, const void* buf, u64 nbytes);
@@ -41,7 +42,10 @@ int PS4_SYSV_ABI sys_shutdown(OrbisNetId s, int how);
 int PS4_SYSV_ABI sys_socketex(const char* name, int family, int type, int protocol);
 int PS4_SYSV_ABI sys_socket(int family, int type, int protocol);
 int PS4_SYSV_ABI sys_socketpair(int family, int type, int protocol, int sv[2]);
+int PS4_SYSV_ABI sys_netcontrol(OrbisNetId s, int cmd, void* buf, u32 len);
+int PS4_SYSV_ABI sys_netgetiflist(void* list, s32 num, s32 flags);
 int PS4_SYSV_ABI sys_netabort(OrbisNetId s, int flags);
+int PS4_SYSV_ABI sys_netgetsockinfo(OrbisNetId s, OrbisNetSockInfo* info, s32 n, s32 flags);
 int PS4_SYSV_ABI sys_socketclose(OrbisNetId s);
 int PS4_SYSV_ABI sys_send(OrbisNetId s, const void* buf, u64 len, int flags);
 int PS4_SYSV_ABI sys_sendto(OrbisNetId s, const void* buf, u64 len, int flags,

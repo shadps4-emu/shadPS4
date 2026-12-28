@@ -53,6 +53,7 @@
 #include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/kernel/threads/thread_state.h"
 #include "core/libraries/libs.h"
+#include "core/libraries/net/net.h"
 #include "core/libraries/net/net_kernel.h"
 #include "core/libraries/pad/pad.h"
 #include "core/libraries/sysmodule/sysmodule_internal.h"
@@ -1495,6 +1496,7 @@ void FinalizeExitedChildProcess(Core::Proc& proc) {
     CleanupProcessSemaphores(proc.pid);
     CleanupProcessEventFlags(proc.pid);
     CleanupProcessFiles(proc.pid);
+    Libraries::Net::CleanupProcessNet(proc.pid);
     if (proc.parent_socket_fd >= 0) {
         posix_close(proc.parent_socket_fd);
         proc.parent_socket_fd = -1;
