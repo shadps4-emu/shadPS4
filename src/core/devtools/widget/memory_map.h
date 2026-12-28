@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "core/memory/kernel.h"
+#include "core/kernel/kernel.h"
 
 namespace Core::Devtools::Widget {
 

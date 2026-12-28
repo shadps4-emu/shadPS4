@@ -91,6 +91,9 @@ private:
     Input::GameControllers controllers{};
     WindowSystemInfo window_info{};
     SDL_Window* window{};
+#ifdef _WIN32
+    void* suspend_notification{};
+#endif
     bool is_shown{};
     bool is_open{true};
 };

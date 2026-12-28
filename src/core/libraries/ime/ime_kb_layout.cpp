@@ -6,119 +6,39 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstring>
 #include <limits>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
 #include "core/debug_state.h"
+#include "core/libraries/ime/ime_kb_language.h"
 #include "core/libraries/ime/ime_ui_shared.h"
 
 namespace Libraries::Ime {
 namespace {
 
-#define KEY(r, c, label, action)                                                                   \
-    ImeKbKeySpec {                                                                                 \
-        r, c, 1, 1, label, nullptr, ImeKbKeyAction::action, ImeKbKeyGlyph::None                    \
-    }
-#define KEYHOT(r, c, label, hotkey, action)                                                        \
-    ImeKbKeySpec {                                                                                 \
-        r, c, 1, 1, label, hotkey, ImeKbKeyAction::action, ImeKbKeyGlyph::None                     \
-    }
-#define KEYSPAN(r, c, cs, rs, label, action)                                                       \
-    ImeKbKeySpec {                                                                                 \
-        r, c, cs, rs, label, nullptr, ImeKbKeyAction::action, ImeKbKeyGlyph::None                  \
-    }
-#define KEYSPANHOT(r, c, cs, rs, label, hotkey, action)                                            \
-    ImeKbKeySpec {                                                                                 \
-        r, c, cs, rs, label, hotkey, ImeKbKeyAction::action, ImeKbKeyGlyph::None                   \
-    }
-#define KEYGLYPH(r, c, glyph, action)                                                              \
-    ImeKbKeySpec {                                                                                 \
-        r, c, 1, 1, nullptr, nullptr, ImeKbKeyAction::action, ImeKbKeyGlyph::glyph                 \
-    }
-#define KEYHOTGLYPH(r, c, hotkey, glyph, action)                                                   \
-    ImeKbKeySpec {                                                                                 \
-        r, c, 1, 1, nullptr, hotkey, ImeKbKeyAction::action, ImeKbKeyGlyph::glyph                  \
-    }
-#define KEYSPANGLYPH(r, c, cs, rs, glyph, action)                                                  \
-    ImeKbKeySpec {                                                                                 \
-        r, c, cs, rs, nullptr, nullptr, ImeKbKeyAction::action, ImeKbKeyGlyph::glyph               \
-    }
-#define KEYSPANHOTGLYPH(r, c, cs, rs, hotkey, glyph, action)                                       \
-    ImeKbKeySpec {                                                                                 \
-        r, c, cs, rs, nullptr, hotkey, ImeKbKeyAction::action, ImeKbKeyGlyph::glyph                \
-    }
-
 constexpr float kPanelBaseW = 793.0f;
+constexpr float kNumericPanelBaseW = 370.0f;
 constexpr float kPanelBaseHSingle = 528.0f;
 constexpr float kPanelBaseHMulti = 628.0f;
 constexpr float kLabelH = 57.0f;
 constexpr float kInputHSingle = 50.0f;
 constexpr float kInputHMulti = 151.0f;
 constexpr float kPredictH = 53.0f;
-constexpr float kPredictW = 740.0f;
-constexpr float kCloseW = 53.0f;
 constexpr float kKeysH = 316.0f;
 constexpr float kKeyGap = 9.0f;
 constexpr float kPadX = 26.0f;
-constexpr float kPadBottomSingle = 26.0f;
-constexpr float kPadBottomMulti = 26.0f;
+constexpr float kPadBottom = 26.0f;
+constexpr float kRawPanelBaseH = 408.0f;
+constexpr float kRawNumericPanelBaseH = 402.0f;
 constexpr float kKeyFontRatio = 0.042f;
 constexpr float kTypingKeyLabelScale = 1.60f;
 constexpr float kFunctionKeyLabelScale = 1.26f;
 constexpr float kHotkeyLabelScale = 0.74f;
 constexpr float kCornerRatio = 0.004f;
-constexpr float kSingleLineTextFill = 0.85f;
-constexpr float kMultiLineTextFill = 0.85f;
-constexpr int kMultiLineVisibleLines = 4;
+constexpr float kInputFontSize = 32.0f;
 constexpr int kKeyRows = 6;
-constexpr int kSpecialsKeyRows = 7;
-constexpr int kKeyCols = 10;
-constexpr char kCurrencyDollar[] = "$";
-constexpr char kCurrencyEuro[] = "\xE2\x82\xAC";
-constexpr char kCurrencyPound[] = "\xC2\xA3";
-constexpr char kCurrencyYen[] = "\xC2\xA5";
-constexpr char kCurrencyWon[] = "\xE2\x82\xA9";
-constexpr char kHotkeyTriangleRounded[] = "\xE2\x96\xB3";
-constexpr char kHotkeySquareRounded[] = "\xE2\x96\xA2";
-constexpr char kHotkeyL2TriangleRounded[] = "L2+\xE2\x96\xB3";
-constexpr char kArrowLabelUp[] = "\xE2\x96\xB2";
-constexpr char kArrowLabelRight[] = "\xE2\x96\xB6";
-constexpr char kArrowLabelDown[] = "\xE2\x96\xBC";
-constexpr char kArrowLabelLeft[] = "\xE2\x97\x80";
-constexpr char kLanguageSwitchLabel[] = "\xE2\x8C\xA8";
-constexpr char kControlModeGyroLabel[] = "\xE2\x98\x89/\xE2\x8C\x96";
-// SCE_IME keycodes follow USB HID usage IDs.
-constexpr u16 kCodeSym1 = 0x003A;       // SCE_IME_KEYCODE_F1
-constexpr u16 kCodeAccents = 0x003B;    // SCE_IME_KEYCODE_F2
-constexpr u16 kCodeLetters = 0x003C;    // SCE_IME_KEYCODE_F3
-constexpr u16 kCodeKeyboard = 0x003D;   // SCE_IME_KEYCODE_F4
-constexpr u16 kCodeSettings = 0x003E;   // SCE_IME_KEYCODE_F5
-constexpr u16 kCodeOptions = 0x0076;    // SCE_IME_KEYCODE_MENU
-constexpr u16 kCodeArrowUp = 0x0052;    // SCE_IME_KEYCODE_UPARROW
-constexpr u16 kCodeArrowDown = 0x0051;  // SCE_IME_KEYCODE_DOWNARROW
-constexpr u16 kCodeArrowLeft = 0x0050;  // SCE_IME_KEYCODE_LEFTARROW
-constexpr u16 kCodeArrowRight = 0x004F; // SCE_IME_KEYCODE_RIGHTARROW
-constexpr u16 kCodeSpace = 0x002C;      // SCE_IME_KEYCODE_SPACEBAR
-constexpr u16 kCodeBackspace = 0x002A;  // SCE_IME_KEYCODE_BACKSPACE
-constexpr u16 kCodeReturn = 0x0028;     // SCE_IME_KEYCODE_RETURN
-constexpr u16 kCodeLeftShift = 0x00E1;  // SCE_IME_KEYCODE_LEFTSHIFT
-constexpr u64 kMaskDollarPreferred = static_cast<u64>(OrbisImeLanguage::ENGLISH_US) |
-                                     static_cast<u64>(OrbisImeLanguage::SPANISH_LA) |
-                                     static_cast<u64>(OrbisImeLanguage::PORTUGUESE_BR);
-constexpr u64 kMaskPoundPreferred = static_cast<u64>(OrbisImeLanguage::ENGLISH_GB);
-constexpr u64 kMaskYenPreferred = static_cast<u64>(OrbisImeLanguage::JAPANESE);
-constexpr u64 kMaskWonPreferred = static_cast<u64>(OrbisImeLanguage::KOREAN);
-
-enum class ImeKbCurrencyProfile : u8 {
-    Euro = 0,
-    Dollar = 1,
-    Pound = 2,
-    Yen = 3,
-    Won = 4,
-};
-
 u16 Utf8FirstCodeUnit(const char* text) {
     if (!text || text[0] == '\0') {
         return 0;
@@ -145,255 +65,6 @@ u16 Utf8FirstCodeUnit(const char* text) {
     return 0;
 }
 
-u16 ResolveAsciiHidKeycode(u16 code_unit) {
-    if (code_unit >= 'a' && code_unit <= 'z') {
-        return static_cast<u16>(0x0004 + (code_unit - 'a')); // SCE_IME_KEYCODE_A...
-    }
-    if (code_unit >= 'A' && code_unit <= 'Z') {
-        return static_cast<u16>(0x0004 + (code_unit - 'A')); // SCE_IME_KEYCODE_A...
-    }
-    if (code_unit >= '1' && code_unit <= '9') {
-        return static_cast<u16>(0x001E + (code_unit - '1')); // SCE_IME_KEYCODE_1...
-    }
-    if (code_unit == '0') {
-        return 0x0027; // SCE_IME_KEYCODE_0
-    }
-
-    switch (code_unit) {
-    case ' ':
-        return kCodeSpace;
-    case '\b':
-        return kCodeBackspace;
-    case '\r':
-    case '\n':
-        return kCodeReturn;
-    case '-':
-    case '_':
-        return 0x002D; // SCE_IME_KEYCODE_MINUS
-    case '=':
-    case '+':
-        return 0x002E; // SCE_IME_KEYCODE_EQUAL
-    case '[':
-    case '{':
-        return 0x002F; // SCE_IME_KEYCODE_LEFTBRACKET
-    case ']':
-    case '}':
-        return 0x0030; // SCE_IME_KEYCODE_RIGHTBRACKET
-    case '\\':
-    case '|':
-        return 0x0031; // SCE_IME_KEYCODE_BACKSLASH
-    case ';':
-    case ':':
-        return 0x0033; // SCE_IME_KEYCODE_SEMICOLON
-    case '\'':
-    case '"':
-        return 0x0034; // SCE_IME_KEYCODE_SINGLEQUOTE
-    case '`':
-    case '~':
-        return 0x0035; // SCE_IME_KEYCODE_BACKQUOTE
-    case ',':
-    case '<':
-        return 0x0036; // SCE_IME_KEYCODE_COMMA
-    case '.':
-    case '>':
-        return 0x0037; // SCE_IME_KEYCODE_PERIOD
-    case '/':
-    case '?':
-        return 0x0038; // SCE_IME_KEYCODE_SLASH
-    case '!':
-        return 0x001E; // Shift+1
-    case '@':
-        return 0x001F; // Shift+2
-    case '#':
-        return 0x0020; // Shift+3
-    case '$':
-        return 0x0021; // Shift+4
-    case '%':
-        return 0x0022; // Shift+5
-    case '^':
-        return 0x0023; // Shift+6
-    case '&':
-        return 0x0024; // Shift+7
-    case '*':
-        return 0x0025; // Shift+8
-    case '(':
-        return 0x0026; // Shift+9
-    case ')':
-        return 0x0027; // Shift+0
-    default:
-        return 0;
-    }
-}
-
-u16 ResolveImeKeycode(const ImeKbKeySpec& key, const char* label_override = nullptr) {
-    switch (key.action) {
-    case ImeKbKeyAction::Character: {
-        const u16 code_unit = Utf8FirstCodeUnit(label_override ? label_override : key.label);
-        return ResolveAsciiHidKeycode(code_unit);
-    }
-    case ImeKbKeyAction::Space:
-        return kCodeSpace;
-    case ImeKbKeyAction::Backspace:
-        return kCodeBackspace;
-    case ImeKbKeyAction::NewLine:
-    case ImeKbKeyAction::Done:
-        return kCodeReturn;
-    case ImeKbKeyAction::ArrowUp:
-        return kCodeArrowUp;
-    case ImeKbKeyAction::ArrowDown:
-        return kCodeArrowDown;
-    case ImeKbKeyAction::ArrowLeft:
-    case ImeKbKeyAction::PagePrev:
-        return kCodeArrowLeft;
-    case ImeKbKeyAction::ArrowRight:
-    case ImeKbKeyAction::PageNext:
-        return kCodeArrowRight;
-    case ImeKbKeyAction::SymbolsMode: {
-        const char* mode_label = label_override ? label_override : key.label;
-        if (mode_label && std::strcmp(mode_label, "ABC") == 0) {
-            return kCodeLetters;
-        }
-        return kCodeSym1;
-    }
-    case ImeKbKeyAction::SpecialsMode: {
-        const char* mode_label = label_override ? label_override : key.label;
-        if (mode_label && std::strcmp(mode_label, "ABC") == 0) {
-            return kCodeLetters;
-        }
-        return kCodeAccents;
-    }
-    case ImeKbKeyAction::Keyboard:
-        return kCodeKeyboard;
-    case ImeKbKeyAction::Menu:
-        return kCodeOptions;
-    case ImeKbKeyAction::Settings:
-        return kCodeSettings;
-    case ImeKbKeyAction::Shift:
-        return kCodeLeftShift;
-    case ImeKbKeyAction::None:
-    default:
-        return 0;
-    }
-}
-
-char16_t ResolveImeCharacter(const ImeKbKeySpec& key, const char* label_override = nullptr) {
-    switch (key.action) {
-    case ImeKbKeyAction::Character:
-        return static_cast<char16_t>(
-            Utf8FirstCodeUnit(label_override ? label_override : key.label));
-    case ImeKbKeyAction::Space:
-        return u' ';
-    case ImeKbKeyAction::NewLine:
-    case ImeKbKeyAction::Done:
-        return u'\r';
-    default:
-        return u'\0';
-    }
-}
-
-ImeKbCurrencyProfile ResolveCurrencyProfile(OrbisImeLanguage supported_languages) {
-    const u64 mask = static_cast<u64>(supported_languages);
-    if ((mask & kMaskWonPreferred) != 0) {
-        return ImeKbCurrencyProfile::Won;
-    }
-    if ((mask & kMaskYenPreferred) != 0) {
-        return ImeKbCurrencyProfile::Yen;
-    }
-    if ((mask & kMaskPoundPreferred) != 0) {
-        return ImeKbCurrencyProfile::Pound;
-    }
-    if ((mask & kMaskDollarPreferred) != 0) {
-        return ImeKbCurrencyProfile::Dollar;
-    }
-    return ImeKbCurrencyProfile::Euro;
-}
-
-const char* GetCurrencySlotLabel(ImeKbCurrencyProfile profile, int slot) {
-    switch (profile) {
-    case ImeKbCurrencyProfile::Dollar: {
-        static constexpr std::array<const char*, 4> kLabels = {
-            kCurrencyDollar,
-            kCurrencyEuro,
-            kCurrencyPound,
-            kCurrencyYen,
-        };
-        return kLabels[slot];
-    }
-    case ImeKbCurrencyProfile::Pound: {
-        static constexpr std::array<const char*, 4> kLabels = {
-            kCurrencyPound,
-            kCurrencyEuro,
-            kCurrencyDollar,
-            kCurrencyYen,
-        };
-        return kLabels[slot];
-    }
-    case ImeKbCurrencyProfile::Yen: {
-        static constexpr std::array<const char*, 4> kLabels = {
-            kCurrencyYen,
-            kCurrencyEuro,
-            kCurrencyDollar,
-            kCurrencyPound,
-        };
-        return kLabels[slot];
-    }
-    case ImeKbCurrencyProfile::Won: {
-        static constexpr std::array<const char*, 4> kLabels = {
-            kCurrencyWon,
-            kCurrencyEuro,
-            kCurrencyDollar,
-            kCurrencyYen,
-        };
-        return kLabels[slot];
-    }
-    case ImeKbCurrencyProfile::Euro:
-    default: {
-        static constexpr std::array<const char*, 4> kLabels = {
-            kCurrencyEuro,
-            kCurrencyPound,
-            kCurrencyYen,
-            kCurrencyWon,
-        };
-        return kLabels[slot];
-    }
-    }
-}
-
-const char* ResolveSymbolOverrideLabel(const ImeKbLayoutSelection& selection,
-                                       OrbisImeLanguage supported_languages,
-                                       const ImeKbKeySpec& key, const char* fallback_label) {
-    if (selection.family != ImeKbLayoutFamily::Symbols || key.action != ImeKbKeyAction::Character ||
-        key.row != 3) {
-        return fallback_label;
-    }
-
-    const bool is_page1 = (selection.page % 2) == 0;
-    const ImeKbCurrencyProfile profile = ResolveCurrencyProfile(supported_languages);
-
-    // Keep one locale-aware currency slot on symbols page 1 and preserve the
-    // rest of the page for PS4 punctuation/quote marks.
-    if (is_page1 && key.col == 5) {
-        return GetCurrencySlotLabel(profile, 0);
-    }
-    return fallback_label;
-}
-
-const char* ResolveShiftOverrideLabel(const ImeKbLayoutSelection& selection,
-                                      const ImeKbKeySpec& key, const char* fallback_label) {
-    if (key.action != ImeKbKeyAction::Shift || !fallback_label || fallback_label[0] == '\0') {
-        return fallback_label;
-    }
-
-    switch (selection.case_state) {
-    case ImeKbCaseState::Upper:
-    case ImeKbCaseState::CapsLock:
-        return "SHIFT";
-    case ImeKbCaseState::Lower:
-    default:
-        return "shift";
-    }
-}
-
 ImeKbKeyGlyph ResolveShiftOverrideGlyph(const ImeKbLayoutSelection& selection,
                                         const ImeKbKeySpec& key, ImeKbKeyGlyph fallback_glyph) {
     if (key.action != ImeKbKeyAction::Shift) {
@@ -411,557 +82,29 @@ ImeKbKeyGlyph ResolveShiftOverrideGlyph(const ImeKbLayoutSelection& selection,
     }
 }
 
-template <std::size_t N>
-constexpr ImeKbLayoutModel MakeLayoutModel(
-    const std::array<ImeKbKeySpec, N>& keys, const u8 rows = static_cast<u8>(kKeyRows),
-    const u8 function_rows = static_cast<u8>(ImeSelectionGridIndex::DefaultFunctionRows)) {
-    return ImeKbLayoutModel{keys.data(), N, static_cast<u8>(kKeyCols), rows, function_rows};
-}
-
-const char* GetEnterLabel(OrbisImeEnterLabel label) {
-    switch (label) {
-    case OrbisImeEnterLabel::Go:
-        return "Go";
-    case OrbisImeEnterLabel::Search:
-        return "Search";
-    case OrbisImeEnterLabel::Send:
-        return "Send";
-    case OrbisImeEnterLabel::Default:
+const char* ResolveLanguageOverrideLabel(const ImeKbLayoutSelection& selection,
+                                         const ImeKbKeySpec& key, const char* fallback_label) {
+    const auto& labels =
+        GetImeKeyboardLanguageProfile(selection.language, selection.variant).GetLabels();
+    switch (key.action) {
+    case ImeKbKeyAction::Space:
+        return labels.space_label;
+    case ImeKbKeyAction::AlternateMode:
+        return selection.family == ImeKbLayoutFamily::Alphabet ? labels.accents_label
+                                                               : labels.letters_label;
+    case ImeKbKeyAction::SymbolsMode:
+        return selection.family == ImeKbLayoutFamily::Symbols ? labels.letters_label
+                                                              : labels.symbols_label;
     default:
-        return "Done";
+        return fallback_label;
     }
 }
 
-constexpr std::array<ImeKbKeySpec, 55> kLatinLowerKeys = {{
-    KEY(0, 0, "1", Character),
-    KEY(0, 1, "2", Character),
-    KEY(0, 2, "3", Character),
-    KEY(0, 3, "4", Character),
-    KEY(0, 4, "5", Character),
-    KEY(0, 5, "6", Character),
-    KEY(0, 6, "7", Character),
-    KEY(0, 7, "8", Character),
-    KEY(0, 8, "9", Character),
-    KEY(0, 9, "0", Character),
-
-    KEY(1, 0, "q", Character),
-    KEY(1, 1, "w", Character),
-    KEY(1, 2, "e", Character),
-    KEY(1, 3, "r", Character),
-    KEY(1, 4, "t", Character),
-    KEY(1, 5, "y", Character),
-    KEY(1, 6, "u", Character),
-    KEY(1, 7, "i", Character),
-    KEY(1, 8, "o", Character),
-    KEY(1, 9, "p", Character),
-
-    KEY(2, 0, "a", Character),
-    KEY(2, 1, "s", Character),
-    KEY(2, 2, "d", Character),
-    KEY(2, 3, "f", Character),
-    KEY(2, 4, "g", Character),
-    KEY(2, 5, "h", Character),
-    KEY(2, 6, "j", Character),
-    KEY(2, 7, "k", Character),
-    KEY(2, 8, "l", Character),
-    KEY(2, 9, "'", Character),
-
-    KEY(3, 0, "z", Character),
-    KEY(3, 1, "x", Character),
-    KEY(3, 2, "c", Character),
-    KEY(3, 3, "v", Character),
-    KEY(3, 4, "b", Character),
-    KEY(3, 5, "n", Character),
-    KEY(3, 6, "m", Character),
-    KEY(3, 7, ",", Character),
-    KEY(3, 8, ".", Character),
-    KEY(3, 9, "?", Character),
-
-    KEYHOTGLYPH(4, 0, "L2", ShiftOutline, Shift),
-    KEYHOT(4, 1, "@#:", kHotkeyL2TriangleRounded, SymbolsMode),
-    KEYHOT(4, 2, "\xC3\xA0", "L3", SpecialsMode),
-    KEYSPANHOT(4, 3, 4, 1, "Space", kHotkeyTriangleRounded, Space),
-    KEY(4, 7, nullptr, None),
-    KEYSPANHOTGLYPH(4, 8, 2, 1, kHotkeySquareRounded, Backspace, Backspace),
-
-    KEYGLYPH(5, 0, ArrowDown, ArrowDown),
-    KEYGLYPH(5, 1, ArrowUp, ArrowUp),
-    KEYHOTGLYPH(5, 2, "L1", ArrowLeft, ArrowLeft),
-    KEYHOTGLYPH(5, 3, "R1", ArrowRight, ArrowRight),
-    KEY(5, 4, kLanguageSwitchLabel, Keyboard),
-    KEY(5, 5, "...", Menu),
-    KEYHOT(5, 6, kControlModeGyroLabel, "R3", Settings),
-    KEY(5, 7, nullptr, None),
-    KEYSPANHOT(5, 8, 2, 1, nullptr, "R2", Done),
-}};
-
-constexpr std::array<ImeKbKeySpec, 55> kLatinUpperKeys = {{
-    KEY(0, 0, "1", Character),
-    KEY(0, 1, "2", Character),
-    KEY(0, 2, "3", Character),
-    KEY(0, 3, "4", Character),
-    KEY(0, 4, "5", Character),
-    KEY(0, 5, "6", Character),
-    KEY(0, 6, "7", Character),
-    KEY(0, 7, "8", Character),
-    KEY(0, 8, "9", Character),
-    KEY(0, 9, "0", Character),
-
-    KEY(1, 0, "Q", Character),
-    KEY(1, 1, "W", Character),
-    KEY(1, 2, "E", Character),
-    KEY(1, 3, "R", Character),
-    KEY(1, 4, "T", Character),
-    KEY(1, 5, "Y", Character),
-    KEY(1, 6, "U", Character),
-    KEY(1, 7, "I", Character),
-    KEY(1, 8, "O", Character),
-    KEY(1, 9, "P", Character),
-
-    KEY(2, 0, "A", Character),
-    KEY(2, 1, "S", Character),
-    KEY(2, 2, "D", Character),
-    KEY(2, 3, "F", Character),
-    KEY(2, 4, "G", Character),
-    KEY(2, 5, "H", Character),
-    KEY(2, 6, "J", Character),
-    KEY(2, 7, "K", Character),
-    KEY(2, 8, "L", Character),
-    KEY(2, 9, "\"", Character),
-
-    KEY(3, 0, "Z", Character),
-    KEY(3, 1, "X", Character),
-    KEY(3, 2, "C", Character),
-    KEY(3, 3, "V", Character),
-    KEY(3, 4, "B", Character),
-    KEY(3, 5, "N", Character),
-    KEY(3, 6, "M", Character),
-    KEY(3, 7, "-", Character),
-    KEY(3, 8, "_", Character),
-    KEY(3, 9, "/", Character),
-
-    KEYHOTGLYPH(4, 0, "L2", ShiftOutline, Shift),
-    KEYHOT(4, 1, "@#:", kHotkeyL2TriangleRounded, SymbolsMode),
-    KEYHOT(4, 2, "\xC3\xA0", "L3", SpecialsMode),
-    KEYSPANHOT(4, 3, 4, 1, "Space", kHotkeyTriangleRounded, Space),
-    KEY(4, 7, nullptr, None),
-    KEYSPANHOTGLYPH(4, 8, 2, 1, kHotkeySquareRounded, Backspace, Backspace),
-
-    KEYGLYPH(5, 0, ArrowDown, ArrowDown),
-    KEYGLYPH(5, 1, ArrowUp, ArrowUp),
-    KEYHOTGLYPH(5, 2, "L1", ArrowLeft, ArrowLeft),
-    KEYHOTGLYPH(5, 3, "R1", ArrowRight, ArrowRight),
-    KEY(5, 4, kLanguageSwitchLabel, Keyboard),
-    KEY(5, 5, "...", Menu),
-    KEYHOT(5, 6, kControlModeGyroLabel, "R3", Settings),
-    KEY(5, 7, nullptr, None),
-    KEYSPANHOT(5, 8, 2, 1, nullptr, "R2", Done),
-}};
-
-constexpr std::array<ImeKbKeySpec, 51> kSymbolsPage1Keys = {{
-    KEY(0, 0, "!", Character),
-    KEY(0, 1, "?", Character),
-    KEY(0, 2, "\"", Character),
-    KEY(0, 3, "'", Character),
-    KEY(0, 4, "#", Character),
-    KEY(0, 5, "%", Character),
-    KEY(0, 6, "(", Character),
-    KEY(0, 7, ")", Character),
-    KEY(0, 8, "()", Character),
-    KEY(0, 9, "/", Character),
-
-    KEY(1, 0, "-", Character),
-    KEY(1, 1, "_", Character),
-    KEY(1, 2, ",", Character),
-    KEY(1, 3, ".", Character),
-    KEY(1, 4, ":", Character),
-    KEY(1, 5, ";", Character),
-    KEY(1, 6, "*", Character),
-    KEY(1, 7, "+", Character),
-    KEY(1, 8, "=", Character),
-    KEY(1, 9, "&", Character),
-
-    KEY(2, 0, "<", Character),
-    KEY(2, 1, ">", Character),
-    KEY(2, 2, "@", Character),
-    KEY(2, 3, "[", Character),
-    KEY(2, 4, "]", Character),
-    KEY(2, 5, "[]", Character),
-    KEY(2, 6, "{", Character),
-    KEY(2, 7, "}", Character),
-    KEY(2, 8, "{}", Character),
-    KEYSPAN(2, 9, 1, 2, ">", PageNext),
-
-    KEY(3, 0, "\\", Character),
-    KEY(3, 1, "|", Character),
-    KEY(3, 2, "^", Character),
-    KEY(3, 3, "`", Character),
-    KEY(3, 4, "$", Character),
-    KEY(3, 5, "\xE2\x82\xAC", Character),
-    KEY(3, 6, "\xC2\xB4", Character),
-    KEY(3, 7, "\xE2\x80\x98", Character),
-    KEY(3, 8, "\xE2\x80\x99", Character),
-
-    KEYHOT(4, 1, "ABC", kHotkeyL2TriangleRounded, SymbolsMode),
-    KEYSPANHOT(4, 3, 4, 1, "Space", kHotkeyTriangleRounded, Space),
-    KEYSPANHOTGLYPH(4, 8, 2, 1, kHotkeySquareRounded, Backspace, Backspace),
-
-    KEYGLYPH(5, 0, ArrowDown, ArrowDown),
-    KEYGLYPH(5, 1, ArrowUp, ArrowUp),
-    KEYHOTGLYPH(5, 2, "L1", ArrowLeft, ArrowLeft),
-    KEYHOTGLYPH(5, 3, "R1", ArrowRight, ArrowRight),
-    KEY(5, 4, kLanguageSwitchLabel, Keyboard),
-    KEY(5, 5, "...", Menu),
-    KEYHOT(5, 6, kControlModeGyroLabel, "R3", Settings),
-    KEY(5, 7, nullptr, None),
-    KEYSPANHOT(5, 8, 2, 1, nullptr, "R2", Done),
-}};
-
-constexpr std::array<ImeKbKeySpec, 51> kSymbolsPage2Keys = {{
-    KEY(0, 0, "\xE2\x80\x9A", Character),
-    KEY(0, 1, "\xE2\x80\x9C", Character),
-    KEY(0, 2, "\xE2\x80\x9D", Character),
-    KEY(0, 3, "\xE2\x80\x9E", Character),
-    KEY(0, 4, "~", Character),
-    KEY(0, 5, "\xC2\xA1", Character),
-    KEY(0, 6, "\xC2\xA1!", Character),
-    KEY(0, 7, "\xC2\xBF", Character),
-    KEY(0, 8, "\xC2\xBF?", Character),
-    KEY(0, 9, "\xE2\x80\xB9", Character),
-
-    KEY(1, 0, "\xE2\x80\xBA", Character),
-    KEY(1, 1, "\xC2\xAB", Character),
-    KEY(1, 2, "\xC2\xBB", Character),
-    KEY(1, 3, "\xC2\xB0", Character),
-    KEY(1, 4, "\xC2\xAA", Character),
-    KEY(1, 5, "\xC2\xBA", Character),
-    KEY(1, 6, "\xC3\x97", Character),
-    KEY(1, 7, "\xC3\xB7", Character),
-    KEY(1, 8, "\xC2\xA4", Character),
-    KEY(1, 9, "\xC2\xA2", Character),
-
-    KEY(2, 0, "\xC2\xA5", Character),
-    KEY(2, 1, "\xC2\xA3", Character),
-    KEY(2, 2, "\xE2\x82\xA9", Character),
-    KEY(2, 3, "\xC2\xA7", Character),
-    KEY(2, 4, "\xC2\xA6", Character),
-    KEY(2, 5, "\xC2\xB5", Character),
-    KEY(2, 6, "\xC2\xAC", Character),
-    KEY(2, 7, "\xC2\xB9", Character),
-    KEY(2, 8, "\xC2\xB2", Character),
-    KEYSPAN(2, 9, 1, 2, "<", PagePrev),
-
-    KEY(3, 0, "\xC2\xB3", Character),
-    KEY(3, 1, "\xC2\xBC", Character),
-    KEY(3, 2, "\xC2\xBD", Character),
-    KEY(3, 3, "\xC2\xBE", Character),
-    KEY(3, 4, "\xE2\x84\x96", Character),
-    KEY(3, 5, "\xC2\xB7", Character),
-    KEY(3, 6, nullptr, None),
-    KEY(3, 7, nullptr, None),
-    KEY(3, 8, nullptr, None),
-
-    KEYHOT(4, 1, "ABC", kHotkeyL2TriangleRounded, SymbolsMode),
-    KEYSPANHOT(4, 3, 4, 1, "Space", kHotkeyTriangleRounded, Space),
-    KEYSPANHOTGLYPH(4, 8, 2, 1, kHotkeySquareRounded, Backspace, Backspace),
-
-    KEYGLYPH(5, 0, ArrowDown, ArrowDown),
-    KEYGLYPH(5, 1, ArrowUp, ArrowUp),
-    KEYHOTGLYPH(5, 2, "L1", ArrowLeft, ArrowLeft),
-    KEYHOTGLYPH(5, 3, "R1", ArrowRight, ArrowRight),
-    KEY(5, 4, kLanguageSwitchLabel, Keyboard),
-    KEY(5, 5, "...", Menu),
-    KEYHOT(5, 6, kControlModeGyroLabel, "R3", Settings),
-    KEY(5, 7, nullptr, None),
-    KEYSPANHOT(5, 8, 2, 1, nullptr, "R2", Done),
-}};
-
-constexpr std::array<ImeKbKeySpec, 65> kSpecialsPage1Keys = {{
-    KEY(0, 0, "à", Character),
-    KEY(0, 1, "á", Character),
-    KEY(0, 2, "â", Character),
-    KEY(0, 3, "ã", Character),
-    KEY(0, 4, "ä", Character),
-    KEY(0, 5, "å", Character),
-    KEY(0, 6, "ą", Character),
-    KEY(0, 7, "æ", Character),
-    KEY(0, 8, "ç", Character),
-    KEY(0, 9, "ć", Character),
-
-    KEY(1, 0, "è", Character),
-    KEY(1, 1, "é", Character),
-    KEY(1, 2, "ê", Character),
-    KEY(1, 3, "ë", Character),
-    KEY(1, 4, "ę", Character),
-    KEY(1, 5, "ğ", Character),
-    KEY(1, 6, "ì", Character),
-    KEY(1, 7, "í", Character),
-    KEY(1, 8, "î", Character),
-    KEY(1, 9, "ï", Character),
-
-    KEY(2, 0, "ı", Character),
-    KEY(2, 1, "ł", Character),
-    KEY(2, 2, "ñ", Character),
-    KEY(2, 3, "ń", Character),
-    KEY(2, 4, "ò", Character),
-    KEY(2, 5, "ó", Character),
-    KEY(2, 6, "ô", Character),
-    KEY(2, 7, "õ", Character),
-    KEY(2, 8, "ö", Character),
-    KEY(2, 9, "ø", Character),
-
-    KEY(3, 0, "œ", Character),
-    KEY(3, 1, "ś", Character),
-    KEY(3, 2, "ş", Character),
-    KEY(3, 3, "š", Character),
-    KEY(3, 4, "ß", Character),
-    KEY(3, 5, "ù", Character),
-    KEY(3, 6, "ú", Character),
-    KEY(3, 7, "û", Character),
-    KEY(3, 8, "ü", Character),
-    KEY(3, 9, "ý", Character),
-
-    KEY(4, 0, "ÿ", Character),
-    KEY(4, 1, "ź", Character),
-    KEY(4, 2, "ż", Character),
-    KEY(4, 3, "ž", Character),
-    KEY(4, 4, "ð", Character),
-    KEY(4, 5, "þ", Character),
-    KEY(4, 6, nullptr, None),
-    KEY(4, 7, nullptr, None),
-    KEY(4, 8, nullptr, None),
-    KEY(4, 9, nullptr, None),
-
-    KEYHOTGLYPH(5, 0, "L2", ShiftOutline, Shift),
-    KEYHOT(5, 1, "@#:", kHotkeyL2TriangleRounded, SymbolsMode),
-    KEYHOT(5, 2, "ABC", "L3", SpecialsMode),
-    KEYSPANHOT(5, 3, 4, 1, "Space", kHotkeyTriangleRounded, Space),
-    KEY(5, 7, nullptr, None),
-    KEYSPANHOTGLYPH(5, 8, 2, 1, kHotkeySquareRounded, Backspace, Backspace),
-
-    KEYGLYPH(6, 0, ArrowDown, ArrowDown),
-    KEYGLYPH(6, 1, ArrowUp, ArrowUp),
-    KEYHOTGLYPH(6, 2, "L1", ArrowLeft, ArrowLeft),
-    KEYHOTGLYPH(6, 3, "R1", ArrowRight, ArrowRight),
-    KEY(6, 4, kLanguageSwitchLabel, Keyboard),
-    KEY(6, 5, "...", Menu),
-    KEYHOT(6, 6, kControlModeGyroLabel, "R3", Settings),
-    KEY(6, 7, nullptr, None),
-    KEYSPANHOT(6, 8, 2, 1, nullptr, "R2", Done),
-}};
-
-constexpr std::array<ImeKbKeySpec, 65> kSpecialsPage1UpperKeys = {{
-    KEY(0, 0, "À", Character),
-    KEY(0, 1, "Á", Character),
-    KEY(0, 2, "Â", Character),
-    KEY(0, 3, "Ã", Character),
-    KEY(0, 4, "Ä", Character),
-    KEY(0, 5, "Å", Character),
-    KEY(0, 6, "Ą", Character),
-    KEY(0, 7, "Æ", Character),
-    KEY(0, 8, "Ç", Character),
-    KEY(0, 9, "Ć", Character),
-
-    KEY(1, 0, "È", Character),
-    KEY(1, 1, "É", Character),
-    KEY(1, 2, "Ê", Character),
-    KEY(1, 3, "Ë", Character),
-    KEY(1, 4, "Ę", Character),
-    KEY(1, 5, "Ğ", Character),
-    KEY(1, 6, "Ì", Character),
-    KEY(1, 7, "Í", Character),
-    KEY(1, 8, "Î", Character),
-    KEY(1, 9, "Ï", Character),
-
-    KEY(2, 0, "İ", Character),
-    KEY(2, 1, "Ł", Character),
-    KEY(2, 2, "Ñ", Character),
-    KEY(2, 3, "Ń", Character),
-    KEY(2, 4, "Ò", Character),
-    KEY(2, 5, "Ó", Character),
-    KEY(2, 6, "Ô", Character),
-    KEY(2, 7, "Õ", Character),
-    KEY(2, 8, "Ö", Character),
-    KEY(2, 9, "Ø", Character),
-
-    KEY(3, 0, "Œ", Character),
-    KEY(3, 1, "Ś", Character),
-    KEY(3, 2, "Ş", Character),
-    KEY(3, 3, "Š", Character),
-    KEY(3, 4, "ß", Character),
-    KEY(3, 5, "Ù", Character),
-    KEY(3, 6, "Ú", Character),
-    KEY(3, 7, "Û", Character),
-    KEY(3, 8, "Ü", Character),
-    KEY(3, 9, "Ý", Character),
-
-    KEY(4, 0, "Ÿ", Character),
-    KEY(4, 1, "Ź", Character),
-    KEY(4, 2, "Ż", Character),
-    KEY(4, 3, "Ž", Character),
-    KEY(4, 4, "Ð", Character),
-    KEY(4, 5, "Þ", Character),
-    KEY(4, 6, nullptr, None),
-    KEY(4, 7, nullptr, None),
-    KEY(4, 8, nullptr, None),
-    KEY(4, 9, nullptr, None),
-
-    KEYHOTGLYPH(5, 0, "L2", ShiftOutline, Shift),
-    KEYHOT(5, 1, "@#:", kHotkeyL2TriangleRounded, SymbolsMode),
-    KEYHOT(5, 2, "ABC", "L3", SpecialsMode),
-    KEYSPANHOT(5, 3, 4, 1, "Space", kHotkeyTriangleRounded, Space),
-    KEY(5, 7, nullptr, None),
-    KEYSPANHOTGLYPH(5, 8, 2, 1, kHotkeySquareRounded, Backspace, Backspace),
-
-    KEYGLYPH(6, 0, ArrowDown, ArrowDown),
-    KEYGLYPH(6, 1, ArrowUp, ArrowUp),
-    KEYHOTGLYPH(6, 2, "L1", ArrowLeft, ArrowLeft),
-    KEYHOTGLYPH(6, 3, "R1", ArrowRight, ArrowRight),
-    KEY(6, 4, kLanguageSwitchLabel, Keyboard),
-    KEY(6, 5, "...", Menu),
-    KEYHOT(6, 6, kControlModeGyroLabel, "R3", Settings),
-    KEY(6, 7, nullptr, None),
-    KEYSPANHOT(6, 8, 2, 1, nullptr, "R2", Done),
-}};
-
-constexpr std::array<ImeKbKeySpec, 55> kSpecialsPage2Keys = {{
-    KEY(0, 0, "ÿ", Character),
-    KEY(0, 1, "ź", Character),
-    KEY(0, 2, "ż", Character),
-    KEY(0, 3, "ž", Character),
-    KEY(0, 4, "ð", Character),
-    KEY(0, 5, "þ", Character),
-    KEY(0, 6, nullptr, None),
-    KEY(0, 7, nullptr, None),
-    KEY(0, 8, nullptr, None),
-    KEY(0, 9, nullptr, None),
-
-    KEY(1, 0, nullptr, None),
-    KEY(1, 1, nullptr, None),
-    KEY(1, 2, nullptr, None),
-    KEY(1, 3, nullptr, None),
-    KEY(1, 4, nullptr, None),
-    KEY(1, 5, nullptr, None),
-    KEY(1, 6, nullptr, None),
-    KEY(1, 7, nullptr, None),
-    KEY(1, 8, nullptr, None),
-    KEY(1, 9, nullptr, None),
-
-    KEY(2, 0, nullptr, None),
-    KEY(2, 1, nullptr, None),
-    KEY(2, 2, nullptr, None),
-    KEY(2, 3, nullptr, None),
-    KEY(2, 4, nullptr, None),
-    KEY(2, 5, nullptr, None),
-    KEY(2, 6, nullptr, None),
-    KEY(2, 7, nullptr, None),
-    KEY(2, 8, nullptr, None),
-    KEY(2, 9, nullptr, None),
-
-    KEY(3, 0, nullptr, None),
-    KEY(3, 1, nullptr, None),
-    KEY(3, 2, nullptr, None),
-    KEY(3, 3, nullptr, None),
-    KEY(3, 4, nullptr, None),
-    KEY(3, 5, nullptr, None),
-    KEY(3, 6, nullptr, None),
-    KEY(3, 7, nullptr, None),
-    KEY(3, 8, nullptr, None),
-    KEY(3, 9, nullptr, None),
-
-    KEYHOTGLYPH(5, 0, "L2", ShiftOutline, Shift),
-    KEYHOT(5, 1, "@#:", kHotkeyL2TriangleRounded, SymbolsMode),
-    KEYHOT(5, 2, "ABC", "L3", SpecialsMode),
-    KEYSPANHOT(5, 3, 4, 1, "Space", kHotkeyTriangleRounded, Space),
-    KEY(5, 7, nullptr, None),
-    KEYSPANHOTGLYPH(5, 8, 2, 1, kHotkeySquareRounded, Backspace, Backspace),
-
-    KEYGLYPH(6, 0, ArrowDown, ArrowDown),
-    KEYGLYPH(6, 1, ArrowUp, ArrowUp),
-    KEYHOTGLYPH(6, 2, "L1", ArrowLeft, ArrowLeft),
-    KEYHOTGLYPH(6, 3, "R1", ArrowRight, ArrowRight),
-    KEY(6, 4, kLanguageSwitchLabel, Keyboard),
-    KEY(6, 5, "...", Menu),
-    KEYHOT(6, 6, kControlModeGyroLabel, "R3", Settings),
-    KEY(6, 7, nullptr, None),
-    KEYSPANHOT(6, 8, 2, 1, nullptr, "R2", Done),
-}};
-
-constexpr std::array<ImeKbKeySpec, 55> kSpecialsPage2UpperKeys = {{
-    KEY(0, 0, "Ÿ", Character),
-    KEY(0, 1, "Ź", Character),
-    KEY(0, 2, "Ż", Character),
-    KEY(0, 3, "Ž", Character),
-    KEY(0, 4, "Ð", Character),
-    KEY(0, 5, "Þ", Character),
-    KEY(0, 6, nullptr, None),
-    KEY(0, 7, nullptr, None),
-    KEY(0, 8, nullptr, None),
-    KEY(0, 9, nullptr, None),
-
-    KEY(1, 0, nullptr, None),
-    KEY(1, 1, nullptr, None),
-    KEY(1, 2, nullptr, None),
-    KEY(1, 3, nullptr, None),
-    KEY(1, 4, nullptr, None),
-    KEY(1, 5, nullptr, None),
-    KEY(1, 6, nullptr, None),
-    KEY(1, 7, nullptr, None),
-    KEY(1, 8, nullptr, None),
-    KEY(1, 9, nullptr, None),
-
-    KEY(2, 0, nullptr, None),
-    KEY(2, 1, nullptr, None),
-    KEY(2, 2, nullptr, None),
-    KEY(2, 3, nullptr, None),
-    KEY(2, 4, nullptr, None),
-    KEY(2, 5, nullptr, None),
-    KEY(2, 6, nullptr, None),
-    KEY(2, 7, nullptr, None),
-    KEY(2, 8, nullptr, None),
-    KEY(2, 9, nullptr, None),
-
-    KEY(3, 0, nullptr, None),
-    KEY(3, 1, nullptr, None),
-    KEY(3, 2, nullptr, None),
-    KEY(3, 3, nullptr, None),
-    KEY(3, 4, nullptr, None),
-    KEY(3, 5, nullptr, None),
-    KEY(3, 6, nullptr, None),
-    KEY(3, 7, nullptr, None),
-    KEY(3, 8, nullptr, None),
-    KEY(3, 9, nullptr, None),
-
-    KEYHOTGLYPH(5, 0, "L2", ShiftOutline, Shift),
-    KEYHOT(5, 1, "@#:", kHotkeyL2TriangleRounded, SymbolsMode),
-    KEYHOT(5, 2, "ABC", "L3", SpecialsMode),
-    KEYSPANHOT(5, 3, 4, 1, "Space", kHotkeyTriangleRounded, Space),
-    KEY(5, 7, nullptr, None),
-    KEYSPANHOTGLYPH(5, 8, 2, 1, kHotkeySquareRounded, Backspace, Backspace),
-
-    KEYGLYPH(6, 0, ArrowDown, ArrowDown),
-    KEYGLYPH(6, 1, ArrowUp, ArrowUp),
-    KEYHOTGLYPH(6, 2, "L1", ArrowLeft, ArrowLeft),
-    KEYHOTGLYPH(6, 3, "R1", ArrowRight, ArrowRight),
-    KEY(6, 4, kLanguageSwitchLabel, Keyboard),
-    KEY(6, 5, "...", Menu),
-    KEYHOT(6, 6, kControlModeGyroLabel, "R3", Settings),
-    KEY(6, 7, nullptr, None),
-    KEYSPANHOT(6, 8, 2, 1, nullptr, "R2", Done),
-}};
-
-constexpr ImeKbLayoutModel kLatinLowerModel = MakeLayoutModel(kLatinLowerKeys);
-constexpr ImeKbLayoutModel kLatinUpperModel = MakeLayoutModel(kLatinUpperKeys);
-constexpr ImeKbLayoutModel kSymbolsPage1Model = MakeLayoutModel(kSymbolsPage1Keys);
-constexpr ImeKbLayoutModel kSymbolsPage2Model = MakeLayoutModel(kSymbolsPage2Keys);
-constexpr ImeKbLayoutModel kSpecialsPage1Model =
-    MakeLayoutModel(kSpecialsPage1Keys, static_cast<u8>(kSpecialsKeyRows));
-constexpr ImeKbLayoutModel kSpecialsPage2Model =
-    MakeLayoutModel(kSpecialsPage2Keys, static_cast<u8>(kSpecialsKeyRows));
-constexpr ImeKbLayoutModel kSpecialsPage1UpperModel =
-    MakeLayoutModel(kSpecialsPage1UpperKeys, static_cast<u8>(kSpecialsKeyRows));
-constexpr ImeKbLayoutModel kSpecialsPage2UpperModel =
-    MakeLayoutModel(kSpecialsPage2UpperKeys, static_cast<u8>(kSpecialsKeyRows));
+const char* GetEnterLabel(OrbisImeEnterLabel label, const ImeKbLanguageProfile& profile) {
+    const auto& labels = profile.GetLabels().enter_labels;
+    const auto index = static_cast<std::size_t>(label);
+    return labels[index < labels.size() ? index : 0];
+}
 
 constexpr std::array<ImeTopPanelElementSpec, 2> kTopPanelDefaultElements = {{
     ImeTopPanelElementSpec{ImeTopPanelElementId::Prediction, 0, 9},
@@ -976,100 +119,13 @@ constexpr ImeTopPanelLayoutConfig kTopPanelDefaultLayout{
     static_cast<u8>(ImeSelectionGridIndex::DefaultTopPanelRows),
 };
 
-const ImeKbLayoutModel& GetDefaultLayoutModel() {
-    return kLatinLowerModel;
-}
-
-const ImeTopPanelLayoutConfig& GetDefaultTopPanelLayoutConfig() {
-    return kTopPanelDefaultLayout;
-}
-
-#undef KEY
-#undef KEYHOT
-#undef KEYSPAN
-#undef KEYSPANHOT
-#undef KEYGLYPH
-#undef KEYHOTGLYPH
-#undef KEYSPANGLYPH
-#undef KEYSPANHOTGLYPH
+constexpr std::array<ImeTopPanelElementSpec, 1> kTopPanelNumericElements = {{
+    ImeTopPanelElementSpec{ImeTopPanelElementId::Close, 2, 1},
+}};
+constexpr ImeTopPanelLayoutConfig kTopPanelNumericLayout{kTopPanelNumericElements.data(),
+                                                         kTopPanelNumericElements.size(), 3, 0, 1};
 
 } // namespace
-
-namespace {
-
-void AddImeKeyLabelGlyphs(ImFontGlyphRangesBuilder& builder, const char* label) {
-    if (!label || label[0] == '\0') {
-        return;
-    }
-    builder.AddText(label);
-}
-
-void AddImeLayoutGlyphs(ImFontGlyphRangesBuilder& builder, const ImeKbLayoutModel& model,
-                        const ImeKbLayoutSelection& selection,
-                        const OrbisImeLanguage supported_languages) {
-    if (!model.keys || model.key_count == 0) {
-        return;
-    }
-
-    for (std::size_t i = 0; i < model.key_count; ++i) {
-        const ImeKbKeySpec& key = model.keys[i];
-        const bool is_done = key.action == ImeKbKeyAction::Done;
-        const char* label = key.label;
-        if (!is_done) {
-            label = ResolveSymbolOverrideLabel(selection, supported_languages, key, label);
-            label = ResolveShiftOverrideLabel(selection, key, label);
-        }
-        AddImeKeyLabelGlyphs(builder, label);
-        AddImeKeyLabelGlyphs(builder, key.hotkey_label);
-    }
-}
-
-} // namespace
-
-void AddImeKeyboardGlyphsToFontRanges(ImFontGlyphRangesBuilder& builder) {
-    // Resolve labels via real layout selection paths so accent/symbol overrides stay complete.
-    constexpr std::array<OrbisImeLanguage, 5> kLanguageMasks = {
-        static_cast<OrbisImeLanguage>(0), OrbisImeLanguage::ENGLISH_US,
-        OrbisImeLanguage::ENGLISH_GB,     OrbisImeLanguage::JAPANESE,
-        OrbisImeLanguage::KOREAN,
-    };
-    constexpr std::array<ImeKbLayoutFamily, 3> kFamilies = {
-        ImeKbLayoutFamily::Latin,
-        ImeKbLayoutFamily::Symbols,
-        ImeKbLayoutFamily::Specials,
-    };
-    constexpr std::array<ImeKbCaseState, 3> kCaseStates = {
-        ImeKbCaseState::Lower,
-        ImeKbCaseState::Upper,
-        ImeKbCaseState::CapsLock,
-    };
-
-    for (const OrbisImeLanguage language_mask : kLanguageMasks) {
-        for (const ImeKbLayoutFamily family : kFamilies) {
-            for (const ImeKbCaseState case_state : kCaseStates) {
-                for (u8 page = 0; page < 2; ++page) {
-                    const ImeKbLayoutSelection selection{
-                        .family = family,
-                        .case_state = case_state,
-                        .page = page,
-                    };
-                    const ImeKbLayoutModel& model = GetImeKeyboardLayout(selection);
-                    AddImeLayoutGlyphs(builder, model, selection, language_mask);
-                }
-            }
-        }
-    }
-
-    // Done key label is injected dynamically from game params.
-    AddImeKeyLabelGlyphs(builder, GetEnterLabel(OrbisImeEnterLabel::Default));
-    AddImeKeyLabelGlyphs(builder, GetEnterLabel(OrbisImeEnterLabel::Go));
-    AddImeKeyLabelGlyphs(builder, GetEnterLabel(OrbisImeEnterLabel::Search));
-    AddImeKeyLabelGlyphs(builder, GetEnterLabel(OrbisImeEnterLabel::Send));
-    AddImeKeyLabelGlyphs(builder, kArrowLabelUp);
-    AddImeKeyLabelGlyphs(builder, kArrowLabelRight);
-    AddImeKeyLabelGlyphs(builder, kArrowLabelDown);
-    AddImeKeyLabelGlyphs(builder, kArrowLabelLeft);
-}
 
 ImeViewportMetrics ComputeImeViewportMetrics(bool use_over2k) {
     ImeViewportMetrics metrics{};
@@ -1116,35 +172,80 @@ ImeViewportMetrics ComputeImeViewportMetrics(bool use_over2k) {
     return metrics;
 }
 
+ImVec2 ReprojectImePanelPosition(const ImVec2& position, const ImeViewportMetrics& previous,
+                                 const ImeViewportMetrics& current) {
+    if (previous.size.x <= 0.0f || previous.size.y <= 0.0f ||
+        (previous.size.x == current.size.x && previous.size.y == current.size.y &&
+         previous.offset.x == current.offset.x && previous.offset.y == current.offset.y)) {
+        return position;
+    }
+    return {current.offset.x + (position.x - previous.offset.x) * current.size.x / previous.size.x,
+            current.offset.y + (position.y - previous.offset.y) * current.size.y / previous.size.y};
+}
+
+float ComputeImeRawPanelHeight(float requested_height, bool numeric, bool multiline,
+                               bool direct_input, bool hide_keyboard) {
+    if (!direct_input) {
+        return requested_height;
+    }
+    const float base_height =
+        (numeric ? kRawNumericPanelBaseH : kRawPanelBaseH) - (hide_keyboard ? kKeysH : 0.0f);
+    const float input_height = multiline ? kInputHMulti : kInputHSingle;
+    return requested_height * (1.0f + input_height / base_height);
+}
+
 ImePanelMetrics ComputeImePanelMetrics(const ImePanelMetricsConfig& config) {
     ImePanelMetrics metrics{};
     metrics.panel_w = config.panel_w;
     metrics.panel_h = config.panel_h;
-    metrics.padding_x = metrics.panel_w * (kPadX / kPanelBaseW);
-    metrics.padding_bottom =
-        metrics.panel_h * (config.multiline ? (kPadBottomMulti / kPanelBaseHMulti)
-                                            : (kPadBottomSingle / kPanelBaseHSingle));
+    const bool raw_panel = config.raw_panel;
+    const float raw_base_h = config.numeric ? kRawNumericPanelBaseH : kRawPanelBaseH;
+    const float input_base_h = config.multiline ? kInputHMulti : kInputHSingle;
+    const float panel_base_h = raw_panel
+                                   ? raw_base_h + (config.show_input ? input_base_h : 0.0f)
+                                   : (config.multiline ? kPanelBaseHMulti : kPanelBaseHSingle);
+    const float panel_base_w = config.numeric ? kNumericPanelBaseW : kPanelBaseW;
+    metrics.padding_x = metrics.panel_w * (kPadX / panel_base_w);
+    metrics.padding_bottom = metrics.panel_h * kPadBottom / panel_base_h;
 
-    const float panel_scale = metrics.panel_w / kPanelBaseW;
+    const float panel_scale = metrics.panel_w / panel_base_w;
     metrics.label_h = config.show_title ? (kLabelH * panel_scale) : metrics.padding_bottom;
-    metrics.input_h = metrics.panel_h * (config.multiline ? (kInputHMulti / kPanelBaseHMulti)
-                                                          : (kInputHSingle / kPanelBaseHSingle));
-    metrics.predict_h = metrics.panel_h * (config.multiline ? (kPredictH / kPanelBaseHMulti)
-                                                            : (kPredictH / kPanelBaseHSingle));
-    metrics.close_w = metrics.panel_w * (kCloseW / kPanelBaseW);
-    metrics.keys_h = metrics.panel_h * (config.multiline ? (kKeysH / kPanelBaseHMulti)
-                                                         : (kKeysH / kPanelBaseHSingle));
-    metrics.key_gap = metrics.panel_w * (kKeyGap / kPanelBaseW);
+    if (raw_panel) {
+        metrics.label_h =
+            metrics.panel_h * (raw_base_h - kPredictH - kKeysH - kPadBottom) / panel_base_h;
+    }
+    const float input_h = metrics.panel_h * input_base_h / panel_base_h;
+    metrics.input_h = config.show_input ? input_h : 0.0f;
+    metrics.predict_h = metrics.panel_h * kPredictH / panel_base_h;
+    metrics.keys_h = metrics.panel_h * kKeysH / panel_base_h;
+    metrics.key_gap = metrics.panel_w * (kKeyGap / panel_base_w);
     metrics.corner_radius = metrics.panel_w * kCornerRatio;
+
+    if (config.hide_keyboard) {
+        metrics.keys_h = 0.0f;
+        metrics.predict_h = std::min(metrics.panel_h, kPredictH * panel_scale);
+        metrics.input_h = config.show_input
+                              ? std::min(input_base_h * panel_scale,
+                                         std::max(0.0f, metrics.panel_h - metrics.predict_h))
+                              : 0.0f;
+        const float available =
+            std::max(0.0f, metrics.panel_h - metrics.predict_h - metrics.input_h);
+        metrics.label_h = std::min((raw_panel ? raw_base_h - kPredictH - kKeysH - kPadBottom
+                                    : config.show_title ? kLabelH
+                                                        : 0.0f) *
+                                       panel_scale,
+                                   available);
+        metrics.padding_bottom = available - metrics.label_h;
+    }
+
+    const float keyboard_gap =
+        config.hide_keyboard ? 0.0f : std::min(metrics.key_gap, metrics.predict_h);
+    metrics.predict_h -= keyboard_gap;
 
     const float base_font_size = config.base_font_size > 0.0f ? config.base_font_size : 1.0f;
     metrics.label_font_scale = (metrics.label_h * 0.85f) / base_font_size;
-    metrics.input_font_scale =
-        (metrics.input_h * (config.multiline
-                                ? (kMultiLineTextFill / static_cast<float>(kMultiLineVisibleLines))
-                                : kSingleLineTextFill)) /
-        base_font_size;
-    metrics.key_font_scale = (metrics.panel_h * kKeyFontRatio) / base_font_size;
+    metrics.input_font_scale = (kInputFontSize * panel_scale) / base_font_size;
+    metrics.key_font_scale = (kPanelBaseHSingle * kKeyFontRatio * panel_scale) / base_font_size;
 
     metrics.input_pos_local = {metrics.padding_x, metrics.label_h};
     metrics.input_size = {metrics.panel_w - metrics.padding_x * 2.0f, metrics.input_h};
@@ -1153,102 +254,57 @@ ImePanelMetrics ComputeImePanelMetrics(const ImePanelMetricsConfig& config) {
 
     const float remaining_gap =
         metrics.panel_h - (metrics.label_h + metrics.input_h + metrics.predict_h + metrics.keys_h +
-                           metrics.padding_bottom);
+                           metrics.padding_bottom + keyboard_gap);
     metrics.predict_gap = std::max(0.0f, remaining_gap * 0.5f);
 
     metrics.predict_pos = {config.window_pos.x, config.window_pos.y + metrics.label_h +
                                                     metrics.input_h + metrics.predict_gap};
-    metrics.predict_size = {metrics.panel_w * (kPredictW / kPanelBaseW), metrics.predict_h};
+    metrics.close_w = metrics.predict_h;
+    metrics.predict_size = {metrics.panel_w - metrics.close_w, metrics.predict_h};
     metrics.close_pos = {config.window_pos.x + metrics.panel_w - metrics.close_w,
                          metrics.predict_pos.y};
     metrics.close_size = {metrics.close_w, metrics.predict_h};
 
     metrics.kb_pos = {config.window_pos.x + metrics.padding_x,
-                      metrics.predict_pos.y + metrics.predict_h + metrics.predict_gap};
+                      metrics.predict_pos.y + metrics.predict_h + metrics.predict_gap +
+                          keyboard_gap};
     metrics.kb_size = {metrics.panel_w - metrics.padding_x * 2.0f, metrics.keys_h};
 
     metrics.key_h =
         (metrics.kb_size.y - metrics.key_gap * static_cast<float>(kKeyRows - 1)) / kKeyRows;
-    if (metrics.key_h < 8.0f) {
+    if (config.hide_keyboard) {
+        metrics.key_h = 0.0f;
+    } else if (metrics.key_h < 8.0f) {
         metrics.key_h = 8.0f;
     }
 
+    if (config.accessibility && !config.hide_keyboard) {
+        const float scale = std::min(config.panel_w / 1920.0f, config.panel_h / 1080.0f);
+        const float keyboard_width = (config.numeric ? 510.0f : 1161.0f) * scale;
+        metrics.key_gap = 9.0f * scale;
+        metrics.key_h = 76.0f * scale;
+        metrics.keys_h = 496.0f * scale;
+        metrics.kb_size = {keyboard_width, metrics.keys_h};
+        metrics.kb_pos = {config.window_pos.x + (config.panel_w - keyboard_width) * 0.5f,
+                          config.window_pos.y + config.panel_h - 80.0f * scale - metrics.keys_h};
+        metrics.key_font_scale = 32.0f * scale / base_font_size;
+        metrics.corner_radius = 4.0f * scale;
+    }
     return metrics;
 }
 
-ImeKbLayoutId ResolveImeKeyboardLayoutId(const ImeKbLayoutSelection& selection) {
-    switch (selection.family) {
-    case ImeKbLayoutFamily::Latin:
-        switch (selection.case_state) {
-        case ImeKbCaseState::Upper:
-            return ImeKbLayoutId::LatinUpper;
-        case ImeKbCaseState::CapsLock:
-            return ImeKbLayoutId::LatinCapsLock;
-        case ImeKbCaseState::Lower:
-        default:
-            return ImeKbLayoutId::LatinLower;
-        }
-    case ImeKbLayoutFamily::Symbols:
-        return (selection.page % 2 == 0) ? ImeKbLayoutId::SymbolsPage1
-                                         : ImeKbLayoutId::SymbolsPage2;
-    case ImeKbLayoutFamily::Specials:
-        return (selection.page % 2 == 0) ? ImeKbLayoutId::SpecialsPage1
-                                         : ImeKbLayoutId::SpecialsPage2;
-    default:
-        return ImeKbLayoutId::LatinLower;
-    }
-}
-
-const ImeKbLayoutModel& GetImeKeyboardLayout(ImeKbLayoutId id) {
-    switch (id) {
-    case ImeKbLayoutId::LatinLower:
-        return kLatinLowerModel;
-    case ImeKbLayoutId::LatinUpper:
-        return kLatinUpperModel;
-    case ImeKbLayoutId::LatinCapsLock:
-        return kLatinUpperModel;
-    case ImeKbLayoutId::SymbolsPage1:
-        return kSymbolsPage1Model;
-    case ImeKbLayoutId::SymbolsPage2:
-        return kSymbolsPage2Model;
-    case ImeKbLayoutId::SpecialsPage1:
-        return kSpecialsPage1Model;
-    case ImeKbLayoutId::SpecialsPage2:
-        return kSpecialsPage2Model;
-    default:
-        return GetDefaultLayoutModel();
-    }
-}
-
-const ImeKbLayoutModel& GetImeKeyboardLayout(const ImeKbLayoutSelection& selection) {
-    if (selection.family == ImeKbLayoutFamily::Specials &&
-        selection.case_state != ImeKbCaseState::Lower) {
-        const bool page1 = (selection.page % 2) == 0;
-        return page1 ? kSpecialsPage1UpperModel : kSpecialsPage2UpperModel;
-    }
-    return GetImeKeyboardLayout(ResolveImeKeyboardLayoutId(selection));
-}
-
-const ImeTopPanelLayoutConfig& GetImeTopPanelLayoutConfig() {
-    return GetDefaultTopPanelLayoutConfig();
-}
-
-const ImeTopPanelLayoutConfig& GetImeTopPanelLayoutConfig(ImeKbLayoutId id) {
-    switch (id) {
-    case ImeKbLayoutId::LatinLower:
-    case ImeKbLayoutId::LatinUpper:
-    case ImeKbLayoutId::LatinCapsLock:
-    case ImeKbLayoutId::SymbolsPage1:
-    case ImeKbLayoutId::SymbolsPage2:
-    case ImeKbLayoutId::SpecialsPage1:
-    case ImeKbLayoutId::SpecialsPage2:
-    default:
-        return GetDefaultTopPanelLayoutConfig();
-    }
-}
-
 const ImeTopPanelLayoutConfig& GetImeTopPanelLayoutConfig(const ImeKbLayoutSelection& selection) {
-    return GetImeTopPanelLayoutConfig(ResolveImeKeyboardLayoutId(selection));
+    return selection.family == ImeKbLayoutFamily::Numeric ? kTopPanelNumericLayout
+                                                          : kTopPanelDefaultLayout;
+}
+
+const ImeTopPanelNavigation& GetImeTopPanelNavigation(const ImeKbLayoutSelection& selection) {
+    if (selection.family == ImeKbLayoutFamily::Numeric) {
+        static const ImeTopPanelNavigation navigation(kTopPanelNumericLayout);
+        return navigation;
+    }
+    static const ImeTopPanelNavigation navigation(kTopPanelDefaultLayout);
+    return navigation;
 }
 
 ImU32 ImeColorToImU32(const OrbisImeColor& color) {
@@ -1299,17 +355,56 @@ void ApplyImeStyleToKeyboardDrawParams(const ImeStyleConfig& style, ImeKbDrawPar
     params.key_hotkey_text = ImGui::ColorConvertFloat4ToU32(hotkey);
 }
 
+ImVec2 ImeGyroPointer::Aim(const ImeKbGridLayout& grid, const ImePanelMetrics& metrics,
+                           const ImGuiIO& io, ImVec2 angular_velocity) {
+    const ImVec2 top_left = metrics.predict_pos;
+    const ImVec2 bottom_right{metrics.close_pos.x + metrics.close_size.x, grid.pos.y + grid.size.y};
+    const auto normalize = [&](ImVec2 point) {
+        const ImVec2 offset = point - grid.pos;
+        return ImVec2{offset.x / grid.size.x, offset.y / grid.size.y};
+    };
+    const ImVec2 aim_max = bottom_right - ImVec2{0.5f, 0.0f};
+    Update(angular_velocity, io.DeltaTime, normalize(top_left), normalize(aim_max));
+    if ((io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f) &&
+        ImRect(top_left, bottom_right).Contains(io.MousePos)) {
+        position = normalize(ImClamp(io.MousePos, top_left, aim_max));
+    }
+    return ImClamp(grid.pos + ImVec2{position.x * grid.size.x, position.y * grid.size.y}, top_left,
+                   aim_max);
+}
+
+void DrawImeGyroReticle(ImVec2 center, float key_height, ImU32 color) {
+    auto* draw = ImGui::GetWindowDrawList();
+    const float radius = std::max(4.0f, key_height * 0.7f);
+    const float stroke = std::max(1.25f, key_height * 0.05f);
+    const float tick_start = radius * 0.84f;
+    const float tick_end = radius * 1.12f;
+    const auto draw_reticle = [&](ImU32 tint, float width) {
+        draw->AddCircle(center, radius, tint, 0, width);
+        for (const ImVec2 axis :
+             {ImVec2{1.0f, 0.0f}, ImVec2{0.0f, 1.0f}, ImVec2{-1.0f, 0.0f}, ImVec2{0.0f, -1.0f}}) {
+            const ImVec2 start = center + axis * tick_start;
+            const ImVec2 end = center + axis * tick_end;
+            draw->AddLine(start, end, tint, width);
+            draw->AddCircleFilled(start, width * 0.5f, tint);
+            draw->AddCircleFilled(end, width * 0.5f, tint);
+        }
+        draw->AddCircleFilled(center, width * 0.65f, tint);
+    };
+    draw_reticle(IM_COL32(20, 20, 20, 235), stroke + 2.0f);
+    draw_reticle(color, stroke);
+}
+
 void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& params,
                          ImeKbDrawState& state) {
+    const auto& language_profile =
+        GetImeKeyboardLanguageProfile(params.selection.language, params.selection.variant);
     state.done_pressed = false;
+    state.pressed_repeat = false;
     state.pressed_action = ImeKbKeyAction::None;
-    state.pressed_label = nullptr;
-    state.pressed_keycode = 0;
-    state.pressed_character = u'\0';
+    state.pressed_text = nullptr;
     state.selected_row = -1;
     state.selected_col = -1;
-    state.selected_center = {};
-    state.hovered = false;
     state.clicked = false;
 
     auto* draw = ImGui::GetWindowDrawList();
@@ -1322,8 +417,8 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
     if (!model) {
         model = &GetImeKeyboardLayout(params.selection);
     }
-    if (!model || !model->keys || model->key_count == 0) {
-        model = &GetDefaultLayoutModel();
+    if (!model->keys || model->key_count == 0) {
+        model = &GetImeKeyboardLayout({});
     }
 
     const int grid_cols = layout.cols;
@@ -1364,49 +459,27 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
         return total;
     };
 
-    const auto idx = [grid_cols](int row, int col) { return row * grid_cols + col; };
-    thread_local std::vector<const ImeKbKeySpec*> occupied;
-    thread_local std::vector<bool> is_anchor;
-    occupied.assign(static_cast<std::size_t>(grid_rows * grid_cols), nullptr);
-    is_anchor.assign(static_cast<std::size_t>(grid_rows * grid_cols), false);
-
-    for (std::size_t i = 0; i < model->key_count; ++i) {
-        const ImeKbKeySpec& key = model->keys[i];
-        if (key.col_span == 0 || key.row_span == 0) {
-            continue;
-        }
-        if (key.row >= grid_rows || key.col >= grid_cols) {
-            continue;
-        }
-
-        const int row_start = key.row;
-        const int col_start = key.col;
-        const int row_end = std::min(grid_rows, static_cast<int>(key.row + key.row_span));
-        const int col_end = std::min(grid_cols, static_cast<int>(key.col + key.col_span));
-        is_anchor[static_cast<std::size_t>(idx(row_start, col_start))] = true;
-        for (int row = row_start; row < row_end; ++row) {
-            for (int col = col_start; col < col_end; ++col) {
-                occupied[static_cast<std::size_t>(idx(row, col))] = &key;
-            }
-        }
+    auto grid_model = *model;
+    if (model->rows != grid_rows || model->cols != grid_cols) {
+        grid_model.rows = static_cast<u8>(grid_rows);
+        grid_model.cols = static_cast<u8>(grid_cols);
+        grid_model.cell_key_indices = {};
     }
+    const auto key_at = [&](int row, int col) {
+        return ResolveImeKeyboardKeyAt(grid_model, row, col);
+    };
 
     struct RenderedKey {
         const ImeKbKeySpec* key = nullptr;
         int row = 0;
         int col = 0;
-        u8 col_span = 1;
-        u8 row_span = 1;
         ImVec2 pos{};
         ImVec2 size{};
-        ImVec2 center{};
         ImU32 bg = 0;
         const char* label = nullptr;
         const char* hotkey_label = nullptr;
         ImeKbKeyGlyph glyph = ImeKbKeyGlyph::None;
-        bool underline_label = false;
         bool is_done = false;
-        bool disabled_visual = false;
         bool selectable = false;
     };
 
@@ -1416,9 +489,8 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
 
     for (int row = 0; row < grid_rows; ++row) {
         for (int col = 0; col < grid_cols; ++col) {
-            const std::size_t cell_index = static_cast<std::size_t>(idx(row, col));
-            const ImeKbKeySpec* key = occupied[cell_index];
-            if (key && !is_anchor[cell_index]) {
+            const ImeKbKeySpec* key = key_at(row, col);
+            if (key && (key->row != row || key->col != col)) {
                 continue;
             }
 
@@ -1455,8 +527,6 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
             const char* label = nullptr;
             const char* hotkey_label = nullptr;
             ImeKbKeyGlyph glyph = ImeKbKeyGlyph::None;
-            bool underline_label = false;
-            bool disabled_visual = false;
             if (key) {
                 const bool symbols_layout = params.selection.family == ImeKbLayoutFamily::Symbols;
                 const bool typing_key = key->action == ImeKbKeyAction::Character;
@@ -1474,7 +544,7 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
                 is_done = key->action == ImeKbKeyAction::Done;
                 if (is_done) {
                     bg = params.key_done;
-                    label = GetEnterLabel(params.enter_label);
+                    label = GetEnterLabel(params.enter_label, language_profile);
                 } else {
                     label = key->label;
                 }
@@ -1482,10 +552,8 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
                 glyph = key->glyph;
 
                 if (!is_done) {
-                    label = ResolveSymbolOverrideLabel(params.selection, params.supported_languages,
-                                                       *key, label);
-                    label = ResolveShiftOverrideLabel(params.selection, *key, label);
                     glyph = ResolveShiftOverrideGlyph(params.selection, *key, glyph);
+                    label = ResolveLanguageOverrideLabel(params.selection, *key, label);
                 }
             }
 
@@ -1493,18 +561,13 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
                 .key = key,
                 .row = row,
                 .col = col,
-                .col_span = col_span,
-                .row_span = row_span,
                 .pos = pos,
                 .size = size,
-                .center = {pos.x + size.x * 0.5f, pos.y + size.y * 0.5f},
                 .bg = bg,
                 .label = label,
                 .hotkey_label = hotkey_label,
                 .glyph = glyph,
-                .underline_label = underline_label,
                 .is_done = is_done,
-                .disabled_visual = disabled_visual,
                 .selectable = (key && key->action != ImeKbKeyAction::None),
             });
         }
@@ -1554,21 +617,18 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
     if (grid_shape_changed) {
         nav_state.last_grid_rows = grid_rows;
         nav_state.last_grid_cols = grid_cols;
-        ResetImeEdgeWrapNav(nav_state.edge_wrap_nav);
+        ResetImeEdgeWrapHold(nav_state.edge_wrap_nav);
         clear_mouse_hold();
         clear_selection_fade();
     }
     if (params.reset_nav_state) {
-        ResetImeEdgeWrapNav(nav_state.edge_wrap_nav);
+        ResetImeEdgeWrapHold(nav_state.edge_wrap_nav);
         clear_mouse_hold();
         clear_selection_fade();
     }
 
     const auto is_selectable_cell = [&](int row, int col) {
-        if (row < 0 || row >= grid_rows || col < 0 || col >= grid_cols) {
-            return false;
-        }
-        const ImeKbKeySpec* key = occupied[static_cast<std::size_t>(idx(row, col))];
+        const ImeKbKeySpec* key = key_at(row, col);
         return key && key->action != ImeKbKeyAction::None;
     };
 
@@ -1658,7 +718,7 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
             nav_state.cursor_row = requested.first;
             nav_state.cursor_col = requested.second;
             nav_state.fallback_prefer_col_dir = 0;
-            ResetImeEdgeWrapNav(nav_state.edge_wrap_nav);
+            ResetImeEdgeWrapHold(nav_state.edge_wrap_nav);
         }
     }
 
@@ -1675,11 +735,8 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
         nav_state.cursor_row = row;
         nav_state.cursor_col = col;
         nav_state.fallback_prefer_col_dir = 0;
-        ResetImeEdgeWrapNav(nav_state.edge_wrap_nav);
+        ResetImeEdgeWrapHold(nav_state.edge_wrap_nav);
     }
-
-    constexpr double kEdgeWrapHoldDelaySec = 0.5;
-    constexpr double kRepeatIntentWindowSec = 0.45;
 
     const auto move_cursor = [&](int step_row, int step_col, bool repeat_hint) {
         if (step_row == 0 && step_col == 0) {
@@ -1694,12 +751,11 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
             nav_state.cursor_row = first_row;
             nav_state.cursor_col = first_col;
             nav_state.fallback_prefer_col_dir = 0;
-            ResetImeEdgeWrapNav(nav_state.edge_wrap_nav);
+            ResetImeEdgeWrapHold(nav_state.edge_wrap_nav);
             return;
         }
 
-        const ImeKbKeySpec* origin_key =
-            occupied[static_cast<std::size_t>(idx(nav_state.cursor_row, nav_state.cursor_col))];
+        const ImeKbKeySpec* origin_key = key_at(nav_state.cursor_row, nav_state.cursor_col);
         if (origin_key && origin_key->action == ImeKbKeyAction::None) {
             origin_key = nullptr;
         }
@@ -1713,7 +769,7 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
             row = (next_row + grid_rows) % grid_rows;
             col = (next_col + grid_cols) % grid_cols;
 
-            const ImeKbKeySpec* candidate_key = occupied[static_cast<std::size_t>(idx(row, col))];
+            const ImeKbKeySpec* candidate_key = key_at(row, col);
             if (!candidate_key || candidate_key->action == ImeKbKeyAction::None) {
                 continue;
             }
@@ -1723,45 +779,30 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
             }
 
             if (ShouldDelayImeEdgeWrap(nav_state.edge_wrap_nav, step_row, step_col, repeat_hint,
-                                       crossed_wrap, now, kEdgeWrapHoldDelaySec,
-                                       kRepeatIntentWindowSec)) {
+                                       crossed_wrap, now, kPanelEdgeWrapHoldDelaySec)) {
                 return;
             }
 
             nav_state.cursor_row = row;
             nav_state.cursor_col = col;
             nav_state.fallback_prefer_col_dir = step_col;
-            CommitImeEdgeWrapStep(nav_state.edge_wrap_nav, step_row, step_col, now);
+            ResetImeEdgeWrapHold(nav_state.edge_wrap_nav);
             return;
         }
     };
 
     if (params.allow_nav_input) {
-        const bool use_imgui_lstick_nav = params.use_imgui_lstick_nav;
-        const bool imgui_move_left_once =
-            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, false) ||
-            (use_imgui_lstick_nav && ImGui::IsKeyPressed(ImGuiKey_GamepadLStickLeft, false));
-        const bool imgui_move_right_once =
-            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, false) ||
-            (use_imgui_lstick_nav && ImGui::IsKeyPressed(ImGuiKey_GamepadLStickRight, false));
-        const bool imgui_move_up_once =
-            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp, false) ||
-            (use_imgui_lstick_nav && ImGui::IsKeyPressed(ImGuiKey_GamepadLStickUp, false));
-        const bool imgui_move_down_once =
-            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown, false) ||
-            (use_imgui_lstick_nav && ImGui::IsKeyPressed(ImGuiKey_GamepadLStickDown, false));
+        const bool imgui_move_left_once = ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, false);
+        const bool imgui_move_right_once = ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, false);
+        const bool imgui_move_up_once = ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp, false);
+        const bool imgui_move_down_once = ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown, false);
         const bool imgui_move_left_with_repeat =
-            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, true) ||
-            (use_imgui_lstick_nav && ImGui::IsKeyPressed(ImGuiKey_GamepadLStickLeft, true));
+            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, true);
         const bool imgui_move_right_with_repeat =
-            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, true) ||
-            (use_imgui_lstick_nav && ImGui::IsKeyPressed(ImGuiKey_GamepadLStickRight, true));
-        const bool imgui_move_up_with_repeat =
-            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp, true) ||
-            (use_imgui_lstick_nav && ImGui::IsKeyPressed(ImGuiKey_GamepadLStickUp, true));
+            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, true);
+        const bool imgui_move_up_with_repeat = ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp, true);
         const bool imgui_move_down_with_repeat =
-            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown, true) ||
-            (use_imgui_lstick_nav && ImGui::IsKeyPressed(ImGuiKey_GamepadLStickDown, true));
+            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown, true);
         const bool imgui_move_left_repeat = imgui_move_left_with_repeat && !imgui_move_left_once;
         const bool imgui_move_right_repeat = imgui_move_right_with_repeat && !imgui_move_right_once;
         const bool imgui_move_up_repeat = imgui_move_up_with_repeat && !imgui_move_up_once;
@@ -1806,34 +847,43 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
             nav_state.press_pulse_col = render_key.col;
             nav_state.press_pulse_started_at = ImGui::GetTime();
         }
+        state.pressed_repeat = !trigger_press_pulse;
         state.pressed_action = render_key.key->action;
-        state.pressed_label = render_key.label;
-        state.pressed_keycode = ResolveImeKeycode(*render_key.key, render_key.label);
-        state.pressed_character = ResolveImeCharacter(*render_key.key, render_key.label);
+        state.pressed_text = render_key.key->text;
         if (render_key.is_done) {
             state.done_pressed = true;
         }
     };
 
     int selected_render_index = -1;
-    const auto [visible_row, visible_col] = visible_cell_for_cursor();
-    if (is_selectable_cell(visible_row, visible_col)) {
-        const ImeKbKeySpec* selected_spec =
-            occupied[static_cast<std::size_t>(idx(visible_row, visible_col))];
+    if (params.gyro_pointer) {
         for (int i = 0; i < static_cast<int>(rendered_keys.size()); ++i) {
             const auto& key = rendered_keys[static_cast<std::size_t>(i)];
-            if (key.key == selected_spec && key.selectable) {
+            if (key.selectable &&
+                ImRect(key.pos, key.pos + key.size).Contains(*params.gyro_pointer)) {
                 selected_render_index = i;
+                nav_state.cursor_row = key.row;
+                nav_state.cursor_col = key.col;
+                nav_state.fallback_prefer_col_dir = 0;
                 break;
+            }
+        }
+    }
+    if (selected_render_index < 0) {
+        const auto [visible_row, visible_col] = visible_cell_for_cursor();
+        if (is_selectable_cell(visible_row, visible_col)) {
+            const ImeKbKeySpec* selected_spec = key_at(visible_row, visible_col);
+            for (int i = 0; i < static_cast<int>(rendered_keys.size()); ++i) {
+                const auto& key = rendered_keys[static_cast<std::size_t>(i)];
+                if (key.key == selected_spec && key.selectable) {
+                    selected_render_index = i;
+                    break;
+                }
             }
         }
     }
     state.selected_row = nav_state.cursor_row;
     state.selected_col = nav_state.cursor_col;
-    if (selected_render_index >= 0) {
-        state.selected_center =
-            rendered_keys[static_cast<std::size_t>(selected_render_index)].center;
-    }
 
     constexpr double kSelectionFadeOutDurationSec = 0.2;
     int highlighted_row = -1;
@@ -1886,12 +936,11 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
         case ImeKbKeyAction::None:
         case ImeKbKeyAction::Shift:
         case ImeKbKeyAction::SymbolsMode:
-        case ImeKbKeyAction::SpecialsMode:
-        case ImeKbKeyAction::PagePrev:
+        case ImeKbKeyAction::AlternateMode:
         case ImeKbKeyAction::PageNext:
         case ImeKbKeyAction::Keyboard:
         case ImeKbKeyAction::Menu:
-        case ImeKbKeyAction::Settings:
+        case ImeKbKeyAction::Gyro:
         case ImeKbKeyAction::Done:
         default:
             return false;
@@ -1936,63 +985,89 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
         const ImU32 color = params.key_text;
         const float cx = pos.x + size.x * 0.5f;
         const float cy = pos.y + size.y * 0.5f;
-        const auto draw_symbol_glyph = [&](const char* symbol) {
-            ImFont* font = ImGui::GetFont();
-            const float symbol_font_size = std::max(8.0f, glyph_extent * 0.62f);
-            const ImVec2 symbol_size = font->CalcTextSizeA(
-                symbol_font_size, std::numeric_limits<float>::max(), -1.0f, symbol);
-            const ImVec2 symbol_pos{cx - symbol_size.x * 0.5f, cy - symbol_size.y * 0.5f};
-            draw->AddText(font, symbol_font_size, symbol_pos, color, symbol);
+        const auto draw_rounded_path = [&](std::span<const ImVec2> points, bool closed,
+                                           bool filled = false) {
+            draw->PathClear();
+            for (std::size_t i = 0; i < points.size(); ++i) {
+                const auto& point = points[i];
+                if (!closed && (i == 0 || i + 1 == points.size())) {
+                    draw->PathLineTo(point);
+                    continue;
+                }
+                const auto& previous = points[(i + points.size() - 1) % points.size()];
+                const auto& next = points[(i + 1) % points.size()];
+                const auto incoming = point - previous;
+                const auto outgoing = next - point;
+                const float previous_length = std::sqrt(ImLengthSqr(incoming));
+                const float next_length = std::sqrt(ImLengthSqr(outgoing));
+                const bool concave = closed && incoming.x * outgoing.y < incoming.y * outgoing.x;
+                const float rounding = glyph_extent * (concave ? 0.04f : 0.14f);
+                const auto before = ImLerp(
+                    point, previous, std::min(rounding, previous_length * 0.48f) / previous_length);
+                const auto after =
+                    ImLerp(point, next, std::min(rounding, next_length * 0.48f) / next_length);
+                draw->PathLineTo(before);
+                draw->PathBezierCubicCurveTo(ImLerp(before, point, 0.55f),
+                                             ImLerp(after, point, 0.55f), after, 6);
+            }
+            if (filled) {
+                draw->PathFillConcave(color);
+            } else {
+                draw->PathStroke(color, thickness, closed ? ImDrawFlags_Closed : 0);
+                if (!closed) {
+                    draw->AddCircleFilled(points.front(), thickness * 0.5f, color);
+                    draw->AddCircleFilled(points.back(), thickness * 0.5f, color);
+                }
+            }
+        };
+        const auto draw_arrow_glyph = [&](ImVec2 direction) {
+            const ImVec2 center{cx, cy};
+            const ImVec2 side{-direction.y, direction.x};
+            const std::array<ImVec2, 3> points{
+                center + direction * (glyph_extent * 0.22f),
+                center - direction * (glyph_extent * 0.14f) + side * (glyph_extent * 0.19f),
+                center - direction * (glyph_extent * 0.14f) - side * (glyph_extent * 0.19f),
+            };
+            draw_rounded_path(points, true, true);
         };
         const auto draw_shift_glyph = [&](bool filled, bool caps_locked) {
-            const float extent = std::min(size.x, size.y);
-            const float scale = 0.88f;
-            const float y_offset = extent * 0.03f;
-            const float tip_y = cy + y_offset - extent * (0.30f * scale);
-            const float shoulder_y = cy + y_offset - extent * (0.03f * scale);
-            const float base_y = cy + y_offset + extent * (0.21f * scale);
-            const float head_half_w = extent * (0.30f * scale);
-            const float stem_half_w = extent * (0.11f * scale);
+            const float extent = glyph_extent;
+            const float center_y = cy - (caps_locked ? extent * 0.08f : 0.0f);
+            const float tip_y = center_y - extent * 0.28f;
+            const float shoulder_y = center_y - extent * 0.03f;
+            const float base_y = center_y + extent * 0.25f;
+            const float head_half_w = extent * 0.27f;
+            const float stem_half_w = extent * 0.12f;
 
             const std::array<ImVec2, 7> shape{
                 ImVec2{cx, tip_y},
-                ImVec2{cx - head_half_w, shoulder_y},
-                ImVec2{cx - stem_half_w, shoulder_y},
-                ImVec2{cx - stem_half_w, base_y},
-                ImVec2{cx + stem_half_w, base_y},
-                ImVec2{cx + stem_half_w, shoulder_y},
                 ImVec2{cx + head_half_w, shoulder_y},
+                ImVec2{cx + stem_half_w, shoulder_y},
+                ImVec2{cx + stem_half_w, base_y},
+                ImVec2{cx - stem_half_w, base_y},
+                ImVec2{cx - stem_half_w, shoulder_y},
+                ImVec2{cx - head_half_w, shoulder_y},
             };
 
-            if (filled) {
-                draw->AddConvexPolyFilled(shape.data(), static_cast<int>(shape.size()), color);
-            } else {
-                draw->AddPolyline(shape.data(), static_cast<int>(shape.size()), color, thickness,
-                                  ImDrawFlags_Closed);
-            }
+            draw_rounded_path(shape, true, filled);
 
             if (caps_locked) {
-                const float marker_w = extent * (0.24f * scale);
-                const float marker_h = std::max(thickness * 1.25f, extent * 0.07f);
-                const float marker_y =
-                    std::min(pos.y + size.y - marker_h * 0.9f, base_y + extent * (0.10f * scale));
-                const ImVec2 marker_min{cx - marker_w * 0.5f, marker_y - marker_h * 0.5f};
-                const ImVec2 marker_max{cx + marker_w * 0.5f, marker_y + marker_h * 0.5f};
-                draw->AddRectFilled(marker_min, marker_max, color, marker_h * 0.45f);
+                const float marker_half_w = extent * 0.21f;
+                const float marker_y = base_y + extent * 0.14f;
+                draw->AddRectFilled({cx - marker_half_w, marker_y - thickness * 0.5f},
+                                    {cx + marker_half_w, marker_y + thickness * 0.5f}, color,
+                                    thickness * 0.5f);
             }
         };
 
         switch (glyph) {
         case ImeKbKeyGlyph::Backspace: {
-            const float extent = std::min(size.x, size.y);
-            const float body_w = extent * 0.56f;
-            const float body_h = extent * 0.42f;
-            const float tip_w = extent * 0.28f;
-            const float left = cx - (body_w - tip_w) * 0.5f;
-            const float right = left + body_w;
-            const float top = cy - body_h * 0.5f;
-            const float bottom = cy + body_h * 0.5f;
-            const ImVec2 tip{left - tip_w, cy};
+            const float extent = glyph_extent;
+            const float left = cx - extent * 0.12f;
+            const float right = cx + extent * 0.34f;
+            const float top = cy - extent * 0.20f;
+            const float bottom = cy + extent * 0.20f;
+            const ImVec2 tip{cx - extent * 0.34f, cy};
             const std::array<ImVec2, 5> frame{
                 ImVec2{left, top},
                 ImVec2{right, top},
@@ -2000,31 +1075,125 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
                 ImVec2{left, bottom},
                 tip,
             };
-            draw->AddPolyline(frame.data(), static_cast<int>(frame.size()), color, thickness,
-                              ImDrawFlags_Closed);
+            draw_rounded_path(frame, true);
 
             const float cross_half = extent * 0.10f;
-            const float cross_cx = left + body_w * 0.57f;
-            draw->AddLine({cross_cx - cross_half, cy - cross_half},
-                          {cross_cx + cross_half, cy + cross_half}, color, thickness);
-            draw->AddLine({cross_cx + cross_half, cy - cross_half},
-                          {cross_cx - cross_half, cy + cross_half}, color, thickness);
+            const float cross_cx = cx + extent * 0.095f;
+            const std::array<ImVec2, 2> cross_first{{
+                {cross_cx - cross_half, cy - cross_half},
+                {cross_cx + cross_half, cy + cross_half},
+            }};
+            const std::array<ImVec2, 2> cross_second{{
+                {cross_cx + cross_half, cy - cross_half},
+                {cross_cx - cross_half, cy + cross_half},
+            }};
+            draw_rounded_path(cross_first, false);
+            draw_rounded_path(cross_second, false);
+            break;
+        }
+        case ImeKbKeyGlyph::Tab: {
+            const float extent = glyph_extent;
+            const std::array<ImVec2, 2> stem{{
+                {cx - extent * 0.31f, cy},
+                {cx + extent * 0.16f, cy},
+            }};
+            const std::array<ImVec2, 3> head{{
+                {cx - extent * 0.03f, cy - extent * 0.19f},
+                {cx + extent * 0.16f, cy},
+                {cx - extent * 0.03f, cy + extent * 0.19f},
+            }};
+            const std::array<ImVec2, 2> stop{{
+                {cx + extent * 0.31f, cy - extent * 0.23f},
+                {cx + extent * 0.31f, cy + extent * 0.23f},
+            }};
+            draw_rounded_path(stem, false);
+            draw_rounded_path(head, false);
+            draw_rounded_path(stop, false);
+            break;
+        }
+        case ImeKbKeyGlyph::Enter: {
+            const float extent = std::min(size.x, size.y);
+            const ImVec2 tip{cx - extent * 0.31f, cy + extent * 0.12f};
+            const float right = cx + extent * 0.31f;
+            const std::array<ImVec2, 3> stem{{
+                {right, cy - extent * 0.25f},
+                {right, tip.y},
+                {tip.x + extent * 0.10f, tip.y},
+            }};
+            const std::array<ImVec2, 3> head{{
+                {tip.x + extent * 0.17f, tip.y - extent * 0.17f},
+                tip,
+                {tip.x + extent * 0.17f, tip.y + extent * 0.17f},
+            }};
+            draw_rounded_path(stem, false);
+            draw_rounded_path(head, false);
+            break;
+        }
+        case ImeKbKeyGlyph::Keyboard: {
+            const float x = glyph_extent * 0.34f;
+            const float y = glyph_extent * 0.22f;
+            draw->AddRect({cx - x, cy - y}, {cx + x, cy + y}, color, glyph_extent * 0.14f,
+                          thickness);
+            const float dot = std::max(0.65f, glyph_extent * 0.033f);
+            for (int row = 0; row < 2; ++row) {
+                for (int col = -1; col <= 1; ++col) {
+                    draw->AddCircleFilled({cx + col * x * 0.53f, cy - y * (0.56f - row * 0.50f)},
+                                          dot, color);
+                }
+            }
+            const std::array<ImVec2, 2> space{{
+                {cx - x * 0.52f, cy + y * 0.52f},
+                {cx + x * 0.52f, cy + y * 0.52f},
+            }};
+            draw_rounded_path(space, false);
+            break;
+        }
+        case ImeKbKeyGlyph::Options: {
+            const float radius = std::max(1.0f, glyph_extent * 0.06f);
+            for (int col = -1; col <= 1; ++col) {
+                draw->AddCircleFilled({cx + col * glyph_extent * 0.19f, cy}, radius, color);
+            }
+            break;
+        }
+        case ImeKbKeyGlyph::Gyro: {
+            const bool aiming = params.gyro_pointer.has_value();
+            const float controller_scale = glyph_extent * (aiming ? 0.72f : 1.15f);
+            const ImVec2 controller_center{cx - glyph_extent * 0.18f, cy + glyph_extent * 0.08f};
+            constexpr std::array<ImVec2, 8> controller_shape{{
+                {-0.13f, -0.10f},
+                {0.13f, -0.10f},
+                {0.20f, 0.11f},
+                {0.11f, 0.11f},
+                {0.05f, 0.03f},
+                {-0.05f, 0.03f},
+                {-0.11f, 0.11f},
+                {-0.20f, 0.11f},
+            }};
+            auto controller = controller_shape;
+            for (auto& point : controller) {
+                point = controller_center + point * controller_scale;
+            }
+            draw_rounded_path(controller, true);
+            const ImVec2 target{cx + glyph_extent * 0.19f, cy - glyph_extent * 0.08f};
+            const float radius = glyph_extent * (aiming ? 0.21f : 0.11f);
+            draw->AddCircle(target, radius, color, 0, thickness);
+            draw->AddCircleFilled(target, thickness * 0.5f, color);
             break;
         }
         case ImeKbKeyGlyph::ArrowLeft: {
-            draw_symbol_glyph(kArrowLabelLeft);
+            draw_arrow_glyph({-1.0f, 0.0f});
             break;
         }
         case ImeKbKeyGlyph::ArrowRight: {
-            draw_symbol_glyph(kArrowLabelRight);
+            draw_arrow_glyph({1.0f, 0.0f});
             break;
         }
         case ImeKbKeyGlyph::ArrowUp: {
-            draw_symbol_glyph(kArrowLabelUp);
+            draw_arrow_glyph({0.0f, -1.0f});
             break;
         }
         case ImeKbKeyGlyph::ArrowDown: {
-            draw_symbol_glyph(kArrowLabelDown);
+            draw_arrow_glyph({0.0f, 1.0f});
             break;
         }
         case ImeKbKeyGlyph::ShiftOutline:
@@ -2044,8 +1213,7 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
 
     const auto draw_key = [&](ImVec2 pos, ImVec2 size, ImU32 bg, const char* label,
                               const char* hotkey_label, ImeKbKeyGlyph glyph, float selection_alpha,
-                              float pulse_expand_px, bool emphasize_main_label,
-                              bool underline_main_label, bool disabled_visual, bool done_key) {
+                              float pulse_expand_px, bool emphasize_main_label, bool done_key) {
         const float clamped_selection_alpha = std::clamp(selection_alpha, 0.0f, 1.0f);
         if (clamped_selection_alpha > 0.0f) {
             const float selection_boost = 0.11f * clamped_selection_alpha;
@@ -2054,17 +1222,6 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
             selected_bg.y = std::min(1.0f, selected_bg.y + selection_boost);
             selected_bg.z = std::min(1.0f, selected_bg.z + selection_boost);
             bg = ImGui::ColorConvertFloat4ToU32(selected_bg);
-        }
-        ImU32 key_text_color = params.key_text;
-        ImU32 key_hotkey_color = params.key_hotkey_text;
-        if (disabled_visual) {
-            ImVec4 dim_bg = ImGui::ColorConvertU32ToFloat4(bg);
-            dim_bg.x *= 0.72f;
-            dim_bg.y *= 0.72f;
-            dim_bg.z *= 0.72f;
-            bg = ImGui::ColorConvertFloat4ToU32(dim_bg);
-            key_text_color = IM_COL32(150, 150, 150, 255);
-            key_hotkey_color = IM_COL32(122, 122, 122, 255);
         }
         const float expand = std::max(0.0f, pulse_expand_px);
         const ImVec2 draw_min{pos.x - expand, pos.y - expand};
@@ -2097,31 +1254,35 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
             if (!hotkey_label || hotkey_label[0] == '\0') {
                 return;
             }
-            const float hotkey_padding_x = std::max(3.0f, size.y * 0.08f);
-            const float hotkey_max_w = std::max(0.0f, size.x - hotkey_padding_x * 2.0f);
+            const float inset = std::max(2.5f, layout.corner_radius * 0.3f + 1.5f);
+            const float pad_x = std::max(1.0f, size.y * 0.05f);
+            const float pad_y = std::max(0.5f, size.y * 0.02f);
+            const ImVec2 available{size.x - 2.0f * (inset + pad_x),
+                                   size.y - 2.0f * (inset + pad_y)};
+            if (available.x <= 0.0f || available.y <= 0.0f) {
+                return;
+            }
+
             float hotkey_font_size = std::max(6.0f, base_font_size * kHotkeyLabelScale);
             ImVec2 hotkey_size = font->CalcTextSizeA(
                 hotkey_font_size, std::numeric_limits<float>::max(), -1.0f, hotkey_label);
-            if (hotkey_max_w > 0.0f && hotkey_size.x > hotkey_max_w && hotkey_size.x > 0.0f) {
-                hotkey_font_size *= hotkey_max_w / hotkey_size.x;
+            const float fit =
+                std::min({1.0f, available.x / hotkey_size.x, available.y / hotkey_size.y});
+            if (fit < 1.0f) {
+                hotkey_font_size *= fit;
                 hotkey_size = font->CalcTextSizeA(
                     hotkey_font_size, std::numeric_limits<float>::max(), -1.0f, hotkey_label);
             }
-            ImVec2 hotkey_pos{pos.x + hotkey_padding_x, pos.y};
-            const float hotkey_bg_pad_x = std::max(2.0f, hotkey_font_size * 0.28f);
-            const float hotkey_bg_pad_bottom = std::max(1.0f, hotkey_font_size * 0.16f);
-            const ImVec2 hotkey_bg_min{hotkey_pos.x - hotkey_bg_pad_x, pos.y};
-            const ImVec2 hotkey_bg_max{hotkey_pos.x + hotkey_size.x + hotkey_bg_pad_x,
-                                       hotkey_pos.y + hotkey_size.y + hotkey_bg_pad_bottom};
+            const ImVec2 hotkey_bg_min = pos + ImVec2{inset, inset};
+            const ImVec2 hotkey_pos = hotkey_bg_min + ImVec2{pad_x, pad_y};
+            const ImVec2 hotkey_bg_max = hotkey_pos + hotkey_size + ImVec2{pad_x, pad_y};
             const float hotkey_bg_rounding = std::max(2.0f, hotkey_font_size * 0.24f);
-            const ImU32 hotkey_bg_color =
-                disabled_visual ? IM_COL32(16, 16, 16, 120) : IM_COL32(10, 10, 10, 132);
-            const ImU32 hotkey_bg_border =
-                disabled_visual ? IM_COL32(70, 70, 70, 90) : IM_COL32(92, 92, 92, 105);
+            constexpr ImU32 hotkey_bg_color = IM_COL32(10, 10, 10, 132);
+            constexpr ImU32 hotkey_bg_border = IM_COL32(92, 92, 92, 105);
             draw->AddRectFilled(hotkey_bg_min, hotkey_bg_max, hotkey_bg_color, hotkey_bg_rounding);
             draw->AddRect(hotkey_bg_min, hotkey_bg_max, hotkey_bg_border, hotkey_bg_rounding, 0,
                           1.0f);
-            draw->AddText(font, hotkey_font_size, hotkey_pos, key_hotkey_color, hotkey_label);
+            draw->AddText(font, hotkey_font_size, hotkey_pos, params.key_hotkey_text, hotkey_label);
         };
         if ((!label || label[0] == '\0') && glyph != ImeKbKeyGlyph::None) {
             draw_key_glyph(pos, size, glyph);
@@ -2139,17 +1300,9 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
                 text_size = font->CalcTextSizeA(label_font_size, std::numeric_limits<float>::max(),
                                                 -1.0f, label);
             }
-            ImVec2 text_pos{pos.x + (size.x - text_size.x) * 0.5f,
-                            pos.y + (size.y - text_size.y) * 0.5f};
-            draw->AddText(font, label_font_size, text_pos, key_text_color, label);
-            if (underline_main_label) {
-                const float underline_pad = std::max(1.0f, label_font_size * 0.05f);
-                const float underline_y =
-                    std::min(pos.y + size.y - 3.0f, text_pos.y + text_size.y + underline_pad);
-                const float underline_thickness = std::max(1.0f, label_font_size * 0.06f);
-                draw->AddLine({text_pos.x, underline_y}, {text_pos.x + text_size.x, underline_y},
-                              key_text_color, underline_thickness);
-            }
+            const ImVec2 text_pos{pos.x + (size.x - text_size.x) * 0.5f,
+                                  pos.y + (size.y - text_size.y) * 0.5f};
+            draw->AddText(font, label_font_size, text_pos, params.key_text, label);
         }
         // Draw hotkey tag last so it always stays over main key label/glyph.
         draw_hotkey_badge();
@@ -2172,23 +1325,28 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
                 kSelectedBorderThickness * kSelectorPressPulseExpandBorderFactor);
         }
         const bool emphasize_main_label = key.key && key.key->action == ImeKbKeyAction::Character;
-        const bool underline_main_label = key.underline_label;
         draw_key(key.pos, key.size, key.bg, key.label, key.hotkey_label, key.glyph, selection_alpha,
-                 press_pulse_expand, emphasize_main_label, underline_main_label,
-                 key.disabled_visual, key.is_done);
+                 press_pulse_expand, emphasize_main_label, key.is_done);
+        if (emphasize_main_label &&
+            language_profile.preferred_characters.contains(Utf8FirstCodeUnit(key.label)) &&
+            selection_alpha == 0.0f) {
+            draw->AddRect({key.pos.x + 1.0f, key.pos.y + 1.0f},
+                          {key.pos.x + key.size.x - 1.0f, key.pos.y + key.size.y - 1.0f},
+                          ImGui::GetColorU32(params.key_text, 0.35f), layout.corner_radius);
+        }
 
         if (!key.selectable) {
             continue;
         }
 
-        ImGui::PushID(idx(key.row, key.col));
+        if (!params.allow_pointer_input) {
+            continue;
+        }
+        ImGui::PushID(key.row * grid_cols + key.col);
         ImGui::SetCursorScreenPos(key.pos);
         ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
         (void)ImGui::InvisibleButton("##ImeGridKey", key.size);
         ImGui::PopItemFlag();
-        if (ImGui::IsItemHovered()) {
-            state.hovered = true;
-        }
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
             state.clicked = true;
             nav_state.cursor_row = key.row;
@@ -2208,6 +1366,9 @@ void DrawImeKeyboardGrid(const ImeKbGridLayout& layout, const ImeKbDrawParams& p
         ImGui::PopID();
     }
 
+    if (!params.allow_pointer_input) {
+        clear_mouse_hold();
+    }
     if (nav_state.mouse_hold_row >= 0 && nav_state.mouse_hold_col >= 0) {
         int hold_render_index = -1;
         for (int i = 0; i < static_cast<int>(rendered_keys.size()); ++i) {

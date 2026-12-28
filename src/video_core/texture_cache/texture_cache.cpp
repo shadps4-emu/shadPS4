@@ -10,7 +10,7 @@
 #include "common/div_ceil.h"
 #include "common/hash.h"
 #include "core/emulator_settings.h"
-#include "core/memory/kernel.h"
+#include "core/kernel/kernel.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/page_manager.h"

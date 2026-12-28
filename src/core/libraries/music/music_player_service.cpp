@@ -33,6 +33,7 @@ extern "C" {
 #include "core/file_sys/fs.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/libs.h"
+#include "core/libraries/usbd/usbstorage.h"
 #include "music_player_service.h"
 
 namespace Libraries::MusicPlayerService {
@@ -545,13 +546,15 @@ private:
             guest_path = std::move(decoded_path);
 
             std::string resolved_guest_path = guest_path;
+            std::filesystem::path usb_host_path;
             {
                 std::scoped_lock lock(m_mutex);
                 for (const auto& [serial, device_id] : m_usb_devices) {
                     std::string prefix = "/" + serial + "/";
                     if (guest_path.starts_with(prefix)) {
-                        resolved_guest_path = "/mnt/usb" + std::to_string(device_id) + "/" +
-                                              guest_path.substr(prefix.size());
+                        const std::string rel = guest_path.substr(prefix.size());
+                        resolved_guest_path = "/mnt/usb" + std::to_string(device_id) + "/" + rel;
+                        usb_host_path = Libraries::UsbStorage::GetUsbMountPath(device_id) / rel;
                         break;
                     }
                 }
@@ -561,6 +564,10 @@ private:
             std::filesystem::path host_path;
             if (mnt) {
                 host_path = mnt->GetHostPath(resolved_guest_path);
+            }
+            if ((host_path.empty() || !std::filesystem::exists(host_path)) &&
+                !usb_host_path.empty() && std::filesystem::exists(usb_host_path)) {
+                host_path = usb_host_path;
             }
             if (host_path.empty() || !std::filesystem::exists(host_path)) {
                 host_path = resolved_guest_path;
@@ -1097,71 +1104,40 @@ static s32 PS4_SYSV_ABI sceMusicPlayerServiceGetTrackListVersion(s32 player_id, 
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("WypjBw-l+pE", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceInitialize);
-    LIB_FUNCTION("xT55MQDY9lg", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceInitialize2);
-    LIB_FUNCTION("sY8beqtqGv0", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceInitialize3);
-    LIB_FUNCTION("uZXjTVsS-hU", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceTerminate);
-    LIB_FUNCTION("JlbWOi1Webo", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceSetUsbStorageDeviceInfo);
-    LIB_FUNCTION("-JE2KLnsg9I", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceRemoveAllData);
-    LIB_FUNCTION("4cuKd4S83xw", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceSetTrackList);
-    LIB_FUNCTION("iawJpYIQM7s", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceSetTrackList2);
-    LIB_FUNCTION("KblnYfZ5AGM", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServicePlay);
-    LIB_FUNCTION("kMb+qpZTQ18", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServicePlayStartByTime);
-    LIB_FUNCTION("7Ayp3diNYnk", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceStop);
-    LIB_FUNCTION("fIii6-0Adxc", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServicePause);
-    LIB_FUNCTION("DLXiDjC1D1A", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceUnpause);
-    LIB_FUNCTION("M76dl-GnCs8", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceNextTrack);
-    LIB_FUNCTION("NuJT-nmTqrI", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServicePreviousTrack);
-    LIB_FUNCTION("5LhFvqzrcug", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceSeek);
-    LIB_FUNCTION("tMgpmzMA4Zc", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceSetAudioVolume);
-    LIB_FUNCTION("3KChwrxsVPg", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceGetAudioVolume);
-    LIB_FUNCTION("DMvAm4HFKg0", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceSetShuffle);
-    LIB_FUNCTION("+uCwAp6KYtQ", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceSetRepeatMode);
-    LIB_FUNCTION("TVe6T-UKcoc", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceGetPlayStatusExtension);
-    LIB_FUNCTION("CNsRsR5a+qc", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceGetCurrentPlayStatus);
-    LIB_FUNCTION("Py0XtCoi5IU", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceReceiveEvent);
-    LIB_FUNCTION("1+KpQYgv1zk", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceGetPlaybackResults);
-    LIB_FUNCTION("wHKiDjNLQwI", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceGetTrackInfo);
-    LIB_FUNCTION("AbiIaBA50I0", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceBeginTransaction);
-    LIB_FUNCTION("7SOVShNUDXo", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceEndTransaction);
-    LIB_FUNCTION("mW3EHwAVHPA", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceCreateTrackList);
-    LIB_FUNCTION("EF1lpApBn4s", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceRemoveTrackList);
-    LIB_FUNCTION("R1SLegxzCGU", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceInsertTrackEntry);
-    LIB_FUNCTION("QEIJRZErmxQ", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceRemoveTrackEntry);
-    LIB_FUNCTION("qYbmAxRGuq8", "libSceMusicPlayerService", 1, "libSceMusicPlayerService",
-                 sceMusicPlayerServiceGetTrackListVersion);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceMusicPlayerService", 1, "libSceMusicPlayerService");
+    lib.Export<&sceMusicPlayerServiceInitialize>("WypjBw-l+pE");
+    lib.Export<&sceMusicPlayerServiceInitialize2>("xT55MQDY9lg");
+    lib.Export<&sceMusicPlayerServiceInitialize3>("sY8beqtqGv0");
+    lib.Export<&sceMusicPlayerServiceTerminate>("uZXjTVsS-hU");
+    lib.Export<&sceMusicPlayerServiceSetUsbStorageDeviceInfo>("JlbWOi1Webo");
+    lib.Export<&sceMusicPlayerServiceRemoveAllData>("-JE2KLnsg9I");
+    lib.Export<&sceMusicPlayerServiceSetTrackList>("4cuKd4S83xw");
+    lib.Export<&sceMusicPlayerServiceSetTrackList2>("iawJpYIQM7s");
+    lib.Export<&sceMusicPlayerServicePlay>("KblnYfZ5AGM");
+    lib.Export<&sceMusicPlayerServicePlayStartByTime>("kMb+qpZTQ18");
+    lib.Export<&sceMusicPlayerServiceStop>("7Ayp3diNYnk");
+    lib.Export<&sceMusicPlayerServicePause>("fIii6-0Adxc");
+    lib.Export<&sceMusicPlayerServiceUnpause>("DLXiDjC1D1A");
+    lib.Export<&sceMusicPlayerServiceNextTrack>("M76dl-GnCs8");
+    lib.Export<&sceMusicPlayerServicePreviousTrack>("NuJT-nmTqrI");
+    lib.Export<&sceMusicPlayerServiceSeek>("5LhFvqzrcug");
+    lib.Export<&sceMusicPlayerServiceSetAudioVolume>("tMgpmzMA4Zc");
+    lib.Export<&sceMusicPlayerServiceGetAudioVolume>("3KChwrxsVPg");
+    lib.Export<&sceMusicPlayerServiceSetShuffle>("DMvAm4HFKg0");
+    lib.Export<&sceMusicPlayerServiceSetRepeatMode>("+uCwAp6KYtQ");
+    lib.Export<&sceMusicPlayerServiceGetPlayStatusExtension>("TVe6T-UKcoc");
+    lib.Export<&sceMusicPlayerServiceGetCurrentPlayStatus>("CNsRsR5a+qc");
+    lib.Export<&sceMusicPlayerServiceReceiveEvent>("Py0XtCoi5IU");
+    lib.Export<&sceMusicPlayerServiceGetPlaybackResults>("1+KpQYgv1zk");
+    lib.Export<&sceMusicPlayerServiceGetTrackInfo>("wHKiDjNLQwI");
+    lib.Export<&sceMusicPlayerServiceBeginTransaction>("AbiIaBA50I0");
+    lib.Export<&sceMusicPlayerServiceEndTransaction>("7SOVShNUDXo");
+    lib.Export<&sceMusicPlayerServiceCreateTrackList>("mW3EHwAVHPA");
+    lib.Export<&sceMusicPlayerServiceRemoveTrackList>("EF1lpApBn4s");
+    lib.Export<&sceMusicPlayerServiceInsertTrackEntry>("R1SLegxzCGU");
+    lib.Export<&sceMusicPlayerServiceRemoveTrackEntry>("QEIJRZErmxQ");
+    lib.Export<&sceMusicPlayerServiceGetTrackListVersion>("qYbmAxRGuq8");
 }
 
 bool IsBgmPlaying() {

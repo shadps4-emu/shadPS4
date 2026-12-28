@@ -4,13 +4,13 @@
 #include "common/elf_info.h"
 #include "common/logging/log.h"
 #include "core/emulator_settings.h"
+#include "core/kernel/kernel.h"
 #include "core/libraries/camera/camera.h"
 #include "core/libraries/camera/camera_helpers.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/kernel/memory.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
-#include "core/memory/kernel.h"
 
 #include <utility>
 
@@ -18,6 +18,13 @@
 #include "SDL3/SDL_camera.h"
 
 namespace Libraries::Camera {
+
+struct LibkernelImports {
+    Symbol<&Kernel::sceKernelMapNamedSystemFlexibleMemory, "kc+LEEIYakc">
+        sceKernelMapNamedSystemFlexibleMemory;
+};
+
+static const LibkernelImports* g_libkernel{};
 
 bool g_library_opened = false;
 s32 g_firmware_version = 0;
@@ -231,7 +238,7 @@ s32 PS4_SYSV_ABI sceCameraOpen(Libraries::UserService::OrbisUserServiceUserId us
         constexpr s32 camera_system_mem_size = 0xfd0000;
         VAddr camera_garlic_pool = 0xfd0000000;
 
-        s32 ret = Libraries::Kernel::sceKernelMapNamedSystemFlexibleMemory(
+        s32 ret = g_libkernel->sceKernelMapNamedSystemFlexibleMemory(
             &camera_garlic_pool, camera_system_mem_size,
             (s32)(Core::MemoryProt::CpuReadWrite | Core::MemoryProt::GpuRead), 0,
             "SceCameraGpuGarlicPool");
@@ -381,92 +388,89 @@ s32 PS4_SYSV_ABI sceCameraStopByHandle(s32 handle) {
     return sceCameraStop(handle);
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    Libraries::Kernel::sceKernelGetCompiledSdkVersion(&g_firmware_version);
+void RegisterLib(HleModuleDefinition& module) {
+    g_libkernel = &module.AddImports<LibkernelImports>("libkernel", "libkernel", 1);
 
-    LIB_FUNCTION("QhjrPkRPUZQ", "libSceCamera", 1, "libSceCamera", sceCameraAccGetData);
-    LIB_FUNCTION("UFonL7xopFM", "libSceCamera", 1, "libSceCamera", sceCameraAudioClose);
-    LIB_FUNCTION("fkZE7Hup2ro", "libSceCamera", 1, "libSceCamera", sceCameraAudioGetData);
-    LIB_FUNCTION("hftC5A1C8OQ", "libSceCamera", 1, "libSceCamera", sceCameraAudioGetData2);
-    LIB_FUNCTION("DhqqFiBU+6g", "libSceCamera", 1, "libSceCamera", sceCameraAudioOpen);
-    LIB_FUNCTION("wyU98EXAYxU", "libSceCamera", 1, "libSceCamera", sceCameraAudioReset);
-    LIB_FUNCTION("Y0pCDajzkVQ", "libSceCamera", 1, "libSceCamera", sceCameraChangeAppModuleState);
-    LIB_FUNCTION("OMS9LlcrvBo", "libSceCamera", 1, "libSceCamera", sceCameraClose);
-    LIB_FUNCTION("ztqH5qNTpTk", "libSceCamera", 1, "libSceCamera", sceCameraCloseByHandle);
-    LIB_FUNCTION("nBH6i2s4Glc", "libSceCamera", 1, "libSceCamera", sceCameraDeviceOpen);
-    LIB_FUNCTION("0btIPD5hg5A", "libSceCamera", 1, "libSceCamera", sceCameraGetAttribute);
-    LIB_FUNCTION("oEi6vM-3E2c", "libSceCamera", 1, "libSceCamera", sceCameraGetAutoExposureGain);
-    LIB_FUNCTION("qTPRMh4eY60", "libSceCamera", 1, "libSceCamera", sceCameraGetAutoWhiteBalance);
-    LIB_FUNCTION("hHA1frlMxYE", "libSceCamera", 1, "libSceCamera", sceCameraGetCalibData);
-    LIB_FUNCTION("5Oie5RArfWs", "libSceCamera", 1, "libSceCamera", sceCameraGetCalibDataFromDevice);
-    LIB_FUNCTION("RHYJ7GKOSMg", "libSceCamera", 1, "libSceCamera", sceCameraGetCalibrationData);
-    LIB_FUNCTION("ZaqmGEtYuL0", "libSceCamera", 1, "libSceCamera", sceCameraGetConfig);
-    LIB_FUNCTION("a5xFueMZIMs", "libSceCamera", 1, "libSceCamera", sceCameraGetContrast);
-    LIB_FUNCTION("tslCukqFE+E", "libSceCamera", 1, "libSceCamera",
-                 sceCameraGetDefectivePixelCancellation);
-    LIB_FUNCTION("DSOLCrc3Kh8", "libSceCamera", 1, "libSceCamera", sceCameraGetDeviceConfig);
-    LIB_FUNCTION("n+rFeP1XXyM", "libSceCamera", 1, "libSceCamera",
-                 sceCameraGetDeviceConfigWithoutHandle);
-    LIB_FUNCTION("jTJCdyv9GLU", "libSceCamera", 1, "libSceCamera", sceCameraGetDeviceID);
-    LIB_FUNCTION("-H3UwGQvNZI", "libSceCamera", 1, "libSceCamera", sceCameraGetDeviceIDWithoutOpen);
-    LIB_FUNCTION("WZpxnSAM-ds", "libSceCamera", 1, "libSceCamera", sceCameraGetDeviceInfo);
-    LIB_FUNCTION("ObIste7hqdk", "libSceCamera", 1, "libSceCamera", sceCameraGetExposureGain);
-    LIB_FUNCTION("mxgMmR+1Kr0", "libSceCamera", 1, "libSceCamera", sceCameraGetFrameData);
-    LIB_FUNCTION("WVox2rwGuSc", "libSceCamera", 1, "libSceCamera", sceCameraGetGamma);
-    LIB_FUNCTION("zrIUDKZx0iE", "libSceCamera", 1, "libSceCamera", sceCameraGetHue);
-    LIB_FUNCTION("XqYRHc4aw3w", "libSceCamera", 1, "libSceCamera", sceCameraGetLensCorrection);
-    LIB_FUNCTION("B260o9pSzM8", "libSceCamera", 1, "libSceCamera", sceCameraGetMmapConnectedCount);
-    LIB_FUNCTION("ULxbwqiYYuU", "libSceCamera", 1, "libSceCamera", sceCameraGetProductInfo);
-    LIB_FUNCTION("olojYZKYiYs", "libSceCamera", 1, "libSceCamera", sceCameraGetRegister);
-    LIB_FUNCTION("hawKak+Auw4", "libSceCamera", 1, "libSceCamera", sceCameraGetRegistryInfo);
-    LIB_FUNCTION("RTDOsWWqdME", "libSceCamera", 1, "libSceCamera", sceCameraGetSaturation);
-    LIB_FUNCTION("c6Fp9M1EXXc", "libSceCamera", 1, "libSceCamera", sceCameraGetSharpness);
-    LIB_FUNCTION("IAz2HgZQWzE", "libSceCamera", 1, "libSceCamera", sceCameraGetVrCaptureInfo);
-    LIB_FUNCTION("HX5524E5tMY", "libSceCamera", 1, "libSceCamera", sceCameraGetWhiteBalance);
-    LIB_FUNCTION("0wnf2a60FqI", "libSceCamera", 1, "libSceCamera",
-                 sceCameraInitializeRegistryCalibData);
-    LIB_FUNCTION("p6n3Npi3YY4", "libSceCamera", 1, "libSceCamera", sceCameraIsAttached);
-    LIB_FUNCTION("wQfd7kfRZvo", "libSceCamera", 1, "libSceCamera", sceCameraIsConfigChangeDone);
-    LIB_FUNCTION("U3BVwQl2R5Q", "libSceCamera", 1, "libSceCamera", sceCameraIsValidFrameData);
-    LIB_FUNCTION("BHn83xrF92E", "libSceCamera", 1, "libSceCamera", sceCameraOpen);
-    LIB_FUNCTION("eTywOSWsEiI", "libSceCamera", 1, "libSceCamera", sceCameraOpenByModuleId);
-    LIB_FUNCTION("py8p6kZcHmA", "libSceCamera", 1, "libSceCamera", sceCameraRemoveAppModuleFocus);
-    LIB_FUNCTION("j5isFVIlZLk", "libSceCamera", 1, "libSceCamera", sceCameraSetAppModuleFocus);
-    LIB_FUNCTION("doPlf33ab-U", "libSceCamera", 1, "libSceCamera", sceCameraSetAttribute);
-    LIB_FUNCTION("96F7zp1Xo+k", "libSceCamera", 1, "libSceCamera", sceCameraSetAttributeInternal);
-    LIB_FUNCTION("yfSdswDaElo", "libSceCamera", 1, "libSceCamera", sceCameraSetAutoExposureGain);
-    LIB_FUNCTION("zIKL4kZleuc", "libSceCamera", 1, "libSceCamera", sceCameraSetAutoWhiteBalance);
-    LIB_FUNCTION("LEMk5cTHKEA", "libSceCamera", 1, "libSceCamera", sceCameraSetCalibData);
-    LIB_FUNCTION("VQ+5kAqsE2Q", "libSceCamera", 1, "libSceCamera", sceCameraSetConfig);
-    LIB_FUNCTION("9+SNhbctk64", "libSceCamera", 1, "libSceCamera", sceCameraSetConfigInternal);
-    LIB_FUNCTION("3i5MEzrC1pg", "libSceCamera", 1, "libSceCamera", sceCameraSetContrast);
-    LIB_FUNCTION("vejouEusC7g", "libSceCamera", 1, "libSceCamera", sceCameraSetDebugStop);
-    LIB_FUNCTION("jMv40y2A23g", "libSceCamera", 1, "libSceCamera",
-                 sceCameraSetDefectivePixelCancellation);
-    LIB_FUNCTION("vER3cIMBHqI", "libSceCamera", 1, "libSceCamera",
-                 sceCameraSetDefectivePixelCancellationInternal);
-    LIB_FUNCTION("wgBMXJJA6K4", "libSceCamera", 1, "libSceCamera", sceCameraSetExposureGain);
-    LIB_FUNCTION("jeTpU0MqKU0", "libSceCamera", 1, "libSceCamera", sceCameraSetForceActivate);
-    LIB_FUNCTION("lhEIsHzB8r4", "libSceCamera", 1, "libSceCamera", sceCameraSetGamma);
-    LIB_FUNCTION("QI8GVJUy2ZY", "libSceCamera", 1, "libSceCamera", sceCameraSetHue);
-    LIB_FUNCTION("K7W7H4ZRwbc", "libSceCamera", 1, "libSceCamera", sceCameraSetLensCorrection);
-    LIB_FUNCTION("eHa3vhGu2rQ", "libSceCamera", 1, "libSceCamera",
-                 sceCameraSetLensCorrectionInternal);
-    LIB_FUNCTION("lS0tM6n+Q5E", "libSceCamera", 1, "libSceCamera", sceCameraSetProcessFocus);
-    LIB_FUNCTION("NVITuK83Z7o", "libSceCamera", 1, "libSceCamera",
-                 sceCameraSetProcessFocusByHandle);
-    LIB_FUNCTION("8MjO05qk5hA", "libSceCamera", 1, "libSceCamera", sceCameraSetRegister);
-    LIB_FUNCTION("bSKEi2PzzXI", "libSceCamera", 1, "libSceCamera", sceCameraSetSaturation);
-    LIB_FUNCTION("P-7MVfzvpsM", "libSceCamera", 1, "libSceCamera", sceCameraSetSharpness);
-    LIB_FUNCTION("3VJOpzKoIeM", "libSceCamera", 1, "libSceCamera", sceCameraSetTrackerMode);
-    LIB_FUNCTION("nnR7KAIDPv8", "libSceCamera", 1, "libSceCamera", sceCameraSetUacModeInternal);
-    LIB_FUNCTION("wpeyFwJ+UEI", "libSceCamera", 1, "libSceCamera", sceCameraSetVideoSync);
-    LIB_FUNCTION("8WtmqmE4edw", "libSceCamera", 1, "libSceCamera", sceCameraSetVideoSyncInternal);
-    LIB_FUNCTION("k3zPIcgFNv0", "libSceCamera", 1, "libSceCamera", sceCameraSetWhiteBalance);
-    LIB_FUNCTION("9EpRYMy7rHU", "libSceCamera", 1, "libSceCamera", sceCameraStart);
-    LIB_FUNCTION("cLxF1QtHch0", "libSceCamera", 1, "libSceCamera", sceCameraStartByHandle);
-    LIB_FUNCTION("2G2C0nmd++M", "libSceCamera", 1, "libSceCamera", sceCameraStop);
-    LIB_FUNCTION("+X1Kgnn3bzg", "libSceCamera", 1, "libSceCamera", sceCameraStopByHandle);
+    g_firmware_version = Core::GetGuestCompiledSdkVersion();
+
+    auto& lib = module.AddLibrary("libSceCamera", 1, "libSceCamera");
+    lib.Export<&sceCameraAccGetData>("QhjrPkRPUZQ");
+    lib.Export<&sceCameraAudioClose>("UFonL7xopFM");
+    lib.Export<&sceCameraAudioGetData>("fkZE7Hup2ro");
+    lib.Export<&sceCameraAudioGetData2>("hftC5A1C8OQ");
+    lib.Export<&sceCameraAudioOpen>("DhqqFiBU+6g");
+    lib.Export<&sceCameraAudioReset>("wyU98EXAYxU");
+    lib.Export<&sceCameraChangeAppModuleState>("Y0pCDajzkVQ");
+    lib.Export<&sceCameraClose>("OMS9LlcrvBo");
+    lib.Export<&sceCameraCloseByHandle>("ztqH5qNTpTk");
+    lib.Export<&sceCameraDeviceOpen>("nBH6i2s4Glc");
+    lib.Export<&sceCameraGetAttribute>("0btIPD5hg5A");
+    lib.Export<&sceCameraGetAutoExposureGain>("oEi6vM-3E2c");
+    lib.Export<&sceCameraGetAutoWhiteBalance>("qTPRMh4eY60");
+    lib.Export<&sceCameraGetCalibData>("hHA1frlMxYE");
+    lib.Export<&sceCameraGetCalibDataFromDevice>("5Oie5RArfWs");
+    lib.Export<&sceCameraGetCalibrationData>("RHYJ7GKOSMg");
+    lib.Export<&sceCameraGetConfig>("ZaqmGEtYuL0");
+    lib.Export<&sceCameraGetContrast>("a5xFueMZIMs");
+    lib.Export<&sceCameraGetDefectivePixelCancellation>("tslCukqFE+E");
+    lib.Export<&sceCameraGetDeviceConfig>("DSOLCrc3Kh8");
+    lib.Export<&sceCameraGetDeviceConfigWithoutHandle>("n+rFeP1XXyM");
+    lib.Export<&sceCameraGetDeviceID>("jTJCdyv9GLU");
+    lib.Export<&sceCameraGetDeviceIDWithoutOpen>("-H3UwGQvNZI");
+    lib.Export<&sceCameraGetDeviceInfo>("WZpxnSAM-ds");
+    lib.Export<&sceCameraGetExposureGain>("ObIste7hqdk");
+    lib.Export<&sceCameraGetFrameData>("mxgMmR+1Kr0");
+    lib.Export<&sceCameraGetGamma>("WVox2rwGuSc");
+    lib.Export<&sceCameraGetHue>("zrIUDKZx0iE");
+    lib.Export<&sceCameraGetLensCorrection>("XqYRHc4aw3w");
+    lib.Export<&sceCameraGetMmapConnectedCount>("B260o9pSzM8");
+    lib.Export<&sceCameraGetProductInfo>("ULxbwqiYYuU");
+    lib.Export<&sceCameraGetRegister>("olojYZKYiYs");
+    lib.Export<&sceCameraGetRegistryInfo>("hawKak+Auw4");
+    lib.Export<&sceCameraGetSaturation>("RTDOsWWqdME");
+    lib.Export<&sceCameraGetSharpness>("c6Fp9M1EXXc");
+    lib.Export<&sceCameraGetVrCaptureInfo>("IAz2HgZQWzE");
+    lib.Export<&sceCameraGetWhiteBalance>("HX5524E5tMY");
+    lib.Export<&sceCameraInitializeRegistryCalibData>("0wnf2a60FqI");
+    lib.Export<&sceCameraIsAttached>("p6n3Npi3YY4");
+    lib.Export<&sceCameraIsConfigChangeDone>("wQfd7kfRZvo");
+    lib.Export<&sceCameraIsValidFrameData>("U3BVwQl2R5Q");
+    lib.Export<&sceCameraOpen>("BHn83xrF92E");
+    lib.Export<&sceCameraOpenByModuleId>("eTywOSWsEiI");
+    lib.Export<&sceCameraRemoveAppModuleFocus>("py8p6kZcHmA");
+    lib.Export<&sceCameraSetAppModuleFocus>("j5isFVIlZLk");
+    lib.Export<&sceCameraSetAttribute>("doPlf33ab-U");
+    lib.Export<&sceCameraSetAttributeInternal>("96F7zp1Xo+k");
+    lib.Export<&sceCameraSetAutoExposureGain>("yfSdswDaElo");
+    lib.Export<&sceCameraSetAutoWhiteBalance>("zIKL4kZleuc");
+    lib.Export<&sceCameraSetCalibData>("LEMk5cTHKEA");
+    lib.Export<&sceCameraSetConfig>("VQ+5kAqsE2Q");
+    lib.Export<&sceCameraSetConfigInternal>("9+SNhbctk64");
+    lib.Export<&sceCameraSetContrast>("3i5MEzrC1pg");
+    lib.Export<&sceCameraSetDebugStop>("vejouEusC7g");
+    lib.Export<&sceCameraSetDefectivePixelCancellation>("jMv40y2A23g");
+    lib.Export<&sceCameraSetDefectivePixelCancellationInternal>("vER3cIMBHqI");
+    lib.Export<&sceCameraSetExposureGain>("wgBMXJJA6K4");
+    lib.Export<&sceCameraSetForceActivate>("jeTpU0MqKU0");
+    lib.Export<&sceCameraSetGamma>("lhEIsHzB8r4");
+    lib.Export<&sceCameraSetHue>("QI8GVJUy2ZY");
+    lib.Export<&sceCameraSetLensCorrection>("K7W7H4ZRwbc");
+    lib.Export<&sceCameraSetLensCorrectionInternal>("eHa3vhGu2rQ");
+    lib.Export<&sceCameraSetProcessFocus>("lS0tM6n+Q5E");
+    lib.Export<&sceCameraSetProcessFocusByHandle>("NVITuK83Z7o");
+
+    lib.Export<&sceCameraSetRegister>("8MjO05qk5hA");
+    lib.Export<&sceCameraSetSaturation>("bSKEi2PzzXI");
+    lib.Export<&sceCameraSetSharpness>("P-7MVfzvpsM");
+    lib.Export<&sceCameraSetTrackerMode>("3VJOpzKoIeM");
+    lib.Export<&sceCameraSetUacModeInternal>("nnR7KAIDPv8");
+    lib.Export<&sceCameraSetVideoSync>("wpeyFwJ+UEI");
+    lib.Export<&sceCameraSetVideoSyncInternal>("8WtmqmE4edw");
+    lib.Export<&sceCameraSetWhiteBalance>("k3zPIcgFNv0");
+    lib.Export<&sceCameraStart>("9EpRYMy7rHU");
+    lib.Export<&sceCameraStartByHandle>("cLxF1QtHch0");
+    lib.Export<&sceCameraStop>("2G2C0nmd++M");
+    lib.Export<&sceCameraStopByHandle>("+X1Kgnn3bzg");
 };
 
 } // namespace Libraries::Camera

@@ -506,18 +506,17 @@ s32 PS4_SYSV_ABI sceAudiodecDecode2WithPriority(s32 handle, OrbisAudiodecCtrl* c
     return DecodeInternal(handle, ctrl, priority);
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("VjhsmxpcezI", "libSceAudiodec", 1, "libSceAudiodec", sceAudiodecInitLibrary);
-    LIB_FUNCTION("h5jSB2QIDV0", "libSceAudiodec", 1, "libSceAudiodec", sceAudiodecTermLibrary);
-    LIB_FUNCTION("O3f1sLMWRvs", "libSceAudiodec", 1, "libSceAudiodec", sceAudiodecCreateDecoder);
-    LIB_FUNCTION("Tp+ZEy69mLk", "libSceAudiodec", 1, "libSceAudiodec", sceAudiodecDeleteDecoder);
-    LIB_FUNCTION("6Vf9WTLDoss", "libSceAudiodec", 1, "libSceAudiodec", sceAudiodecClearContext);
-    LIB_FUNCTION("KHXHMDLkILw", "libSceAudiodec", 1, "libSceAudiodec", sceAudiodecDecode);
-    LIB_FUNCTION("+eFOGH-2A8M", "libSceAudiodec", 1, "libSceAudiodec", sceAudiodecDecode2);
-    LIB_FUNCTION("VUMO2kAbo7w", "libSceAudiodec", 1, "libSceAudiodec",
-                 sceAudiodecDecodeWithPriority);
-    LIB_FUNCTION("S4per83VASY", "libSceAudiodec", 1, "libSceAudiodec",
-                 sceAudiodecDecode2WithPriority);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceAudiodec", 1, "libSceAudiodec");
+    lib.Export<&sceAudiodecInitLibrary>("VjhsmxpcezI");
+    lib.Export<&sceAudiodecTermLibrary>("h5jSB2QIDV0");
+    lib.Export<&sceAudiodecCreateDecoder>("O3f1sLMWRvs");
+    lib.Export<&sceAudiodecDeleteDecoder>("Tp+ZEy69mLk");
+    lib.Export<&sceAudiodecClearContext>("6Vf9WTLDoss");
+    lib.Export<&sceAudiodecDecode>("KHXHMDLkILw");
+    lib.Export<&sceAudiodecDecode2>("+eFOGH-2A8M");
+    lib.Export<&sceAudiodecDecodeWithPriority>("VUMO2kAbo7w");
+    lib.Export<&sceAudiodecDecode2WithPriority>("S4per83VASY");
 }
 
 } // namespace Libraries::Audiodec

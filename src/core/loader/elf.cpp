@@ -190,6 +190,12 @@ void Elf::Open(const std::filesystem::path& file_name) {
 
 void Elf::Open(std::unique_ptr<Core::FileSys::IFile> handle) {
     m_f.Reset(std::move(handle));
+    m_self_id_header = {};
+    m_elf_header = {};
+    m_elf_phdr.clear();
+    m_elf_shdr.clear();
+    m_self_segments.clear();
+    is_self = false;
     if (!m_f.IsOpen()) {
         return;
     }
@@ -202,44 +208,55 @@ void Elf::Open(std::unique_ptr<Core::FileSys::IFile> handle) {
         m_f.Seek(0, SeekOrigin::SetOrigin);
     } else {
         m_self_segments.resize(m_self.segment_count);
-        m_f.Read(m_self_segments);
+        if (m_f.Read(m_self_segments) != m_self_segments.size()) {
+            return;
+        }
     }
 
-    const u64 elf_header_pos = m_f.Tell();
-    m_f.Read(m_elf_header);
-    if (!IsElfFile()) {
+    const s64 header_pos = m_f.Tell();
+    if (header_pos < 0 || !m_f.ReadObject(m_elf_header) || !IsElfFile()) {
+        m_elf_header = {};
         return;
     }
+    const u64 elf_header_pos = header_pos;
 
     const auto load_headers = [this]<typename T>(std::vector<T>& out, u64 offset, u16 num) {
         if (!num) {
-            return;
+            return true;
         }
-
+        const u64 size = m_f.GetSize();
+        if (offset > size || u64{num} * sizeof(T) > size - offset) {
+            return false;
+        }
         out.resize(num);
         if (!m_f.Seek(offset, SeekOrigin::SetOrigin)) {
             LOG_CRITICAL(Loader, "Failed to seek to header tables");
-            return;
+            return false;
         }
-        m_f.Read(out);
+        return m_f.Read(out) == out.size();
     };
 
-    load_headers(m_elf_phdr, elf_header_pos + m_elf_header.e_phoff, m_elf_header.e_phnum);
-    load_headers(m_elf_shdr, elf_header_pos + m_elf_header.e_shoff, m_elf_header.e_shnum);
+    if (m_elf_header.e_phoff > m_f.GetSize() ||
+        !load_headers(m_elf_phdr, elf_header_pos + m_elf_header.e_phoff, m_elf_header.e_phnum)) {
+        m_elf_header = {};
+        m_elf_phdr.clear();
+        return;
+    }
+    if (m_elf_header.e_shoff > m_f.GetSize() ||
+        !load_headers(m_elf_shdr, elf_header_pos + m_elf_header.e_shoff, m_elf_header.e_shnum)) {
+        m_elf_shdr.clear();
+    }
 
-    if (is_self) {
-        u64 header_size = 0;
-        header_size += sizeof(self_header);
-        header_size += sizeof(self_segment_header) * m_self.segment_count;
-        header_size += sizeof(elf_header);
-        header_size += m_elf_header.e_phnum * m_elf_header.e_phentsize;
-        header_size += m_elf_header.e_shnum * m_elf_header.e_shentsize;
-        header_size += 15;
-        header_size &= ~15; // Align
-
-        if (m_elf_header.e_ehsize - header_size >= sizeof(elf_program_id_header)) {
-            m_f.Seek(header_size, SeekOrigin::SetOrigin);
-            m_f.ReadObject(m_self_id_header);
+    if (is_self && m_elf_header.e_phoff <= m_self.header_size) {
+        const u64 phdr_end = elf_header_pos + m_elf_header.e_phoff +
+                             u64{m_elf_header.e_phnum} * sizeof(elf_program_header);
+        const u64 header_size = (phdr_end + 15) & ~u64{15};
+        if (header_size <= m_self.header_size &&
+            m_self.header_size - header_size >= sizeof(elf_program_id_header) &&
+            m_f.Seek(header_size, SeekOrigin::SetOrigin)) {
+            if (!m_f.ReadObject(m_self_id_header)) {
+                m_self_id_header = {};
+            }
         }
     }
 }
@@ -303,10 +320,10 @@ bool Elf::IsElfFile() const {
         return false;
     }
 
-    if (m_elf_header.e_type != ET_SCE_DYNEXEC && m_elf_header.e_type != ET_SCE_DYNAMIC &&
-        m_elf_header.e_type != ET_SCE_EXEC) {
-        LOG_INFO(Loader, "e_type expected 0xFE10 OR 0xFE18 OR 0xfe00 is ({:#x})",
-                 static_cast<u32>(m_elf_header.e_type));
+    if (m_elf_header.e_type != ET_EXEC && m_elf_header.e_type != ET_SCE_EXEC &&
+        m_elf_header.e_type != ET_SCE_REPLAY_EXEC && m_elf_header.e_type != ET_SCE_DYNEXEC &&
+        m_elf_header.e_type != ET_SCE_DYNAMIC) {
+        LOG_INFO(Loader, "Unsupported ELF e_type ({:#x})", static_cast<u32>(m_elf_header.e_type));
         return false;
     }
 
@@ -485,33 +502,34 @@ void Elf::LoadSegment(u64 virtual_addr, u64 file_offset, u64 size) {
 }
 
 bool Elf::TryLoadSegment(u64 virtual_addr, u64 file_offset, u64 size) {
-    if (!is_self) {
-        // It's elf file
-        if (!m_f.Seek(file_offset, SeekOrigin::SetOrigin)) {
-            LOG_CRITICAL(Loader, "Failed to seek to ELF header");
-            return false;
-        }
-        m_f.ReadRaw<u8>(reinterpret_cast<u8*>(virtual_addr), size);
+    if (size == 0) {
         return true;
     }
-
-    for (uint16_t i = 0; i < m_self.segment_count; i++) {
-        const auto& seg = m_self_segments[i];
-
-        if (seg.IsBlocked()) {
-            auto phdr_id = seg.GetId();
-            const auto& phdr = m_elf_phdr[phdr_id];
-
-            if (file_offset >= phdr.p_offset && file_offset < phdr.p_offset + phdr.p_filesz) {
-                auto offset = file_offset - phdr.p_offset;
-                if (!m_f.Seek(offset + seg.file_offset, SeekOrigin::SetOrigin)) {
-                    LOG_CRITICAL(Loader, "Failed to seek to segment");
-                    return false;
-                }
-                m_f.ReadRaw<u8>(reinterpret_cast<u8*>(virtual_addr), size);
-                return true;
-            }
+    const u64 file_size = m_f.GetSize();
+    if (!is_self) {
+        if (file_offset > file_size || size > file_size - file_offset ||
+            !m_f.Seek(file_offset, SeekOrigin::SetOrigin)) {
+            return false;
         }
+        return m_f.ReadRaw<u8>(reinterpret_cast<u8*>(virtual_addr), size) == size;
+    }
+
+    for (const auto& seg : m_self_segments) {
+        const auto id = seg.GetId();
+        if (!seg.IsBlocked() || id >= m_elf_phdr.size()) {
+            continue;
+        }
+        const auto& phdr = m_elf_phdr[id];
+        if (file_offset < phdr.p_offset || file_offset - phdr.p_offset >= phdr.p_filesz) {
+            continue;
+        }
+        const auto offset = file_offset - phdr.p_offset;
+        if (size > phdr.p_filesz - offset || seg.file_offset > file_size ||
+            offset > file_size - seg.file_offset || size > file_size - seg.file_offset - offset ||
+            !m_f.Seek(seg.file_offset + offset, SeekOrigin::SetOrigin)) {
+            return false;
+        }
+        return m_f.ReadRaw<u8>(reinterpret_cast<u8*>(virtual_addr), size) == size;
     }
     return false;
 }

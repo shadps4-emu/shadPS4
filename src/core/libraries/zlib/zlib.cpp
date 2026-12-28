@@ -30,7 +30,19 @@ struct InflateResult {
     s32 status;
 };
 
-static Kernel::Thread task_thread;
+struct LibkernelImports {
+    Symbol<&Kernel::posix_pthread_attr_destroy, "zHchY8ft5pk"> posix_pthread_attr_destroy;
+    Symbol<&Kernel::posix_pthread_attr_init, "wtkt-teR1so"> posix_pthread_attr_init;
+    Symbol<&Kernel::posix_pthread_attr_setstacksize, "2Q0z6rnBrTE"> posix_pthread_attr_setstacksize;
+    Symbol<&Kernel::posix_pthread_create, "OxhIB8LB-PQ"> posix_pthread_create;
+    Symbol<&Kernel::posix_pthread_join, "h9CcP3J0oVM"> posix_pthread_join;
+};
+
+static const LibkernelImports* g_libkernel{};
+static constexpr size_t ZlibTaskThreadStackSize = 1_MB;
+
+static Kernel::PthreadT task_thread{};
+static std::stop_source task_thread_stop;
 
 static std::mutex mutex;
 static std::queue<InflateTask> task_queue;
@@ -74,9 +86,14 @@ void ZlibTaskThread(const std::stop_token& stop) {
     }
 }
 
+static void* PS4_SYSV_ABI ZlibTaskThreadEntry(void*) {
+    ZlibTaskThread(task_thread_stop.get_token());
+    return nullptr;
+}
+
 s32 PS4_SYSV_ABI sceZlibInitialize(const void* buffer, u32 length) {
     LOG_INFO(Lib_Zlib, "called");
-    if (task_thread.Joinable()) {
+    if (task_thread != nullptr) {
         return ORBIS_ZLIB_ERROR_ALREADY_INITIALIZED;
     }
 
@@ -86,14 +103,19 @@ s32 PS4_SYSV_ABI sceZlibInitialize(const void* buffer, u32 length) {
     results.clear();
     next_request_id = 1;
 
-    task_thread.Run([](const std::stop_token& stop) { ZlibTaskThread(stop); });
+    task_thread_stop = std::stop_source{};
+    Kernel::PthreadAttrT attr{};
+    g_libkernel->posix_pthread_attr_init(&attr);
+    g_libkernel->posix_pthread_attr_setstacksize(&attr, ZlibTaskThreadStackSize);
+    g_libkernel->posix_pthread_create(&task_thread, &attr, ZlibTaskThreadEntry, nullptr);
+    g_libkernel->posix_pthread_attr_destroy(&attr);
     return ORBIS_OK;
 }
 
 s32 PS4_SYSV_ABI sceZlibInflate(const void* src, u32 src_len, void* dst, u32 dst_len,
                                 u64* request_id) {
     LOG_DEBUG(Lib_Zlib, "called");
-    if (!task_thread.Joinable()) {
+    if (task_thread == nullptr) {
         return ORBIS_ZLIB_ERROR_NOT_INITIALIZED;
     }
     if (!src || !src_len || !dst || !dst_len || !request_id || dst_len > 64_KB ||
@@ -118,7 +140,7 @@ s32 PS4_SYSV_ABI sceZlibInflate(const void* src, u32 src_len, void* dst, u32 dst
 
 s32 PS4_SYSV_ABI sceZlibWaitForDone(u64* request_id, const u32* timeout) {
     LOG_DEBUG(Lib_Zlib, "called");
-    if (!task_thread.Joinable()) {
+    if (task_thread == nullptr) {
         return ORBIS_ZLIB_ERROR_NOT_INITIALIZED;
     }
     if (!request_id) {
@@ -144,7 +166,7 @@ s32 PS4_SYSV_ABI sceZlibWaitForDone(u64* request_id, const u32* timeout) {
 
 s32 PS4_SYSV_ABI sceZlibGetResult(const u64 request_id, u32* dst_length, s32* status) {
     LOG_DEBUG(Lib_Zlib, "called");
-    if (!task_thread.Joinable()) {
+    if (task_thread == nullptr) {
         return ORBIS_ZLIB_ERROR_NOT_INITIALIZED;
     }
     if (!dst_length || !status) {
@@ -165,19 +187,23 @@ s32 PS4_SYSV_ABI sceZlibGetResult(const u64 request_id, u32* dst_length, s32* st
 
 s32 PS4_SYSV_ABI sceZlibFinalize() {
     LOG_INFO(Lib_Zlib, "called");
-    if (!task_thread.Joinable()) {
+    if (task_thread == nullptr) {
         return ORBIS_ZLIB_ERROR_NOT_INITIALIZED;
     }
-    task_thread.Stop();
+    task_thread_stop.request_stop();
+    g_libkernel->posix_pthread_join(task_thread, nullptr);
+    task_thread = nullptr;
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("m1YErdIXCp4", "libSceZlib", 1, "libSceZlib", sceZlibInitialize);
-    LIB_FUNCTION("6na+Sa-B83w", "libSceZlib", 1, "libSceZlib", sceZlibFinalize);
-    LIB_FUNCTION("TLar1HULv1Q", "libSceZlib", 1, "libSceZlib", sceZlibInflate);
-    LIB_FUNCTION("uB8VlDD4e0s", "libSceZlib", 1, "libSceZlib", sceZlibWaitForDone);
-    LIB_FUNCTION("2eDcGHC0YaM", "libSceZlib", 1, "libSceZlib", sceZlibGetResult);
+void RegisterLib(HleModuleDefinition& module) {
+    g_libkernel = &module.AddImports<LibkernelImports>("libkernel", "libkernel", 1);
+    auto& lib = module.AddLibrary("libSceZlib", 1, "libSceZlib");
+    lib.Export<&sceZlibInitialize>("m1YErdIXCp4");
+    lib.Export<&sceZlibFinalize>("6na+Sa-B83w");
+    lib.Export<&sceZlibInflate>("TLar1HULv1Q");
+    lib.Export<&sceZlibWaitForDone>("uB8VlDD4e0s");
+    lib.Export<&sceZlibGetResult>("2eDcGHC0YaM");
 };
 
 } // namespace Libraries::Zlib

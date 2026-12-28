@@ -8,8 +8,8 @@
 #include <cstdarg> // va_list
 #include <cstddef> // size_t
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::AvPlayer {
@@ -290,6 +290,6 @@ enum class AvPlayerAvSyncMode {
 
 using AvPlayerLogCallback = int PS4_SYSV_ABI (*)(void* p, const char* format, va_list args);
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 
 } // namespace Libraries::AvPlayer

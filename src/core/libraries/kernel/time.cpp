@@ -55,8 +55,7 @@ u64 PS4_SYSV_ABI sceKernelGetCpuFrequency() {
 }
 
 u64 PS4_SYSV_ABI sceKernelGetProcessTime() {
-    // TODO: this timer should support suspends, so initial ptc needs to be updated on wake up
-    return clock->GetTimeUS(initial_host_uptime);
+    return Core::GetGuestProcessTime();
 }
 
 u64 PS4_SYSV_ABI sceKernelGetProcessTimeCounter() {
@@ -68,7 +67,7 @@ u64 PS4_SYSV_ABI sceKernelGetProcessTimeCounterFrequency() {
 }
 
 u64 PS4_SYSV_ABI sceKernelReadTsc() {
-    return Core::ScaleHostTsc(clock->GetUptime());
+    return Core::ReadGuestTsc();
 }
 
 static s32 posix_nanosleep_impl(const OrbisKernelTimespec* rqtp, OrbisKernelTimespec* rmtp,
@@ -490,19 +489,75 @@ s32 PS4_SYSV_ABI sceKernelGettimezone(OrbisKernelTimezone* tz) {
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceKernelConvertLocaltimeToUtc(time_t param_1, int64_t param_2, time_t* seconds,
-                                                OrbisKernelTimezone* timezone, s32* dst_seconds) {
-    if (timezone) {
-        sceKernelGettimezone(timezone);
-        param_1 -= (timezone->tz_minuteswest + timezone->tz_dsttime) * 60;
-        if (seconds) {
-            *seconds = param_1;
-        }
-        if (dst_seconds) {
-            *dst_seconds = timezone->tz_dsttime * 60;
-        }
-    } else {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+namespace {
+
+constexpr s32 DstSeconds = 3600;
+
+struct ZoneInfo {
+    s32 offset_sec;
+    s32 dst_sec;
+};
+
+bool QueryZone(time_t utc, ZoneInfo& zone) {
+    tm tm_val{};
+#ifdef _WIN32
+    if (localtime_s(&tm_val, &utc) != 0) {
+        return false;
+    }
+    _tzset();
+    zone.dst_sec = tm_val.tm_isdst > 0 ? DstSeconds : 0;
+    zone.offset_sec = -static_cast<s32>(_timezone);
+#else
+    if (localtime_r(&utc, &tm_val) == nullptr) {
+        return false;
+    }
+    zone.dst_sec = tm_val.tm_isdst > 0 ? DstSeconds : 0;
+    zone.offset_sec = static_cast<s32>(tm_val.tm_gmtoff) - zone.dst_sec;
+#endif
+    return true;
+}
+
+ZoneInfo ZoneAtUtc(time_t utc) {
+    ZoneInfo zone{};
+    if (QueryZone(utc, zone)) {
+        return zone;
+    }
+    if (QueryZone(time(nullptr), zone)) {
+        zone.dst_sec = 0;
+        return zone;
+    }
+    return {};
+}
+
+} // namespace
+
+s32 PS4_SYSV_ABI sceKernelConvertLocaltimeToUtc(time_t local_time, s32 isdst_hint, time_t* utc_time,
+                                                OrbisTimesec* st, s32* dst_seconds) {
+    const time_t utc_standard = local_time - ZoneAtUtc(local_time).offset_sec;
+    const time_t utc_dst = utc_standard - DstSeconds;
+    const bool standard_valid = ZoneAtUtc(utc_standard).dst_sec == 0;
+    const bool dst_valid = ZoneAtUtc(utc_dst).dst_sec != 0;
+
+    bool use_dst = false;
+    if (standard_valid && dst_valid) {
+        use_dst = isdst_hint > 0;
+    } else if (dst_valid) {
+        use_dst = true;
+    }
+
+    const time_t utc = use_dst ? utc_dst : utc_standard;
+    const ZoneInfo zone = ZoneAtUtc(utc);
+
+    if (utc_time != nullptr) {
+        *utc_time = utc;
+    }
+    if (st != nullptr) {
+        st->t = utc;
+        st->west_sec = zone.offset_sec;
+        st->dst_sec = zone.dst_sec;
+    }
+    if (dst_seconds != nullptr) {
+        *dst_seconds = zone.dst_sec;
     }
     return ORBIS_OK;
 }
@@ -519,52 +574,23 @@ Common::NativeClock* GetClock() {
 } // namespace Dev
 
 s32 PS4_SYSV_ABI sceKernelConvertUtcToLocaltime(time_t time, time_t* local_time,
-                                                struct OrbisTimesec* st, u64* dst_sec) {
+                                                struct OrbisTimesec* st, s32* dst_sec) {
     LOG_TRACE(Kernel, "Called");
-#ifdef _WIN32
-    time_t t = time;
-    struct tm tm_val;
-    localtime_s(&tm_val, &t);
-    s32 is_dst = (tm_val.tm_isdst > 0) ? 1 : 0;
-    s32 dst_sec_val = is_dst ? 3600 : 0;
-    _tzset();
-    s32 west_sec_val = -static_cast<s32>(_timezone);
+    const ZoneInfo zone = ZoneAtUtc(time);
 
     if (local_time != nullptr) {
-        *local_time = time + west_sec_val + dst_sec_val;
+        *local_time = time + zone.offset_sec + zone.dst_sec;
     }
 
     if (st != nullptr) {
         st->t = time;
-        st->west_sec = west_sec_val;
-        st->dst_sec = dst_sec_val;
+        st->west_sec = zone.offset_sec;
+        st->dst_sec = zone.dst_sec;
     }
 
     if (dst_sec != nullptr) {
-        *dst_sec = dst_sec_val;
+        *dst_sec = zone.dst_sec;
     }
-#else
-    time_t t = time;
-    struct tm tm_val;
-    localtime_r(&t, &tm_val);
-    s32 is_dst = (tm_val.tm_isdst > 0) ? 1 : 0;
-    s32 dst_sec_val = is_dst ? 3600 : 0;
-    s32 west_sec_val = static_cast<s32>(tm_val.tm_gmtoff) - dst_sec_val;
-
-    if (local_time != nullptr) {
-        *local_time = time + tm_val.tm_gmtoff;
-    }
-
-    if (st != nullptr) {
-        st->t = time;
-        st->west_sec = west_sec_val;
-        st->dst_sec = dst_sec_val;
-    }
-
-    if (dst_sec != nullptr) {
-        *dst_sec = dst_sec_val;
-    }
-#endif // _WIN32
 
     return ORBIS_OK;
 }
@@ -587,49 +613,68 @@ s32 PS4_SYSV_ABI sceKernelSettimeofday(OrbisKernelTimeval* _tv, OrbisKernelTimez
     return ret;
 }
 
-void RegisterTime(Core::Loader::SymbolsResolver* sym) {
-    clock = std::make_unique<Common::NativeClock>();
-    initial_host_uptime = clock->GetUptime();
-    initial_ptc = sceKernelReadTsc();
-    network_boottime = std::chrono::system_clock::now();
-    initial_uptime = std::chrono::steady_clock::now();
-
-    // POSIX
-    LIB_FUNCTION("NhpspxdjEKU", "libkernel", 1, "libkernel", posix_nanosleep);
-    LIB_FUNCTION("NhpspxdjEKU", "libScePosix", 1, "libkernel", posix_nanosleep);
-    LIB_FUNCTION("yS8U2TGCe1A", "libkernel", 1, "libkernel", posix_nanosleep);
-    LIB_FUNCTION("yS8U2TGCe1A", "libScePosix", 1, "libkernel", posix_nanosleep);
-    LIB_FUNCTION("QcteRwbsnV0", "libkernel", 1, "libkernel", posix_usleep);
-    LIB_FUNCTION("QcteRwbsnV0", "libScePosix", 1, "libkernel", posix_usleep);
-    LIB_FUNCTION("0wu33hunNdE", "libkernel", 1, "libkernel", posix_sleep);
-    LIB_FUNCTION("0wu33hunNdE", "libScePosix", 1, "libkernel", posix_sleep);
-    LIB_FUNCTION("lLMT9vJAck0", "libkernel", 1, "libkernel", posix_clock_gettime);
-    LIB_FUNCTION("lLMT9vJAck0", "libScePosix", 1, "libkernel", posix_clock_gettime);
-    LIB_FUNCTION("smIj7eqzZE8", "libkernel", 1, "libkernel", posix_clock_getres);
-    LIB_FUNCTION("smIj7eqzZE8", "libScePosix", 1, "libkernel", posix_clock_getres);
-    LIB_FUNCTION("n88vx3C5nW8", "libkernel", 1, "libkernel", posix_gettimeofday);
-    LIB_FUNCTION("n88vx3C5nW8", "libScePosix", 1, "libkernel", posix_gettimeofday);
-    LIB_FUNCTION("ChCOChPU-YM", "libkernel", 1, "libkernel", sceKernelSettimeofday);
-    LIB_FUNCTION("VdXIDAbJ3tQ", "libScePosix", 1, "libkernel", posix_settimeofday);
-    LIB_FUNCTION("d7nUj1LOdDU", "libScePosix", 1, "libkernel", posix_clock_settime);
-
-    // Orbis
-    LIB_FUNCTION("4J2sUJmuHZQ", "libkernel", 1, "libkernel", sceKernelGetProcessTime);
-    LIB_FUNCTION("fgxnMeTNUtY", "libkernel", 1, "libkernel", sceKernelGetProcessTimeCounter);
-    LIB_FUNCTION("BNowx2l588E", "libkernel", 1, "libkernel",
-                 sceKernelGetProcessTimeCounterFrequency);
-    LIB_FUNCTION("-2IRUCO--PM", "libkernel", 1, "libkernel", sceKernelReadTsc);
-    LIB_FUNCTION("1j3S3n-tTW4", "libkernel", 1, "libkernel", sceKernelGetTscFrequency);
-    LIB_FUNCTION("iUohlUDiGac", "libkernel", 1, "libkernel", sceKernelGetCpuFrequency);
-    LIB_FUNCTION("QvsZxomvUHs", "libkernel", 1, "libkernel", sceKernelNanosleep);
-    LIB_FUNCTION("1jfXLRVzisc", "libkernel", 1, "libkernel", sceKernelUsleep);
-    LIB_FUNCTION("-ZR+hG7aDHw", "libkernel", 1, "libkernel", sceKernelSleep);
-    LIB_FUNCTION("QBi7HCK03hw", "libkernel", 1, "libkernel", sceKernelClockGettime);
-    LIB_FUNCTION("wRYVA5Zolso", "libkernel", 1, "libkernel", sceKernelClockGetres);
-    LIB_FUNCTION("ejekcaNQNq0", "libkernel", 1, "libkernel", sceKernelGettimeofday);
-    LIB_FUNCTION("kOcnerypnQA", "libkernel", 1, "libkernel", sceKernelGettimezone);
-    LIB_FUNCTION("0NTHN1NKONI", "libkernel", 1, "libkernel", sceKernelConvertLocaltimeToUtc);
-    LIB_FUNCTION("-o5uEDpN+oY", "libkernel", 1, "libkernel", sceKernelConvertUtcToLocaltime);
+void RegisterTime(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libkernel", 1, "libkernel");
+    lib.Export<&posix_nanosleep>("NhpspxdjEKU");
+    lib.Export<&posix_nanosleep>("yS8U2TGCe1A");
+    lib.Export<&posix_usleep>("QcteRwbsnV0");
+    lib.Export<&posix_sleep>("0wu33hunNdE");
+    lib.Export<&posix_clock_gettime>("lLMT9vJAck0");
+    lib.Export<&posix_clock_getres>("smIj7eqzZE8");
+    lib.Export<&posix_gettimeofday>("n88vx3C5nW8");
+    lib.Export<&sceKernelSettimeofday>("ChCOChPU-YM");
+    lib.Export<&sceKernelGetProcessTime>("4J2sUJmuHZQ");
+    lib.Export<&sceKernelGetProcessTimeCounter>("fgxnMeTNUtY");
+    lib.Export<&sceKernelGetProcessTimeCounterFrequency>("BNowx2l588E");
+    lib.Export<&sceKernelReadTsc>("-2IRUCO--PM");
+    lib.Export<&sceKernelGetTscFrequency>("1j3S3n-tTW4");
+    lib.Export<&sceKernelGetCpuFrequency>("iUohlUDiGac");
+    lib.Export<&sceKernelNanosleep>("QvsZxomvUHs");
+    lib.Export<&sceKernelUsleep>("1jfXLRVzisc");
+    lib.Export<&sceKernelSleep>("-ZR+hG7aDHw");
+    lib.Export<&sceKernelClockGettime>("QBi7HCK03hw");
+    lib.Export<&sceKernelClockGetres>("wRYVA5Zolso");
+    lib.Export<&sceKernelGettimeofday>("ejekcaNQNq0");
+    lib.Export<&sceKernelGettimezone>("kOcnerypnQA");
+    lib.Export<&sceKernelConvertLocaltimeToUtc>("0NTHN1NKONI");
+    lib.Export<&sceKernelConvertUtcToLocaltime>("-o5uEDpN+oY");
+    auto& lib_posix = module.AddLibrary("libScePosix", 1, "libkernel");
+    lib_posix.Export<&posix_nanosleep>("NhpspxdjEKU");
+    lib_posix.Export<&posix_nanosleep>("yS8U2TGCe1A");
+    lib_posix.Export<&posix_usleep>("QcteRwbsnV0");
+    lib_posix.Export<&posix_sleep>("0wu33hunNdE");
+    lib_posix.Export<&posix_clock_gettime>("lLMT9vJAck0");
+    lib_posix.Export<&posix_clock_getres>("smIj7eqzZE8");
+    lib_posix.Export<&posix_gettimeofday>("n88vx3C5nW8");
+    lib_posix.Export<&posix_settimeofday>("VdXIDAbJ3tQ");
+    lib_posix.Export<&posix_clock_settime>("d7nUj1LOdDU");
 }
 
 } // namespace Libraries::Kernel
+
+namespace Core {
+
+using namespace Libraries::Kernel;
+
+void InitializeGuestClock() {
+    Libraries::Kernel::clock = std::make_unique<Common::NativeClock>();
+    initial_host_uptime = Libraries::Kernel::clock->GetUptime();
+    initial_ptc = ReadGuestTsc();
+    network_boottime = std::chrono::system_clock::now();
+    initial_uptime = std::chrono::steady_clock::now();
+}
+
+u64 GetGuestProcessTime() {
+    // TODO: this timer should support suspends, so initial ptc needs to be updated on wake up
+    return Libraries::Kernel::clock->GetTimeUS(initial_host_uptime);
+}
+
+u64 ReadGuestTsc() {
+    return Core::ScaleHostTsc(Libraries::Kernel::clock->GetUptime());
+}
+
+void SleepGuestHost(u32 microseconds) {
+    Common::AccurateSleep(std::chrono::microseconds(microseconds), nullptr, false);
+}
+
+} // namespace Core
