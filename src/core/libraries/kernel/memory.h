@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -164,10 +164,32 @@ s32 PS4_SYSV_ABI sceKernelClearVirtualRangeName(const void* addr, u64 len);
 
 s32 PS4_SYSV_ABI sceKernelMemoryPoolBatch(const OrbisKernelMemoryPoolBatchEntry* entries, s32 count,
                                           s32* num_processed, s32 flags);
+s32 PS4_SYSV_ABI sceKernelMemoryPoolMove(VAddr dest_addr, VAddr src_addr, u64 len, u64 flags);
 s32 PS4_SYSV_ABI sceKernelMemoryPoolGetBlockStats(OrbisKernelMemoryPoolBlockStats* stats, u64 size);
+s32 PS4_SYSV_ABI blockpool_open(s32 flags);
+s32 PS4_SYSV_ABI blockpool_map(VAddr addr, u64 len, s32 type, s32 prot, u32 flags);
+s32 PS4_SYSV_ABI blockpool_unmap(VAddr addr, u64 len, u32 flags);
+s32 PS4_SYSV_ABI blockpool_batch(const OrbisKernelMemoryPoolBatchEntry* entries, s32 count,
+                                 s32* num_processed, u32 flags);
+s32 PS4_SYSV_ABI sys_jitshm_create(const char* name, u64 size, s32 flags);
+s32 PS4_SYSV_ABI sys_jitshm_alias(s32 fd, s32 flags);
+s32 PS4_SYSV_ABI sceKernelProtectDirectMemory(PAddr start, u64 size, s32 prot);
+s32 PS4_SYSV_ABI sceKernelProtectDirectMemoryForPID(PAddr start, u64 size, s32 prot, s32 pid);
 
 s32 PS4_SYSV_ABI sceKernelMunmap(VAddr addr, u64 len);
+s32 PS4_SYSV_ABI posix_madvise(void* addr, u64 len, s32 behav);
+s32 PS4_SYSV_ABI posix_mincore(const void* addr, u64 len, u8* vec);
+s32 PS4_SYSV_ABI posix_msync(void* addr, u64 len, s32 flags);
+s32 PS4_SYSV_ABI sceKernelMsync(void* addr, u64 len, s32 flags);
+s32 PS4_SYSV_ABI posix_mlockall(s32 flags);
+s32 PS4_SYSV_ABI sceKernelMlockall(s32 flags);
+s32 PS4_SYSV_ABI posix_munlockall();
+s32 PS4_SYSV_ABI sceKernelMunlockall();
+VAddr PS4_SYSV_ABI posix_mmap(VAddr addr, u64 len, s32 prot, s32 flags, s32 fd, s64 phys_addr);
+s32 PS4_SYSV_ABI posix_munmap(VAddr addr, u64 len);
+s32 PS4_SYSV_ABI posix_mprotect(VAddr addr, u64 size, s32 prot);
 
+void InitMemoryRuntime();
 void RegisterMemory(HleModuleDefinition& module);
 
 } // namespace Libraries::Kernel

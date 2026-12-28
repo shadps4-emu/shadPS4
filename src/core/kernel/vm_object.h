@@ -90,7 +90,7 @@ struct VmObject {
 
     bool HasPhysicalBacking() const {
         return type == VmObjectType::Default || type == VmObjectType::Device ||
-               type == VmObjectType::Blockpool;
+               type == VmObjectType::Blockpool || type == VmObjectType::JitShm;
     }
 
     bool ForEachBacking(u64 obj_offset, u64 range_size, auto&& func) const {
@@ -100,7 +100,8 @@ struct VmObject {
         case VmObjectType::Vnode:
             func(obj_offset, range_size, 0);
             return true;
-        case VmObjectType::Default: {
+        case VmObjectType::Default:
+        case VmObjectType::JitShm: {
             u64 cursor = 0;
             for (const auto& [phys_offset, size] : anon.backing) {
                 if (cursor >= end) {
