@@ -307,12 +307,15 @@ void AccurateTimer::End() {
 
 std::string GetCurrentThreadName() {
     using namespace Libraries::Kernel;
-    if (g_curthread && !g_curthread->GetName().empty()) {
-        if (g_curthread->tcb && g_curthread->tcb->tcb_fiber) {
-            return fmt::format("{}@@{}", g_curthread->GetName(),
-                               g_curthread->tcb->tcb_fiber->current_fiber->name);
+    if (g_curthread) {
+        std::string name = g_curthread->GetName();
+        if (!name.empty()) {
+            if (g_curthread->tcb && g_curthread->tcb->tcb_fiber) {
+                return fmt::format("{}@@{}", name,
+                                   g_curthread->tcb->tcb_fiber->current_fiber->name);
+            }
+            return name;
         }
-        return g_curthread->GetName();
     }
 #ifdef _WIN32
     PWSTR name{};

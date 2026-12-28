@@ -1,21 +1,33 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <array>
+#include <cstring>
 #include <ctime>
+#include <limits>
+#include <mutex>
+#include <optional>
 #include <thread>
+#include <unordered_map>
+#include <vector>
 
 #include "common/assert.h"
 #include "common/native_clock.h"
 #include "common/thread.h"
 #include "core/cpu_patches.h"
+#include "core/kernel/kernel.h"
+#include "core/kernel/process.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/posix_error.h"
 #include "core/libraries/kernel/process.h"
+#include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/libs.h"
 
 #ifdef _WIN64
+#include <psapi.h>
 #include <windows.h>
 #include "common/ntapi.h"
 #else
@@ -35,6 +47,56 @@ static u64 initial_host_uptime;
 static std::chrono::system_clock::time_point network_boottime;
 static std::chrono::steady_clock::time_point initial_uptime;
 static std::unique_ptr<Common::NativeClock> clock;
+
+static std::mutex timezone_mutex;
+static std::vector<TimezoneTransition> timezone_transitions;
+static std::mutex g_rlimit_mutex;
+static std::unordered_map<s32, std::array<std::optional<OrbisKernelRlimit>, 15>> g_proc_rlimits;
+
+static std::optional<TimezoneTransition> GetTimezoneTransition(s64 utc_time) {
+    std::scoped_lock lock{timezone_mutex};
+    if (timezone_transitions.empty()) {
+        return std::nullopt;
+    }
+
+    const auto next =
+        std::ranges::upper_bound(timezone_transitions, utc_time, {}, &TimezoneTransition::utc_time);
+    return next == timezone_transitions.begin() ? *next : *std::prev(next);
+}
+
+s32 PS4_SYSV_ABI sceKernelSetTimezoneInfo(const TimezoneTransition* transitions, s32 count) {
+    constexpr s32 MaxTransitions = 300;
+    if (count < 1 || count > MaxTransitions) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+
+    const auto start = reinterpret_cast<VAddr>(transitions);
+    const auto size = sizeof(TimezoneTransition) * static_cast<size_t>(count);
+    if (!transitions || start > std::numeric_limits<VAddr>::max() - size) {
+        return ORBIS_KERNEL_ERROR_EFAULT;
+    }
+    const auto end = start + size;
+    auto* memory = Core::Memory::Instance();
+    for (VAddr address = start; address < end;) {
+        VAddr region_end{};
+        u32 protection{};
+        if (memory->QueryProtection(address, nullptr, &region_end, &protection) !=
+                Core::KernelError::Ok ||
+            (protection & static_cast<u32>(Core::MemoryProt::CpuRead)) == 0) {
+            return ORBIS_KERNEL_ERROR_EFAULT;
+        }
+        address = region_end;
+    }
+
+    std::vector<TimezoneTransition> updated(transitions, transitions + count);
+    if (!std::ranges::is_sorted(updated, {}, &TimezoneTransition::utc_time)) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+
+    std::scoped_lock lock{timezone_mutex};
+    timezone_transitions.swap(updated);
+    return ORBIS_OK;
+}
 
 u64 PS4_SYSV_ABI sceKernelGetTscFrequency() {
     u64 freq = 0;
@@ -76,14 +138,35 @@ static s32 posix_nanosleep_impl(const OrbisKernelTimespec* rqtp, OrbisKernelTime
         SetPosixErrno(EINVAL);
         return -1;
     }
+    const auto* proc = Core::TryCurProc();
+    const std::atomic<bool>* stop_flag = proc != nullptr ? &proc->terminating : nullptr;
+    if (stop_flag != nullptr && stop_flag->load(std::memory_order_acquire)) {
+        if (g_curthread != nullptr) {
+            PthreadTestCancel();
+        }
+        if (rmtp) {
+            rmtp->tv_sec = rqtp->tv_sec;
+            rmtp->tv_nsec = rqtp->tv_nsec;
+        }
+        SetPosixErrno(EINTR);
+        return -1;
+    }
     const auto duration = std::chrono::nanoseconds(rqtp->tv_sec * 1'000'000'000 + rqtp->tv_nsec);
-    std::chrono::nanoseconds remain;
-    const auto uninterrupted = Common::AccurateSleep(duration, &remain, interruptible);
+    std::chrono::nanoseconds remain{};
+    bool uninterrupted = false;
+    {
+        ScopedSafeSuspend safe_suspend;
+        uninterrupted = Common::AccurateSleep(duration, &remain, interruptible, stop_flag);
+    }
     if (rmtp) {
         rmtp->tv_sec = remain.count() / 1'000'000'000;
         rmtp->tv_nsec = remain.count() % 1'000'000'000;
     }
     if (!uninterrupted) {
+        if (stop_flag != nullptr && stop_flag->load(std::memory_order_acquire) &&
+            g_curthread != nullptr) {
+            PthreadTestCancel();
+        }
         SetPosixErrno(EINTR);
         return -1;
     }
@@ -437,13 +520,18 @@ s32 PS4_SYSV_ABI posix_gettimeofday(OrbisKernelTimeval* tp, OrbisKernelTimezone*
         tp->tv_usec = ticks % TICKS_PER_SECOND;
     }
     if (tz) {
+        time_t t = 0;
+        time(&t);
+        if (const auto transition = GetTimezoneTransition(t)) {
+            tz->tz_minuteswest = transition->offset_seconds / 60;
+            tz->tz_dsttime = transition->dst_seconds / 60;
+            return 0;
+        }
         static int tzflag = 0;
         if (!tzflag) {
             _tzset();
             tzflag++;
         }
-        time_t t = 0;
-        time(&t);
         struct tm tm_val;
         localtime_s(&tm_val, &t);
         tz->tz_minuteswest = -static_cast<s32>(_timezone / 60);
@@ -451,14 +539,23 @@ s32 PS4_SYSV_ABI posix_gettimeofday(OrbisKernelTimeval* tp, OrbisKernelTimezone*
     }
     return 0;
 #else
-    timeval tv;
+    timeval tv{};
     const auto ret = gettimeofday(&tv, nullptr);
+    if (ret < 0) {
+        SetPosixErrno(errno);
+        return -1;
+    }
     if (tp) {
         tp->tv_sec = tv.tv_sec;
         tp->tv_usec = tv.tv_usec;
     }
     if (tz) {
         time_t t = tv.tv_sec;
+        if (const auto transition = GetTimezoneTransition(t)) {
+            tz->tz_minuteswest = transition->offset_seconds / 60;
+            tz->tz_dsttime = transition->dst_seconds / 60;
+            return 0;
+        }
         struct tm tm_val;
         localtime_r(&t, &tm_val);
         s32 is_dst = (tm_val.tm_isdst > 0) ? 1 : 0;
@@ -466,10 +563,6 @@ s32 PS4_SYSV_ABI posix_gettimeofday(OrbisKernelTimeval* tp, OrbisKernelTimezone*
         s32 standard_offset_sec = static_cast<s32>(tm_val.tm_gmtoff) - dst_sec_val;
         tz->tz_minuteswest = standard_offset_sec / 60;
         tz->tz_dsttime = dst_sec_val / 60;
-    }
-    if (ret < 0) {
-        SetPosixErrno(errno);
-        return -1;
     }
     return 0;
 #endif
@@ -518,6 +611,9 @@ bool QueryZone(time_t utc, ZoneInfo& zone) {
 }
 
 ZoneInfo ZoneAtUtc(time_t utc) {
+    if (const auto transition = GetTimezoneTransition(utc)) {
+        return {transition->offset_seconds, transition->dst_seconds};
+    }
     ZoneInfo zone{};
     if (QueryZone(utc, zone)) {
         return zone;
@@ -547,7 +643,6 @@ s32 PS4_SYSV_ABI sceKernelConvertLocaltimeToUtc(time_t local_time, s32 isdst_hin
 
     const time_t utc = use_dst ? utc_dst : utc_standard;
     const ZoneInfo zone = ZoneAtUtc(utc);
-
     if (utc_time != nullptr) {
         *utc_time = utc;
     }
@@ -613,6 +708,465 @@ s32 PS4_SYSV_ABI sceKernelSettimeofday(OrbisKernelTimeval* _tv, OrbisKernelTimez
     return ret;
 }
 
+s32 PS4_SYSV_ABI posix_getrusage(s32 who, OrbisKernelRusage* ru) {
+    if (ru == nullptr) {
+        *__Error() = POSIX_EFAULT;
+        return -1;
+    }
+    if (who != 0 && who != -1 && who != 1) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    std::memset(ru, 0, sizeof(*ru));
+#ifdef _WIN64
+    const auto to_tv = [](const FILETIME& ft) -> OrbisKernelTimeval {
+        ULARGE_INTEGER uli;
+        uli.LowPart = ft.dwLowDateTime;
+        uli.HighPart = ft.dwHighDateTime;
+        const u64 us = uli.QuadPart / 10;
+        return {static_cast<s64>(us / 1'000'000), static_cast<s64>(us % 1'000'000)};
+    };
+    FILETIME ct{}, et{}, kt{}, ut{};
+    if (who == 1) {
+        if (GetThreadTimes(GetCurrentThread(), &ct, &et, &kt, &ut)) {
+            ru->ru_utime = to_tv(ut);
+            ru->ru_stime = to_tv(kt);
+        }
+    } else if (who == 0) {
+        if (GetProcessTimes(GetCurrentProcess(), &ct, &et, &kt, &ut)) {
+            ru->ru_utime = to_tv(ut);
+            ru->ru_stime = to_tv(kt);
+        }
+        PROCESS_MEMORY_COUNTERS pmc{};
+        if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) {
+            ru->ru_maxrss = static_cast<s64>(pmc.WorkingSetSize / 1024);
+        }
+    }
+#else
+    if (who == 1) {
+#ifdef RUSAGE_THREAD
+        struct rusage host_ru{};
+        if (::getrusage(RUSAGE_THREAD, &host_ru) != 0) {
+            SetPosixErrno(errno);
+            return -1;
+        }
+        ru->ru_utime = {host_ru.ru_utime.tv_sec, host_ru.ru_utime.tv_usec};
+        ru->ru_stime = {host_ru.ru_stime.tv_sec, host_ru.ru_stime.tv_usec};
+        ru->ru_maxrss = static_cast<s64>(host_ru.ru_maxrss);
+        ru->ru_minflt = host_ru.ru_minflt;
+        ru->ru_majflt = host_ru.ru_majflt;
+        ru->ru_inblock = host_ru.ru_inblock;
+        ru->ru_oublock = host_ru.ru_oublock;
+        ru->ru_nvcsw = host_ru.ru_nvcsw;
+        ru->ru_nivcsw = host_ru.ru_nivcsw;
+#elif defined(CLOCK_THREAD_CPUTIME_ID)
+        struct timespec ts{};
+        if (::clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0) {
+            ru->ru_utime = {ts.tv_sec, ts.tv_nsec / 1'000};
+        }
+#endif
+        return 0;
+    }
+    struct rusage host_ru{};
+    const int host_who = (who == 0) ? RUSAGE_SELF : RUSAGE_CHILDREN;
+    if (::getrusage(host_who, &host_ru) != 0) {
+        SetPosixErrno(errno);
+        return -1;
+    }
+    ru->ru_utime = {host_ru.ru_utime.tv_sec, host_ru.ru_utime.tv_usec};
+    ru->ru_stime = {host_ru.ru_stime.tv_sec, host_ru.ru_stime.tv_usec};
+#ifdef __APPLE__
+    ru->ru_maxrss = static_cast<s64>(host_ru.ru_maxrss / 1024);
+#else
+    ru->ru_maxrss = static_cast<s64>(host_ru.ru_maxrss);
+#endif
+    ru->ru_minflt = host_ru.ru_minflt;
+    ru->ru_majflt = host_ru.ru_majflt;
+    ru->ru_inblock = host_ru.ru_inblock;
+    ru->ru_oublock = host_ru.ru_oublock;
+    ru->ru_nvcsw = host_ru.ru_nvcsw;
+    ru->ru_nivcsw = host_ru.ru_nivcsw;
+#endif
+    return 0;
+}
+
+constexpr s32 ORBIS_RLIMIT_CPU = 0;
+constexpr s32 ORBIS_RLIMIT_FSIZE = 1;
+constexpr s32 ORBIS_RLIMIT_DATA = 2;
+constexpr s32 ORBIS_RLIMIT_STACK = 3;
+constexpr s32 ORBIS_RLIMIT_CORE = 4;
+constexpr s32 ORBIS_RLIMIT_RSS = 5;
+constexpr s32 ORBIS_RLIMIT_MEMLOCK = 6;
+constexpr s32 ORBIS_RLIMIT_NPROC = 7;
+constexpr s32 ORBIS_RLIMIT_NOFILE = 8;
+constexpr s32 ORBIS_RLIMIT_SBSIZE = 9;
+constexpr s32 ORBIS_RLIMIT_AS = 10;
+constexpr s32 ORBIS_RLIMIT_NPTS = 11;
+constexpr s32 ORBIS_RLIMIT_SWAP = 12;
+constexpr s32 ORBIS_RLIMIT_KQUEUES = 13;
+constexpr s32 ORBIS_RLIMIT_UMTXP = 14;
+constexpr s32 ORBIS_RLIM_NLIMITS = 15;
+constexpr s64 ORBIS_RLIM_INFINITY = 0x7fffffffffffffffLL;
+
+s32 PS4_SYSV_ABI posix_getrlimit(s32 resource, OrbisKernelRlimit* rlp) {
+    if (rlp == nullptr) {
+        *__Error() = POSIX_EFAULT;
+        return -1;
+    }
+    if (resource < 0 || resource >= ORBIS_RLIM_NLIMITS) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    {
+        std::scoped_lock lk{g_rlimit_mutex};
+        if (const auto it = g_proc_rlimits.find(Core::CurProc().pid); it != g_proc_rlimits.end()) {
+            if (it->second[resource].has_value()) {
+                *rlp = *it->second[resource];
+                return 0;
+            }
+        }
+    }
+    if (resource == ORBIS_RLIMIT_STACK) {
+        rlp->rlim_cur = 2_MB;
+        rlp->rlim_max = 2_MB;
+        return 0;
+    }
+    if (resource == ORBIS_RLIMIT_NOFILE) {
+        rlp->rlim_cur = 8192;
+        rlp->rlim_max = 8192;
+        return 0;
+    }
+#ifndef _WIN64
+    auto map_host_rlimit = [](s32 res, int& host_res) -> bool {
+        switch (res) {
+        case ORBIS_RLIMIT_CPU:
+            host_res = RLIMIT_CPU;
+            return true;
+        case ORBIS_RLIMIT_FSIZE:
+            host_res = RLIMIT_FSIZE;
+            return true;
+        case ORBIS_RLIMIT_DATA:
+            host_res = RLIMIT_DATA;
+            return true;
+        case ORBIS_RLIMIT_STACK:
+            host_res = RLIMIT_STACK;
+            return true;
+        case ORBIS_RLIMIT_CORE:
+            host_res = RLIMIT_CORE;
+            return true;
+#ifdef RLIMIT_RSS
+        case ORBIS_RLIMIT_RSS:
+            host_res = RLIMIT_RSS;
+            return true;
+#endif
+#ifdef RLIMIT_MEMLOCK
+        case ORBIS_RLIMIT_MEMLOCK:
+            host_res = RLIMIT_MEMLOCK;
+            return true;
+#endif
+#ifdef RLIMIT_NPROC
+        case ORBIS_RLIMIT_NPROC:
+            host_res = RLIMIT_NPROC;
+            return true;
+#endif
+        case ORBIS_RLIMIT_AS:
+            host_res = RLIMIT_AS;
+            return true;
+        default:
+            return false;
+        }
+    };
+    int host_res{};
+    if (map_host_rlimit(resource, host_res)) {
+        struct rlimit host_rl{};
+        if (::getrlimit(host_res, &host_rl) != 0) {
+            SetPosixErrno(errno);
+            return -1;
+        }
+        const auto to_orbis_rlim = [](rlim_t val) -> s64 {
+            if (val == RLIM_INFINITY || val > static_cast<rlim_t>(ORBIS_RLIM_INFINITY)) {
+                return ORBIS_RLIM_INFINITY;
+            }
+            return static_cast<s64>(val);
+        };
+        rlp->rlim_cur = to_orbis_rlim(host_rl.rlim_cur);
+        rlp->rlim_max = to_orbis_rlim(host_rl.rlim_max);
+        return 0;
+    }
+#endif
+    rlp->rlim_cur = ORBIS_RLIM_INFINITY;
+    rlp->rlim_max = ORBIS_RLIM_INFINITY;
+    return 0;
+}
+
+namespace {
+
+struct ItimerState {
+    OrbisKernelTimeval interval{};
+    std::chrono::steady_clock::time_point expires_at{};
+    bool armed{false};
+};
+
+std::mutex g_itimer_mutex;
+std::unordered_map<s32, std::array<ItimerState, 3>> g_proc_itimers;
+
+struct KernelTimerEntry {
+    s32 pid{0};
+    u32 clock_id{0};
+    OrbisKernelTimespec interval{};
+    std::chrono::steady_clock::time_point expires_at{};
+    bool armed{false};
+    s32 overrun{0};
+};
+
+std::mutex g_ktimer_mutex;
+s32 g_next_ktimer_id = 3; // FreeBSD reserves 0..2 for itimer
+std::unordered_map<s32, KernelTimerEntry> g_ktimers;
+
+std::chrono::nanoseconds ToDuration(const OrbisKernelTimeval& tv) {
+    return std::chrono::seconds{tv.tv_sec} + std::chrono::microseconds{tv.tv_usec};
+}
+
+std::chrono::nanoseconds ToDuration(const OrbisKernelTimespec& ts) {
+    return std::chrono::seconds{ts.tv_sec} + std::chrono::nanoseconds{ts.tv_nsec};
+}
+
+void FillRemaining(const ItimerState& st, std::chrono::steady_clock::time_point now,
+                   OrbisKernelItimerval& out) {
+    out.it_interval = st.interval;
+    if (!st.armed) {
+        out.it_value = {0, 0};
+        return;
+    }
+    const auto rem_us =
+        std::chrono::duration_cast<std::chrono::microseconds>(st.expires_at - now).count();
+    if (rem_us <= 0) {
+        out.it_value = {0, 0};
+    } else {
+        out.it_value = {rem_us / 1'000'000, rem_us % 1'000'000};
+    }
+}
+
+void FillRemaining(const KernelTimerEntry& kt, std::chrono::steady_clock::time_point now,
+                   OrbisKernelItimerspec& out) {
+    out.it_interval = kt.interval;
+    if (!kt.armed) {
+        out.it_value = {0, 0};
+        return;
+    }
+    const auto rem_ns =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(kt.expires_at - now).count();
+    if (rem_ns <= 0) {
+        out.it_value = {0, 0};
+    } else {
+        out.it_value = {rem_ns / 1'000'000'000, rem_ns % 1'000'000'000};
+    }
+}
+
+} // namespace
+
+s32 PS4_SYSV_ABI posix_setrlimit(s32 resource, const OrbisKernelRlimit* rlp) {
+    if (rlp == nullptr) {
+        *__Error() = POSIX_EFAULT;
+        return -1;
+    }
+    if (resource < 0 || resource >= ORBIS_RLIM_NLIMITS || rlp->rlim_cur < 0 || rlp->rlim_max < 0 ||
+        rlp->rlim_cur > rlp->rlim_max) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    OrbisKernelRlimit cur{};
+    if (posix_getrlimit(resource, &cur) != 0) {
+        return -1;
+    }
+    const auto& proc = Core::CurProc();
+    if (proc.euid != 0 && proc.process_type != ORBIS_KERNEL_PROCESS_TYPE_SYSTEM &&
+        rlp->rlim_max > cur.rlim_max) {
+        *__Error() = POSIX_EPERM;
+        return -1;
+    }
+    std::scoped_lock lk{g_rlimit_mutex};
+    g_proc_rlimits[proc.pid][resource] = *rlp;
+    return 0;
+}
+
+s32 PS4_SYSV_ABI posix_getitimer(u32 which, OrbisKernelItimerval* itv) {
+    if (which > 2) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    if (itv == nullptr) {
+        *__Error() = POSIX_EFAULT;
+        return -1;
+    }
+    const s32 pid = Core::CurProc().pid;
+    const auto now = std::chrono::steady_clock::now();
+    std::scoped_lock lk{g_itimer_mutex};
+    FillRemaining(g_proc_itimers[pid][which], now, *itv);
+    return 0;
+}
+
+s32 PS4_SYSV_ABI posix_setitimer(u32 which, const OrbisKernelItimerval* itv,
+                                 OrbisKernelItimerval* oitv) {
+    if (which > 2) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    if (itv == nullptr) {
+        return oitv != nullptr ? posix_getitimer(which, oitv) : (*__Error() = POSIX_EFAULT, -1);
+    }
+    if (itv->it_value.tv_sec < 0 || itv->it_value.tv_usec < 0 ||
+        itv->it_value.tv_usec >= 1'000'000 || itv->it_interval.tv_sec < 0 ||
+        itv->it_interval.tv_usec < 0 || itv->it_interval.tv_usec >= 1'000'000) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    const s32 pid = Core::CurProc().pid;
+    const auto now = std::chrono::steady_clock::now();
+    std::scoped_lock lk{g_itimer_mutex};
+    auto& st = g_proc_itimers[pid][which];
+    if (oitv != nullptr) {
+        FillRemaining(st, now, *oitv);
+    }
+    st.interval = itv->it_interval;
+    if (itv->it_value.tv_sec == 0 && itv->it_value.tv_usec == 0) {
+        st.armed = false;
+    } else {
+        st.armed = true;
+        st.expires_at = now + ToDuration(itv->it_value);
+    }
+    return 0;
+}
+
+s32 PS4_SYSV_ABI posix_adjtime(const OrbisKernelTimeval*, OrbisKernelTimeval* olddelta) {
+    const auto& proc = Core::CurProc();
+    if (proc.euid != 0 && proc.process_type != ORBIS_KERNEL_PROCESS_TYPE_SYSTEM) {
+        *__Error() = POSIX_EPERM;
+        return -1;
+    }
+    if (olddelta != nullptr) {
+        *olddelta = {0, 0};
+    }
+    return 0;
+}
+
+s32 PS4_SYSV_ABI posix_ktimer_create(u32 clock_id, const void*, s32* timerid) {
+    if (timerid == nullptr) {
+        *__Error() = POSIX_EFAULT;
+        return -1;
+    }
+    OrbisKernelTimespec dummy{};
+    if (posix_clock_gettime(clock_id, &dummy) != 0) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    std::scoped_lock lk{g_ktimer_mutex};
+    const s32 id = g_next_ktimer_id++;
+    g_ktimers[id] = KernelTimerEntry{
+        .pid = Core::CurProc().pid,
+        .clock_id = clock_id,
+    };
+    *timerid = id;
+    return 0;
+}
+
+s32 PS4_SYSV_ABI posix_ktimer_delete(s32 timerid) {
+    if (timerid < 3) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    const s32 pid = Core::CurProc().pid;
+    std::scoped_lock lk{g_ktimer_mutex};
+    const auto it = g_ktimers.find(timerid);
+    if (it == g_ktimers.end() || it->second.pid != pid) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    g_ktimers.erase(it);
+    return 0;
+}
+
+s32 PS4_SYSV_ABI posix_ktimer_settime(s32 timerid, s32 flags, const OrbisKernelItimerspec* value,
+                                      OrbisKernelItimerspec* ovalue) {
+    if (timerid < 3) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    if (value == nullptr) {
+        *__Error() = POSIX_EFAULT;
+        return -1;
+    }
+    if (value->it_value.tv_sec < 0 || value->it_value.tv_nsec < 0 ||
+        value->it_value.tv_nsec >= 1'000'000'000 || value->it_interval.tv_sec < 0 ||
+        value->it_interval.tv_nsec < 0 || value->it_interval.tv_nsec >= 1'000'000'000) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    const s32 pid = Core::CurProc().pid;
+    const auto now = std::chrono::steady_clock::now();
+    std::scoped_lock lk{g_ktimer_mutex};
+    const auto it = g_ktimers.find(timerid);
+    if (it == g_ktimers.end() || it->second.pid != pid) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    if (ovalue != nullptr) {
+        FillRemaining(it->second, now, *ovalue);
+    }
+    it->second.interval = value->it_interval;
+    if (value->it_value.tv_sec == 0 && value->it_value.tv_nsec == 0) {
+        it->second.armed = false;
+    } else if ((flags & 1) != 0) { // TIMER_ABSTIME
+        OrbisKernelTimespec cur_ts{};
+        posix_clock_gettime(it->second.clock_id, &cur_ts);
+        const auto cur_ns = ToDuration(cur_ts);
+        const auto target_ns = ToDuration(value->it_value);
+        it->second.expires_at =
+            now + (target_ns > cur_ns ? (target_ns - cur_ns) : std::chrono::nanoseconds{0});
+        it->second.armed = true;
+    } else {
+        it->second.expires_at = now + ToDuration(value->it_value);
+        it->second.armed = true;
+    }
+    return 0;
+}
+
+s32 PS4_SYSV_ABI posix_ktimer_gettime(s32 timerid, OrbisKernelItimerspec* value) {
+    if (timerid < 3) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    if (value == nullptr) {
+        *__Error() = POSIX_EFAULT;
+        return -1;
+    }
+    const s32 pid = Core::CurProc().pid;
+    const auto now = std::chrono::steady_clock::now();
+    std::scoped_lock lk{g_ktimer_mutex};
+    const auto it = g_ktimers.find(timerid);
+    if (it == g_ktimers.end() || it->second.pid != pid) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    FillRemaining(it->second, now, *value);
+    return 0;
+}
+
+s32 PS4_SYSV_ABI posix_ktimer_getoverrun(s32 timerid) {
+    if (timerid < 3) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    const s32 pid = Core::CurProc().pid;
+    std::scoped_lock lk{g_ktimer_mutex};
+    const auto it = g_ktimers.find(timerid);
+    if (it == g_ktimers.end() || it->second.pid != pid) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+    return it->second.overrun;
+}
+
 void RegisterTime(HleModuleDefinition& module) {
     auto& lib = module.AddLibrary("libkernel", 1, "libkernel");
     lib.Export<&posix_nanosleep>("NhpspxdjEKU");
@@ -622,6 +1176,8 @@ void RegisterTime(HleModuleDefinition& module) {
     lib.Export<&posix_clock_gettime>("lLMT9vJAck0");
     lib.Export<&posix_clock_getres>("smIj7eqzZE8");
     lib.Export<&posix_gettimeofday>("n88vx3C5nW8");
+    lib.Export<&posix_getrusage>("hHlZQUnlxSM");
+    lib.Export<&posix_getrlimit>("Wh7HbV7JFqc");
     lib.Export<&sceKernelSettimeofday>("ChCOChPU-YM");
     lib.Export<&sceKernelGetProcessTime>("4J2sUJmuHZQ");
     lib.Export<&sceKernelGetProcessTimeCounter>("fgxnMeTNUtY");
@@ -634,8 +1190,10 @@ void RegisterTime(HleModuleDefinition& module) {
     lib.Export<&sceKernelSleep>("-ZR+hG7aDHw");
     lib.Export<&sceKernelClockGettime>("QBi7HCK03hw");
     lib.Export<&sceKernelClockGetres>("wRYVA5Zolso");
+    lib.Export<&posix_clock_settime>("d7nUj1LOdDU");
     lib.Export<&sceKernelGettimeofday>("ejekcaNQNq0");
     lib.Export<&sceKernelGettimezone>("kOcnerypnQA");
+    lib.Export<&sceKernelSetTimezoneInfo>("cxdklXtQcqA");
     lib.Export<&sceKernelConvertLocaltimeToUtc>("0NTHN1NKONI");
     lib.Export<&sceKernelConvertUtcToLocaltime>("-o5uEDpN+oY");
     auto& lib_posix = module.AddLibrary("libScePosix", 1, "libkernel");
@@ -646,8 +1204,12 @@ void RegisterTime(HleModuleDefinition& module) {
     lib_posix.Export<&posix_clock_gettime>("lLMT9vJAck0");
     lib_posix.Export<&posix_clock_getres>("smIj7eqzZE8");
     lib_posix.Export<&posix_gettimeofday>("n88vx3C5nW8");
+    lib_posix.Export<&posix_getrusage>("hHlZQUnlxSM");
+    lib_posix.Export<&posix_getrlimit>("Wh7HbV7JFqc");
     lib_posix.Export<&posix_settimeofday>("VdXIDAbJ3tQ");
     lib_posix.Export<&posix_clock_settime>("d7nUj1LOdDU");
+    auto& lib_jvm = module.AddLibrary("libkernel_jvm", 1, "libkernel");
+    lib_jvm.Export<&posix_getrlimit>("Wh7HbV7JFqc");
 }
 
 } // namespace Libraries::Kernel
@@ -657,11 +1219,14 @@ namespace Core {
 using namespace Libraries::Kernel;
 
 void InitializeGuestClock() {
-    Libraries::Kernel::clock = std::make_unique<Common::NativeClock>();
-    initial_host_uptime = Libraries::Kernel::clock->GetUptime();
-    initial_ptc = ReadGuestTsc();
-    network_boottime = std::chrono::system_clock::now();
-    initial_uptime = std::chrono::steady_clock::now();
+    static std::once_flag once;
+    std::call_once(once, [] {
+        Libraries::Kernel::clock = std::make_unique<Common::NativeClock>();
+        initial_host_uptime = Libraries::Kernel::clock->GetUptime();
+        initial_ptc = ReadGuestTsc();
+        network_boottime = std::chrono::system_clock::now();
+        initial_uptime = std::chrono::steady_clock::now();
+    });
 }
 
 u64 GetGuestProcessTime() {

@@ -161,8 +161,6 @@ private:
 };
 
 using BinarySemaphore = Semaphore<1>;
-// A thread can receive one normal synchronization wake and one cancellation wake concurrently.
-using WakeSemaphore = Semaphore<2>;
 using CountingSemaphore = Semaphore<0x7FFFFFFF /*ORBIS_KERNEL_SEM_VALUE_MAX*/>;
 
 } // namespace Libraries::Kernel

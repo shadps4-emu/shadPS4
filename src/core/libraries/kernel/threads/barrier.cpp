@@ -52,7 +52,16 @@ s32 PS4_SYSV_ABI posix_pthread_barrier_wait(PthreadBarrierT* barrier) {
         return PthreadBarrierSerialThread;
     }
     const u64 generation = value->generation;
-    value->cv.wait(lock, [&] { return value->generation != generation; });
+    {
+        ScopedSafeSuspend safe_suspend;
+        while (!value->cv.wait_for(lock, std::chrono::milliseconds(50),
+                                   [&] { return value->generation != generation; })) {
+            if (IsCurrentProcessTerminating()) {
+                lock.unlock();
+                posix_pthread_exit(reinterpret_cast<void*>(1));
+            }
+        }
+    }
     return 0;
 }
 

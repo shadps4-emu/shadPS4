@@ -154,6 +154,7 @@ s32 PthreadMutex::SelfTryLock() {
 
 s32 PthreadMutex::SelfLock(const OrbisKernelTimespec* abstime, u64 usec) {
     const auto DoSleep = [&] {
+        ScopedSafeSuspend safe_suspend;
         if (abstime == THR_RELTIME) {
             std::this_thread::sleep_for(std::chrono::microseconds(usec));
             return POSIX_ETIMEDOUT;
@@ -236,11 +237,19 @@ s32 PthreadMutex::Lock(const OrbisKernelTimespec* abstime, u64 usec) {
 
     s32 ret = 0;
     if (abstime == nullptr) {
-        m_lock.lock();
+        if (!m_lock.try_lock()) {
+            ScopedSafeSuspend safe_suspend;
+            while (!m_lock.try_lock_for(std::chrono::milliseconds(5))) {
+                if (IsCurrentProcessTerminating()) {
+                    posix_pthread_exit(reinterpret_cast<void*>(1));
+                }
+            }
+        }
     } else if (abstime != THR_RELTIME && (abstime->tv_nsec < 0 || abstime->tv_nsec >= 1000000000))
         [[unlikely]] {
         ret = POSIX_EINVAL;
     } else {
+        ScopedSafeSuspend safe_suspend;
         if (abstime == THR_RELTIME) {
             ret = m_lock.try_lock_for(std::chrono::microseconds(usec)) ? 0 : POSIX_ETIMEDOUT;
         } else {

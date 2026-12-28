@@ -8,6 +8,11 @@ asm(".att_syntax prefix");
 #if defined(__x86_64__)
 
 asm(R"(
+.global _getStackPointer
+_getStackPointer:
+  movq %rsp, %rax
+  ret
+
 .global _runOnAnotherStack
 _runOnAnotherStack:
   pushq %r12
@@ -68,6 +73,11 @@ asm(R"(
 #elif defined(__arm64__) || defined(__aarch64__)
 
 asm(R"(
+.global _getStackPointer
+_getStackPointer:
+  mov x0, sp
+  ret
+
 .global _runOnAnotherStack
 _runOnAnotherStack:
   // Save frame pointer (x29), link register (x30), and callee-saved registers x19, x20
