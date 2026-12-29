@@ -13,7 +13,7 @@
 #include "common/assert.h"
 #include "common/elf_info.h"
 #include "common/error.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/singleton.h"
 #include "core/file_sys/devices/blockpool_device.h"
 #include "core/file_sys/devices/dmem_device.h"

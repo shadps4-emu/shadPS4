@@ -3,7 +3,7 @@
 
 #include <algorithm>
 #include <imgui.h>
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/np/np_commerce/np_commerce_ui.h"
 #include "imgui/imgui_std.h"
 

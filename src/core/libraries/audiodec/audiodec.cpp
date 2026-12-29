@@ -10,7 +10,7 @@
 #include <unordered_map>
 
 #include "common/elf_info.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/ajm/ajm_aac.h"
 #include "core/libraries/ajm/ajm_error.h"
 #include "core/libraries/ajm/ajm_instance.h"

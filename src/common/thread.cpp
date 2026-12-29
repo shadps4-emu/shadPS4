@@ -13,7 +13,7 @@
 #include "core/libraries/kernel/threads/pthread.h"
 
 #include "common/error.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/thread.h"
 #include "ntapi.h"
 #ifdef __APPLE__

@@ -4,7 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/file_sys/devices/srandom_device.h"
 
 namespace Core::Devices {

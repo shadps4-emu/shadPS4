@@ -57,7 +57,7 @@ static json ReadJson(const fs::path& p) {
 class TestWrapper : public ::testing::Test {
 protected:
     TestWrapper() {
-        Common::Log::Setup("shad_test.log");
+        Common::Log::Initialize("shad_test.log");
     }
 };
 

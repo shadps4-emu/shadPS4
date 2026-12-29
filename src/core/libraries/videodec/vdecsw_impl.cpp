@@ -5,7 +5,7 @@
 
 #include "common/alignment.h"
 #include "common/assert.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/thread.h"
 #include "video_utils.h"
 #include "videodec_error.h"

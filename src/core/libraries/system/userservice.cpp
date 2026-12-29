@@ -3,7 +3,7 @@
 
 #include <queue>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 
 #include <core/user_settings.h>
 #include <queue>

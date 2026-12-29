@@ -3,10 +3,10 @@
 
 #include <cstring>
 #include <SDL3/SDL.h>
-#include <common/logging/log.h>
 #include <core/emulator_settings.h>
 #include "audioin.h"
 #include "audioin_backend.h"
+#include "common/logging.h"
 
 namespace Libraries::AudioIn {
 

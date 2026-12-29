@@ -5,7 +5,7 @@
 
 #include "common/aes.h"
 #include "common/key_manager.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/path_util.h"
 #include "core/file_format/trp.h"
 

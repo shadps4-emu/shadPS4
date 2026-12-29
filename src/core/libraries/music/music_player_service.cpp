@@ -27,7 +27,7 @@ extern "C" {
 #define DR_FLAC_IMPLEMENTATION
 #include <dr_flac.h>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/singleton.h"
 #include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"

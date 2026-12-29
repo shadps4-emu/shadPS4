@@ -6,7 +6,7 @@
 #include <fmt/format.h>
 
 #include "common/elf_info.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/singleton.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/net/net_discovery.h"

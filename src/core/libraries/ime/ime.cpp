@@ -11,7 +11,7 @@
 #include <string_view>
 #include <utility>
 #include <queue>
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/scope_exit.h"
 #include "core/emulator_settings.h"
 #include "core/kernel/dynlib.h"

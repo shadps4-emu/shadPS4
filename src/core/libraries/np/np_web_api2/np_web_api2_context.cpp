@@ -6,7 +6,7 @@
 #include <cstring>
 #include <string_view>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/network/http.h"
 #include "core/libraries/network/http2.h"
 #include "core/libraries/np/np_common.h"

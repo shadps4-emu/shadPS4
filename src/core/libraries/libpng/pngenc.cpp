@@ -3,7 +3,7 @@
 
 #include <algorithm>
 #include <png.h>
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/libpng/pngenc.h"
 #include "core/libraries/libs.h"

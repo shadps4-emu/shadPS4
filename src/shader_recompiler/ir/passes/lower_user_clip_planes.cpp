@@ -3,7 +3,7 @@
 
 #include <array>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "shader_recompiler/info.h"
 #include "shader_recompiler/ir/basic_block.h"
 #include "shader_recompiler/ir/ir_emitter.h"

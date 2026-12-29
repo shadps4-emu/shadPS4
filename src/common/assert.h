@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 
 // Sometimes we want to try to continue even after hitting an assert.
 // However touching this file yields a global recompilation as this header is included almost
@@ -25,16 +25,16 @@ namespace Common::Detail {
 template <typename... Args>
 SHAD_NO_INLINE void AssertFail(const char* file, int line, const char* func,
                                fmt::format_string<Args...> format, Args... args) {
-    Common::Log::VLog(Common::Log::Class::Debug, Common::Log::Level::Critical, file, line, func,
-                      format, fmt::make_format_args(args...));
+    Common::Log::FmtLogMessageImpl(Common::Log::Class::Debug, Common::Log::Level::Critical, file,
+                                   line, func, format, fmt::make_format_args(args...));
     assert_fail_impl();
 }
 
 template <typename... Args>
 [[noreturn]] SHAD_NO_INLINE void UnreachableFail(const char* file, int line, const char* func,
                                                  fmt::format_string<Args...> format, Args... args) {
-    Common::Log::VLog(Common::Log::Class::Debug, Common::Log::Level::Critical, file, line, func,
-                      format, fmt::make_format_args(args...));
+    Common::Log::FmtLogMessageImpl(Common::Log::Class::Debug, Common::Log::Level::Critical, file,
+                                   line, func, format, fmt::make_format_args(args...));
     unreachable_impl();
 }
 

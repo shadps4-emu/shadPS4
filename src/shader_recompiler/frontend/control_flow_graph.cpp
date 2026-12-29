@@ -3,7 +3,7 @@
 
 #include <algorithm>
 #include "common/assert.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "shader_recompiler/frontend/control_flow_graph.h"
 #include "shader_recompiler/ir/condition.h"
 

@@ -4,7 +4,7 @@
 #include <magic_enum/magic_enum.hpp>
 
 #include "common/elf_info.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/system/commondialog.h"
 #include "savedatadialog.h"

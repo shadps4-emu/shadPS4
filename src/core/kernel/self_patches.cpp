@@ -3,8 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
-#include "common/logging/formatter.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/memory_patcher.h"
 #include "core/cpu_patches.h"
 #include "core/kernel/dynlib.h"

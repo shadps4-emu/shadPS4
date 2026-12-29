@@ -8,7 +8,7 @@
 #include <stb_image.h>
 
 #include "common/elf_info.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/path_util.h"
 #include "core/cpu_patches.h"
 #include "core/devtools/layer.h"

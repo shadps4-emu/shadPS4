@@ -7,7 +7,7 @@
 #include "aio.h"
 #include "common/assert.h"
 #include "common/debug.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/kernel/equeue.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/libs.h"

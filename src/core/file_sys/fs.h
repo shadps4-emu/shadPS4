@@ -11,7 +11,6 @@
 #include <vector>
 #include <tsl/robin_map.h>
 #include "common/io_file.h"
-#include "common/logging/formatter.h"
 #include "core/file_sys/devices/base_device.h"
 #include "core/file_sys/directories/base_directory.h"
 #include "core/file_sys/ifile.h"

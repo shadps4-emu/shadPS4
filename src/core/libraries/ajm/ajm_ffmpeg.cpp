@@ -6,7 +6,7 @@
 #include "ajm_result.h"
 
 #include "common/assert.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/error_codes.h"
 
 #include <magic_enum/magic_enum.hpp>

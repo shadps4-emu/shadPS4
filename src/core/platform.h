@@ -4,7 +4,7 @@
 #pragma once
 
 #include "common/assert.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/singleton.h"
 #include "common/types.h"
 

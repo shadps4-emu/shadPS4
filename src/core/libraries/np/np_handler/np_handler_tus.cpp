@@ -4,7 +4,7 @@
 
 #include <algorithm>
 #include <cstring>
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/string_util.h"
 #include "core/libraries/np/np_error.h"
 #include "core/libraries/np/np_handler/np_handler.h"

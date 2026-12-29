@@ -10,7 +10,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/ngs2/ngs2_error.h"
 #include "core/libraries/ngs2/ngs2_impl.h"

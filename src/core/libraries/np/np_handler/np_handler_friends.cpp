@@ -4,7 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/emulator_settings.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/np/np_error.h"

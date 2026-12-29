@@ -19,7 +19,6 @@
 #include <minimp3_ex.h>
 #include <queue>
 
-#include "common/logging/formatter.h"
 #include "common/path_util.h"
 #include "common/stb.h"
 #include "core/emulator_settings.h"

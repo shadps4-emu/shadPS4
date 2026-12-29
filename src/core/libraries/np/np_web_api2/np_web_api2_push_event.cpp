@@ -4,7 +4,7 @@
 #include <cstring>
 #include <string_view>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/np/np_error.h"
 #include "core/libraries/np/np_web_api2/np_web_api2_push_event.h"
 

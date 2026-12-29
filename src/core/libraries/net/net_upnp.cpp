@@ -4,7 +4,7 @@
 #include <chrono>
 #include <cstring>
 #include <upnperrors.h>
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "net_upnp.h"
 
 #ifdef _WIN32

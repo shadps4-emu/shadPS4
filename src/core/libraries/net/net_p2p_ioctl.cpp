@@ -3,7 +3,7 @@
 
 #include <cstring>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/net/net_error.h"
 #include "core/libraries/net/net_log.h"
 #include "core/libraries/net/net_p2p_ioctl.h"

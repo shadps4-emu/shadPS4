@@ -15,7 +15,7 @@
 #include <magic_enum/magic_enum.hpp>
 
 #include "common/assert.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/thread.h"
 #include "core/emulator_settings.h"
 #include "core/libraries/audio/audioout.h"

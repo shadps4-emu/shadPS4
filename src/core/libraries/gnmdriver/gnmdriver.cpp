@@ -8,7 +8,7 @@
 #include "common/assert.h"
 #include "common/debug.h"
 #include "common/elf_info.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/slot_vector.h"
 #include "core/debug_state.h"
 #include "core/emulator_settings.h"

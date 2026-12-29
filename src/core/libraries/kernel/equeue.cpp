@@ -7,7 +7,7 @@
 
 #include "common/assert.h"
 #include "common/debug.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/singleton.h"
 #include "core/file_sys/fs.h"
 #include "core/libraries/kernel/equeue.h"

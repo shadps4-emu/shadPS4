@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/video_recording/video_recording.h"
 #include "core/libraries/video_recording/video_recording_error.h"

@@ -22,7 +22,7 @@
 #include <nlohmann/json.hpp>
 #include <zlib.h>
 #include "common/elf_info.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/path_util.h"
 #include "core/emulator_settings.h"
 #include "core/libraries/error_codes.h"

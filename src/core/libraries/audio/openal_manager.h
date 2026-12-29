@@ -9,7 +9,7 @@
 #include <AL/al.h>
 #include <AL/alc.h>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/emulator_settings.h"
 
 // ALC_SOFT_output_mode constants, in case the alext.h in use predates them.

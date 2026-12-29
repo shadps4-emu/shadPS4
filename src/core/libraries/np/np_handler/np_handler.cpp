@@ -7,7 +7,7 @@
 #include <cstring>
 #include <fmt/format.h>
 #include "common/elf_info.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/emulator_settings.h"
 #include "core/libraries/net/net_p2p.h"
 #include "core/libraries/net/net_upnp.h"

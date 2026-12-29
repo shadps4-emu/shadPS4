@@ -3,7 +3,7 @@
 
 #include "common/alignment.h"
 #include "common/assert.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/videodec/videodec2.h"
 #include "core/libraries/videodec/videodec2_impl.h"

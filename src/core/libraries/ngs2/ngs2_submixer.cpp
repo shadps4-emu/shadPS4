@@ -4,7 +4,7 @@
 #include "ngs2_error.h"
 #include "ngs2_impl.h"
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/error_codes.h"
 
 namespace Libraries::Ngs2 {} // namespace Libraries::Ngs2

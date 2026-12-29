@@ -15,7 +15,6 @@
 #define MINIMP3_IMPLEMENTATION
 #include <minimp3_ex.h>
 
-#include "common/logging/formatter.h"
 #include "common/path_util.h"
 #include "common/stb.h"
 #include "core/emulator_settings.h"

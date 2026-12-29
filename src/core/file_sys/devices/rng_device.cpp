@@ -3,7 +3,7 @@
 
 #include <cstdlib>
 #include <ctime>
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/va_ctx.h"
 #include "core/file_sys/devices/rng_device.h"
 

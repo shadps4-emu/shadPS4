@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/assert.h"
-#include "common/logging/formatter.h"
+#include "common/logging.h"
+#include "common/path_util.h"
 #include "core/emulator_settings.h"
 #include "video_core/renderdoc.h"
 
@@ -140,7 +141,7 @@ void SetOutputDir(const std::filesystem::path& path, const std::string& prefix) 
         return;
     }
     LOG_WARNING(Render, "RenderDoc capture path: {}", (path / prefix).string());
-    rdoc_api->SetCaptureFilePathTemplate(fmt::UTF((path / prefix).u8string()).data.data());
+    rdoc_api->SetCaptureFilePathTemplate(Common::FS::PathToUTF8String(path / prefix).c_str());
 }
 
 bool IsRenderDocLoaded() {

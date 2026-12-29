@@ -3,7 +3,7 @@
 
 #include <fmt/format.h>
 #include "common/assert.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/file_sys/backends/host_fs.h"
 #include "core/loader/elf.h"
 

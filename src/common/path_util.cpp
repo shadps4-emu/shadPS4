@@ -3,7 +3,7 @@
 
 #include <fstream>
 #include <unordered_map>
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/path_util.h"
 #include "common/scope_exit.h"
 #include "common/types.h"

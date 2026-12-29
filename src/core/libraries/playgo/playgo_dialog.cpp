@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/assert.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/playgo/playgo_dialog.h"
 #include "core/libraries/system/commondialog.h"

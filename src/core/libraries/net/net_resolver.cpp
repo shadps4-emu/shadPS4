@@ -13,7 +13,7 @@
 
 #include <fmt/format.h>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/net/net_error.h"
 #include "core/libraries/net/net_log.h"
 #include "core/libraries/net/net_resolver.h"

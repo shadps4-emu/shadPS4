@@ -10,7 +10,7 @@
 #include <string_view>
 #include <fmt/format.h>
 #include "common/alignment.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/singleton.h"
 #include "core/kernel/kernel.h"
 #include "core/libraries/error_codes.h"

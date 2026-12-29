@@ -6,11 +6,12 @@
 #include <string_view>
 #include <thread>
 #include <boost/asio/io_context.hpp>
+#include <fmt/format.h>
 
 #include "common/assert.h"
 #include "common/debug.h"
 #include "common/elf_info.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/polyfill_thread.h"
 #include "common/thread.h"
 #include "core/cpu_patches.h"

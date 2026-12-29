@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <cstring>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/system/sysutil.h"

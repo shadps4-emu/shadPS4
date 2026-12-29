@@ -11,7 +11,7 @@
 
 #include <zarchive/zarchivereader.h>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/thread.h"
 #include "core/file_sys/backends/zarchive_fs.h"
 #include "core/kernel/kernel.h"

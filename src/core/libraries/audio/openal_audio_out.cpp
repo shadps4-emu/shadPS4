@@ -28,7 +28,7 @@
 #endif
 #include <type_traits>
 #include <queue>
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/emulator_settings.h"
 #include "core/libraries/audio/audioout.h"
 #include "core/libraries/audio/audioout_backend.h"

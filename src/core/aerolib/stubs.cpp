@@ -8,7 +8,7 @@
 
 #include <xbyak/xbyak.h>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/aerolib/aerolib.h"
 #include "core/aerolib/stubs.h"
 

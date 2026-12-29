@@ -7,7 +7,7 @@
 
 #include "common/assert.h"
 #include "common/io_file.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/file_format/psf.h"
 
 static const std::unordered_map<std::string_view, u32> psf_known_max_sizes = {

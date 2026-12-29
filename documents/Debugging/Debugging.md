@@ -66,12 +66,14 @@ You can configure the emulator by editing the `config.json` file found in the `u
   - `filter`: Sets the logging category for various logging classes.
     - Format: `<class>:<level> ...`
     - Multiple classes can be set by separating them with a space. (example: `Render:Warning Lib.Pad:Error`)
+    - Rules are applied from left to right, so put `*` first: a later `*` overrides the rules before it.
     - Sub-classes can be specified in the same format as seen in the console/log (such as `Core.Linker`).  
     - Valid log levels: `trace, debug, info, warning, error, critical, off` - in this order, setting a level silences all levels preceding it and logs every level after it.
     - Examples:
       - If the log is being spammed with messages coming from Lib.Pad, you can use `Lib.Pad:Critical` to only log critical-level messages.
       - If you'd like to mute everything, but still want to receive messages from Vulkan rendering: `*:Off Render.Vulkan:Info` (if you want critical at least `*:Critical Render.Vulkan:Info`)
   - `flush_level`: Sets the log level for which logs at or above will be flushed.
+      - By default, `error`.
   - `skip_duplicate`: Skip same lines with a `Skipped N duplicate messages..` message (`true`/`false`)
     - By default, the emulator will skip same lines for `maxSkipDuration` milliseconds.
   - `append`: Append log to the existing file (`true`/`false`)

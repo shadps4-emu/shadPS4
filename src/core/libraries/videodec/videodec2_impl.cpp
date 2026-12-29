@@ -3,7 +3,7 @@
 
 #include "common/alignment.h"
 #include "common/assert.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "video_utils.h"
 #include "videodec2_impl.h"
 #include "videodec_error.h"

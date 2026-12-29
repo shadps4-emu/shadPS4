@@ -12,7 +12,7 @@
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_timer.h"
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/types.h"
 #include "core/libraries/pad/pad.h"
 #include "fmt/format.h"

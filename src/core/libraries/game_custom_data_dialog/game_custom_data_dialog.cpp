@@ -13,7 +13,7 @@
 #include <fmt/format.h>
 #include <magic_enum/magic_enum.hpp>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/path_util.h"
 #include "common/stb.h"
 #include "core/libraries/game_custom_data_dialog/game_custom_data_dialog.h"

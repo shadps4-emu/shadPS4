@@ -7,7 +7,7 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/libs.h"
 #include "np_web_api.h"

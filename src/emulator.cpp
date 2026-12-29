@@ -15,7 +15,7 @@
 
 #include "common/assert.h"
 #include "common/debug.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/string_util.h"
 #include "common/thread.h"
 #include "core/emulator_settings.h"
@@ -908,7 +908,7 @@ void Emulator::Restart(std::filesystem::path eboot_path,
 
     LOG_INFO(Common, "Relaunching the emulator with args: {}", fmt::join(args, " "));
     Libraries::Np::NpHandler::GetInstance().Shutdown();
-    Common::Log::Shutdown();
+    Common::Log::Stop();
 
     auto& ipc = IPC::Instance();
 

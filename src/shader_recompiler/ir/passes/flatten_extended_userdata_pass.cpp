@@ -9,7 +9,7 @@
 #include "common/arch.h"
 #include "common/decoder.h"
 #include "common/io_file.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/path_util.h"
 #include "common/signal_context.h"
 #include "core/emulator_settings.h"

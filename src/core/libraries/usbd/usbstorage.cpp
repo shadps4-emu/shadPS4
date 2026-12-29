@@ -13,7 +13,7 @@
 #include <fmt/format.h>
 
 #include "common/alignment.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/path_util.h"
 #include "common/singleton.h"
 #include "core/file_sys/fs.h"

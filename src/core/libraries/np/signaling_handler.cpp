@@ -13,7 +13,7 @@
 #include <thread>
 #include <vector>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/singleton.h"
 #include "core/libraries/net/net.h"
 #include "core/libraries/net/net_util.h"

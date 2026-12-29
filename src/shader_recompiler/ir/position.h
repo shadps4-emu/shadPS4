@@ -4,7 +4,7 @@
 #pragma once
 
 #include <magic_enum/magic_enum.hpp>
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "shader_recompiler/ir/ir_emitter.h"
 #include "shader_recompiler/runtime_info.h"
 

@@ -8,7 +8,7 @@
 #include <miniz.h>
 #include <queue>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/thread.h"
 #include "core/libraries/kernel/threads.h"
 #include "core/libraries/libs.h"

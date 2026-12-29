@@ -10,7 +10,7 @@
 
 #include "common/assert.h"
 #include "common/elf_info.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/thread.h"
 #include "core/cpu_patches.h"
 #include "core/emulator_settings.h"

@@ -3,7 +3,7 @@
 
 #include <string>
 #include <vector>
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "shadnet/client.h" // socket platform typedefs + protocol constants
 #include "shadnet/server_probe.h"
 

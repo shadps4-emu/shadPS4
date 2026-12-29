@@ -14,7 +14,7 @@
 #include <vector>
 #include <fmt/format.h>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/net/net.h"
 #include "core/libraries/net/net_p2p.h"
 #include "core/libraries/net/net_upnp.h"

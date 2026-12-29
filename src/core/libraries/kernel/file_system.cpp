@@ -9,6 +9,7 @@
 #include <map>
 #include <mutex>
 #include <unordered_map>
+#include <fmt/format.h>
 
 #ifdef _WIN32
 #include <sys/utime.h>
@@ -22,7 +23,7 @@
 
 #include "common/assert.h"
 #include "common/error.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/scope_exit.h"
 #include "common/singleton.h"
 #include "common/string_util.h"

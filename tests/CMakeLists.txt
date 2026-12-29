@@ -31,8 +31,7 @@ set(SETTINGS_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/src/common/assert.cpp
     ${CMAKE_SOURCE_DIR}/src/common/error.cpp
     ${CMAKE_SOURCE_DIR}/src/common/string_util.cpp
-    ${CMAKE_SOURCE_DIR}/src/common/logging/classes.cpp
-    ${CMAKE_SOURCE_DIR}/src/common/logging/log.cpp
+    ${CMAKE_SOURCE_DIR}/src/common/logging.cpp
 
     # Stubs that replace dependencies
     stubs/common_stub.cpp
@@ -60,8 +59,7 @@ set(NGS2_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/src/common/assert.cpp
     ${CMAKE_SOURCE_DIR}/src/common/error.cpp
     ${CMAKE_SOURCE_DIR}/src/common/string_util.cpp
-    ${CMAKE_SOURCE_DIR}/src/common/logging/classes.cpp
-    ${CMAKE_SOURCE_DIR}/src/common/logging/log.cpp
+    ${CMAKE_SOURCE_DIR}/src/common/logging.cpp
 
     # Stubs that replace dependencies
     stubs/common_stub.cpp
@@ -150,8 +148,7 @@ set(GCN_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/src/common/error.cpp
     ${CMAKE_SOURCE_DIR}/src/common/io_file.cpp
     ${CMAKE_SOURCE_DIR}/src/common/string_util.cpp
-    ${CMAKE_SOURCE_DIR}/src/common/logging/classes.cpp
-    ${CMAKE_SOURCE_DIR}/src/common/logging/log.cpp
+    ${CMAKE_SOURCE_DIR}/src/common/logging.cpp
     ${CMAKE_SOURCE_DIR}/src/common/ntapi.cpp
 
     # Stubs that replace dependencies
@@ -191,7 +188,6 @@ target_link_libraries(shadps4_settings_test PRIVATE
     nlohmann_json::nlohmann_json
     toml11::toml11
     SDL3::SDL3
-    spdlog::spdlog
 )
 target_link_libraries(shadps4_ngs2_test PRIVATE
     GTest::gtest_main
@@ -199,7 +195,6 @@ target_link_libraries(shadps4_ngs2_test PRIVATE
     nlohmann_json::nlohmann_json
     toml11::toml11
     SDL3::SDL3
-    spdlog::spdlog
     LibAtrac9
 )
 target_link_libraries(shadps4_gcn_test PRIVATE
@@ -213,7 +208,6 @@ target_link_libraries(shadps4_gcn_test PRIVATE
     Vulkan::Headers
     sirit
     SDL3::SDL3
-    spdlog::spdlog
     half::half
 )
 
@@ -278,8 +272,7 @@ set(HTTP_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/src/common/assert.cpp
     ${CMAKE_SOURCE_DIR}/src/common/error.cpp
     ${CMAKE_SOURCE_DIR}/src/common/string_util.cpp
-    ${CMAKE_SOURCE_DIR}/src/common/logging/classes.cpp
-    ${CMAKE_SOURCE_DIR}/src/common/logging/log.cpp
+    ${CMAKE_SOURCE_DIR}/src/common/logging.cpp
 
     # Stubs that replace dependencies
     stubs/common_stub.cpp
@@ -315,7 +308,6 @@ target_link_libraries(shadps4_http_test PRIVATE
     nlohmann_json::nlohmann_json
     toml11::toml11
     SDL3::SDL3
-    spdlog::spdlog
     ZLIB::ZLIB
 )
 
@@ -466,8 +458,7 @@ set(NET_LIB_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/src/common/assert.cpp
     ${CMAKE_SOURCE_DIR}/src/common/error.cpp
     ${CMAKE_SOURCE_DIR}/src/common/string_util.cpp
-    ${CMAKE_SOURCE_DIR}/src/common/logging/classes.cpp
-    ${CMAKE_SOURCE_DIR}/src/common/logging/log.cpp
+    ${CMAKE_SOURCE_DIR}/src/common/logging.cpp
 
     # Stubs that replace dependencies
     stubs/common_stub.cpp
@@ -497,7 +488,6 @@ function(add_net_lib_test target)
         nlohmann_json::nlohmann_json
         toml11::toml11
         SDL3::SDL3
-        spdlog::spdlog
         ${NET_TEST_SSL_LIBS}
     )
 

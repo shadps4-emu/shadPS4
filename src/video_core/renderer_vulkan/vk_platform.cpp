@@ -17,7 +17,7 @@
 #include <fmt/ranges.h>
 
 #include "common/assert.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/path_util.h"
 #include "core/emulator_settings.h"
 #include "sdl_window.h"

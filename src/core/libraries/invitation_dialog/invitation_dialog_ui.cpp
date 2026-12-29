@@ -8,7 +8,7 @@
 #include <vector>
 #include <imgui.h>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/invitation_dialog/invitation_dialog.h"
 #include "core/libraries/invitation_dialog/invitation_dialog_ui.h"
 #include "core/libraries/net/net.h"

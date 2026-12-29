@@ -13,7 +13,6 @@
 #include "common/assert.h"
 #include "common/elf_info.h"
 #include "common/io_file.h"
-#include "common/logging/formatter.h"
 #include "common/scope_exit.h"
 #include "core/debug_state.h"
 #include "core/devtools/layer.h"

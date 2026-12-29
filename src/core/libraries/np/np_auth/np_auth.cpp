@@ -6,7 +6,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/emulator_settings.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/libs.h"

@@ -14,7 +14,7 @@
 
 #include "common/arch.h"
 #include "common/key_manager.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/memory_patcher.h"
 #include "common/path_util.h"
 #include "core/debugger.h"
@@ -156,7 +156,7 @@ int main(int argc, char* argv[]) {
         Core::Debugger::WaitForPid(*waitPid);
 
     // Initialize main log with default config
-    Common::Log::Setup("shadps4.log");
+    Common::Log::Initialize("shadps4.log");
 
     LOG_INFO(Debug, "Run: {}", fmt::join(std::span(argv, argc), " "));
 

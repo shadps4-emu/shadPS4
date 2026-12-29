@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 #include <fmt/format.h>
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/singleton.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/libs.h"

@@ -4,7 +4,7 @@
 #include <ranges>
 
 #include "common/io_file.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/file_format/rif.h"
 
 bool RIF::Open(const std::filesystem::path& ridx_path, const std::filesystem::path& rifa_path) {

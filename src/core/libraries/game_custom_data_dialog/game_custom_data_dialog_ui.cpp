@@ -10,7 +10,7 @@
 #include <fmt/format.h>
 #include <imgui.h>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/stb.h"
 #include "core/libraries/game_custom_data_dialog/game_custom_data_dialog_ui.h"
 #include "core/libraries/np/np_handler/np_handler.h"

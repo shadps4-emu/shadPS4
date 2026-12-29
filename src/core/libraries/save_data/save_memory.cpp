@@ -12,7 +12,7 @@
 
 #include "boost/icl/concept/interval.hpp"
 #include "common/elf_info.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/path_util.h"
 #include "common/singleton.h"
 #include "common/thread.h"

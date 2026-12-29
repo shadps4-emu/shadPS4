@@ -3,7 +3,7 @@
 
 #include <unordered_map>
 
-#include "common/logging/classes.h"
+#include "common/logging.h"
 #include "shader_recompiler/frontend/control_flow_graph.h"
 #include "shader_recompiler/frontend/decode.h"
 #include "shader_recompiler/frontend/structured_control_flow.h"
