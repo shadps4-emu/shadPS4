@@ -242,6 +242,9 @@ struct Cpuset {
     u64 _reserved;
 };
 
+static constexpr size_t KernCpusetSize = sizeof(u64);
+static constexpr size_t MaxCpusetSize = sizeof(Cpuset);
+
 struct PthreadAttr {
     SchedPolicy sched_policy;
     int sched_inherit;
@@ -345,6 +348,7 @@ struct HostThreadContext {
 
     SleepQueue* sleepqueue{nullptr};
     void* wchan{nullptr};
+    u64 affinity_mask{0};
 
     std::array<std::atomic<u32>, 128> pending_signal_counts{};
     std::array<std::atomic<u32>, 4> guest_sigmask{};

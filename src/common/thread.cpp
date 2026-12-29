@@ -324,4 +324,14 @@ std::string GetCurrentThreadName() {
 #endif
 }
 
+s32 GetCurrentCpu() {
+#ifdef _WIN32
+    return static_cast<s32>(GetCurrentProcessorNumber());
+#elif defined(__linux__)
+    return sched_getcpu();
+#else
+    return -1;
+#endif
+}
+
 } // namespace Common
