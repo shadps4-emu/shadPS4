@@ -199,7 +199,7 @@ void scanFolder(std::vector<IconInfo>& icons, std::filesystem::path folderPath, 
             continue;
         }
 
-        if (isEntryDir && !std::filesystem::exists(entry.path() / "eboot.bin", ec)) {
+        if (isEntryDir && !std::filesystem::exists(entry.path() / "sce_sys" / "param.sfo", ec)) {
             scanFolder(icons, entry.path(), depth + 1);
         }
 
@@ -241,16 +241,39 @@ void scanFolder(std::vector<IconInfo>& icons, std::filesystem::path folderPath, 
             continue;
         }
 
+        if (Core::FileSys::IsZArchiveFile(entry.path())) {
+            icon.ebootPath = entry.path();
+        } else {
+            const auto category = psf.GetString("CATEGORY");
+            if (category.has_value() && (*category == "gdk" || *category == "gpk")) {
+                for (const std::string_view suffix : {"-UPDATE", "-patch"}) {
+                    const auto overlay = Core::FileSys::OverlayPath(entry.path(), suffix);
+                    if (const auto overlay_root = Core::FileSys::ResolveGameRoot(overlay)) {
+                        if (auto backend = Core::FileSys::OpenGameBackend(*overlay_root);
+                            backend && backend->Exists("eboot2.bin")) {
+                            icon.ebootPath = *overlay_root / "eboot2.bin";
+                            break;
+                        }
+                    }
+                }
+                if (icon.ebootPath.empty() &&
+                    std::filesystem::is_regular_file(entry.path() / "eboot2.bin", ec)) {
+                    icon.ebootPath = entry.path() / "eboot2.bin";
+                }
+            } else if (std::filesystem::is_regular_file(entry.path() / "eboot.bin", ec)) {
+                icon.ebootPath = entry.path() / "eboot.bin";
+            }
+            if (icon.ebootPath.empty()) {
+                it.increment(ec);
+                continue;
+            }
+        }
+
         const std::string iconFileName = "icon0.png";
         std::filesystem::path iconPath = UpdateChecker(iconFileName, entry.path());
 
         SDL_Texture* texture = LoadSdlTextureDataFromFile(iconPath);
         icon.textureId = ImTextureID(texture);
-
-        icon.ebootPath = entry.path() / "eboot.bin";
-        if (Core::FileSys::IsZArchiveFile(entry.path())) {
-            icon.ebootPath = entry.path();
-        }
 
         icon.focusState = false;
         icons.push_back(icon);
