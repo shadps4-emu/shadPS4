@@ -12,7 +12,14 @@
 namespace Shader {
 
 struct CopyShaderData {
-    std::map<u32, std::pair<Shader::IR::Attribute, u32>> attr_map;
+    struct AttrExport {
+        Shader::IR::Attribute attr{};
+        u32 comp{0};
+        bool is_packed{false};
+        bool is_high{false};
+    };
+
+    std::map<u32, AttrExport> attr_map;
     u32 num_attrs{0};
     u32 output_vertices{0};
     u32 num_comps{0};
