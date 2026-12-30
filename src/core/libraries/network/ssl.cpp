@@ -1,10 +1,23 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+#include <openssl/bio.h>
+#include <openssl/evp.h>
+#include <openssl/objects.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
+#endif
+
+#include <cstring>
+#include <ctime>
+#include <string_view>
+#include <fmt/format.h>
 #include "common/logging/log.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/network/ssl.h"
+#include "core/libraries/network/ssl2_error.h"
 
 namespace Libraries::Ssl {
 
@@ -628,9 +641,17 @@ int PS4_SYSV_ABI sceSslFreeCaList() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceSslFreeSslCertName() {
-    LOG_ERROR(Lib_Ssl, "(STUBBED) called");
+int PS4_SYSV_ABI sceSslFreeSslCertName(s32 ssl_id, void* cert_name) {
+    LOG_DEBUG(Lib_Ssl, "called ssl_id={}, cert_name={}", ssl_id, fmt::ptr(cert_name));
+    if (!cert_name) {
+        return ORBIS_SSL_ERROR_INVALID_VALUE;
+    }
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+    X509_NAME_free(static_cast<X509_NAME*>(cert_name));
     return ORBIS_OK;
+#else
+    return ORBIS_SSL_ERROR_INVALID_VALUE;
+#endif
 }
 
 struct OrbisSslCaCerts {
@@ -652,9 +673,16 @@ int PS4_SYSV_ABI sceSslGetCaList() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceSslGetIssuerName() {
-    LOG_ERROR(Lib_Ssl, "(STUBBED) called");
-    return ORBIS_OK;
+void* PS4_SYSV_ABI sceSslGetIssuerName(s32 ssl_id, void* cert) {
+    LOG_DEBUG(Lib_Ssl, "called ssl_id={}, cert={}", ssl_id, fmt::ptr(cert));
+    if (!cert) {
+        return nullptr;
+    }
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+    return X509_NAME_dup(X509_get_issuer_name(static_cast<X509*>(cert)));
+#else
+    return nullptr;
+#endif
 }
 
 int PS4_SYSV_ABI sceSslGetMemoryPoolStats() {
@@ -662,14 +690,103 @@ int PS4_SYSV_ABI sceSslGetMemoryPoolStats() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceSslGetNameEntryCount() {
-    LOG_ERROR(Lib_Ssl, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceSslGetNameEntryCount(s32 ssl_id, void* cert_name) {
+    LOG_DEBUG(Lib_Ssl, "called ssl_id={}, cert_name={}", ssl_id, fmt::ptr(cert_name));
+    if (!cert_name) {
+        return ORBIS_SSL_ERROR_INVALID_VALUE;
+    }
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+    return X509_NAME_entry_count(static_cast<X509_NAME*>(cert_name));
+#else
+    return ORBIS_SSL_ERROR_INVALID_VALUE;
+#endif
 }
 
-int PS4_SYSV_ABI sceSslGetNameEntryInfo() {
-    LOG_ERROR(Lib_Ssl, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceSslGetNameEntryInfo(s32 ssl_id, void* cert_name, s32 entry_num, char* oid_name,
+                                        u64 max_oid_len, char* value, u64 max_val_len,
+                                        u64* val_len) {
+    LOG_DEBUG(Lib_Ssl, "called ssl_id={}, cert_name={}, entry_num={}", ssl_id, fmt::ptr(cert_name),
+              entry_num);
+    if (!cert_name || entry_num < 0) {
+        return ORBIS_SSL_ERROR_INVALID_VALUE;
+    }
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+    auto* name = static_cast<X509_NAME*>(cert_name);
+    if (entry_num >= X509_NAME_entry_count(name)) {
+        return ORBIS_SSL_ERROR_INVALID_VALUE;
+    }
+    const X509_NAME_ENTRY* entry = X509_NAME_get_entry(name, entry_num);
+    if (!entry) {
+        return ORBIS_SSL_ERROR_INVALID_VALUE;
+    }
+    const ASN1_OBJECT* obj = X509_NAME_ENTRY_get_object(entry);
+    const int nid = OBJ_obj2nid(obj);
+    std::string_view oid_sv;
+    char oid_buf[128]{};
+    switch (nid) {
+    case NID_commonName:
+        oid_sv = "commonName";
+        break;
+    case NID_countryName:
+        oid_sv = "countryName";
+        break;
+    case NID_stateOrProvinceName:
+        oid_sv = "stateOrProvinceName";
+        break;
+    case NID_localityName:
+        oid_sv = "localityName";
+        break;
+    case NID_organizationName:
+        oid_sv = "organizationName";
+        break;
+    case NID_organizationalUnitName:
+        oid_sv = "organizationalUnitName";
+        break;
+    case NID_pkcs9_emailAddress:
+        oid_sv = "pkcs9_emailAddress";
+        break;
+    default: {
+        const char* ln = (nid != NID_undef) ? OBJ_nid2ln(nid) : nullptr;
+        if (ln) {
+            oid_sv = ln;
+        } else {
+            const int len = OBJ_obj2txt(oid_buf, sizeof(oid_buf), obj, 1);
+            oid_sv = len > 0 ? std::string_view(oid_buf, static_cast<size_t>(len)) : "";
+        }
+        break;
+    }
+    }
+    if (oid_name) {
+        if (max_oid_len < oid_sv.size() + 1) {
+            return ORBIS_SSL_ERROR_OUT_OF_SIZE;
+        }
+        std::memcpy(oid_name, oid_sv.data(), oid_sv.size());
+        oid_name[oid_sv.size()] = '\0';
+    }
+
+    const ASN1_STRING* str = X509_NAME_ENTRY_get_data(entry);
+    unsigned char* utf8 = nullptr;
+    const int utf8_len = ASN1_STRING_to_UTF8(&utf8, str);
+    if (utf8_len < 0) {
+        return ORBIS_SSL_ERROR_INVALID_VALUE;
+    }
+    if (val_len) {
+        *val_len = static_cast<u64>(utf8_len);
+    }
+    s32 rc = ORBIS_OK;
+    if (value) {
+        if (max_val_len < static_cast<u64>(utf8_len) + 1) {
+            rc = ORBIS_SSL_ERROR_OUT_OF_SIZE;
+        } else {
+            std::memcpy(value, utf8, static_cast<size_t>(utf8_len));
+            value[utf8_len] = '\0';
+        }
+    }
+    OPENSSL_free(utf8);
+    return rc;
+#else
+    return ORBIS_SSL_ERROR_INVALID_VALUE;
+#endif
 }
 
 int PS4_SYSV_ABI sceSslGetNanoSSLModuleId() {
@@ -677,19 +794,120 @@ int PS4_SYSV_ABI sceSslGetNanoSSLModuleId() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceSslGetNotAfter() {
-    LOG_ERROR(Lib_Ssl, "(STUBBED) called");
+static int Asn1TimeToRtcTick(const void* asn1_time, u64* out_tick) {
+    if (!out_tick || !asn1_time) {
+        return ORBIS_SSL_ERROR_INVALID_VALUE;
+    }
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+    struct tm t{};
+    if (ASN1_TIME_to_tm(static_cast<const ASN1_TIME*>(asn1_time), &t) != 1) {
+        return ORBIS_SSL_ERROR_INVALID_VALUE;
+    }
+#ifdef _WIN32
+    const std::time_t unix_sec = ::_mkgmtime(&t);
+#else
+    const std::time_t unix_sec = ::timegm(&t);
+#endif
+    if (unix_sec < 0) {
+        return ORBIS_SSL_ERROR_INVALID_VALUE;
+    }
+    *out_tick = static_cast<u64>(unix_sec) * 1000000ULL + 0x00dcbfffeff2bc00ULL;
     return ORBIS_OK;
+#else
+    return ORBIS_SSL_ERROR_INVALID_VALUE;
+#endif
 }
 
-int PS4_SYSV_ABI sceSslGetNotBefore() {
-    LOG_ERROR(Lib_Ssl, "(STUBBED) called");
-    return ORBIS_OK;
+int PS4_SYSV_ABI sceSslGetNotAfter(s32 ssl_id, void* cert, u64* tick) {
+    LOG_DEBUG(Lib_Ssl, "called ssl_id={}, cert={}", ssl_id, fmt::ptr(cert));
+    if (!cert || !tick) {
+        return ORBIS_SSL_ERROR_INVALID_VALUE;
+    }
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+    return Asn1TimeToRtcTick(X509_get0_notAfter(static_cast<X509*>(cert)), tick);
+#else
+    return ORBIS_SSL_ERROR_INVALID_VALUE;
+#endif
 }
 
-int PS4_SYSV_ABI sceSslGetSerialNumber() {
-    LOG_ERROR(Lib_Ssl, "(STUBBED) called");
+int PS4_SYSV_ABI sceSslGetNotBefore(s32 ssl_id, void* cert, u64* tick) {
+    LOG_DEBUG(Lib_Ssl, "called ssl_id={}, cert={}", ssl_id, fmt::ptr(cert));
+    if (!cert || !tick) {
+        return ORBIS_SSL_ERROR_INVALID_VALUE;
+    }
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+    return Asn1TimeToRtcTick(X509_get0_notBefore(static_cast<X509*>(cert)), tick);
+#else
+    return ORBIS_SSL_ERROR_INVALID_VALUE;
+#endif
+}
+
+int PS4_SYSV_ABI sceSslGetPem(s32 ssl_id, void* cert, char* buf, u64* buf_len) {
+    LOG_DEBUG(Lib_Ssl, "called ssl_id={}, cert={}", ssl_id, fmt::ptr(cert));
+    if (!cert || !buf_len) {
+        return ORBIS_SSL_ERROR_INVALID_VALUE;
+    }
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+    BIO* bio = BIO_new(BIO_s_mem());
+    if (!bio) {
+        return ORBIS_SSL_ERROR_INVALID_VALUE;
+    }
+    if (PEM_write_bio_X509(bio, static_cast<X509*>(cert)) != 1) {
+        BIO_free(bio);
+        return ORBIS_SSL_ERROR_INVALID_VALUE;
+    }
+    BUF_MEM* bptr = nullptr;
+    BIO_get_mem_ptr(bio, &bptr);
+    const u64 needed = bptr ? static_cast<u64>(bptr->length) + 1 : 1;
+    if (!buf) {
+        *buf_len = needed;
+        BIO_free(bio);
+        return ORBIS_OK;
+    }
+    if (*buf_len < needed) {
+        *buf_len = needed;
+        BIO_free(bio);
+        return ORBIS_SSL_ERROR_OUT_OF_SIZE;
+    }
+    if (bptr && bptr->length > 0) {
+        std::memcpy(buf, bptr->data, bptr->length);
+    }
+    buf[needed - 1] = '\0';
+    *buf_len = needed;
+    BIO_free(bio);
     return ORBIS_OK;
+#else
+    return ORBIS_SSL_ERROR_INVALID_VALUE;
+#endif
+}
+
+int PS4_SYSV_ABI sceSslGetSerialNumber(s32 ssl_id, void* cert, u8* sbo_data, u64* sbo_len) {
+    LOG_DEBUG(Lib_Ssl, "called ssl_id={}, cert={}", ssl_id, fmt::ptr(cert));
+    if (!cert || !sbo_len) {
+        return ORBIS_SSL_ERROR_INVALID_VALUE;
+    }
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+    const ASN1_INTEGER* serial = X509_get0_serialNumber(static_cast<X509*>(cert));
+    if (!serial) {
+        return ORBIS_SSL_ERROR_INVALID_VALUE;
+    }
+    const u64 len = static_cast<u64>(serial->length);
+    if (!sbo_data) {
+        *sbo_len = len;
+        return ORBIS_OK;
+    }
+    if (*sbo_len < len) {
+        *sbo_len = len;
+        return ORBIS_SSL_ERROR_OUT_OF_SIZE;
+    }
+    if (len > 0) {
+        std::memcpy(sbo_data, serial->data, len);
+    }
+    *sbo_len = len;
+    return ORBIS_OK;
+#else
+    return ORBIS_SSL_ERROR_INVALID_VALUE;
+#endif
 }
 
 int PS4_SYSV_ABI sceSslGetSslError() {
@@ -697,9 +915,16 @@ int PS4_SYSV_ABI sceSslGetSslError() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceSslGetSubjectName() {
-    LOG_ERROR(Lib_Ssl, "(STUBBED) called");
-    return ORBIS_OK;
+void* PS4_SYSV_ABI sceSslGetSubjectName(s32 ssl_id, void* cert) {
+    LOG_DEBUG(Lib_Ssl, "called ssl_id={}, cert={}", ssl_id, fmt::ptr(cert));
+    if (!cert) {
+        return nullptr;
+    }
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+    return X509_NAME_dup(X509_get_subject_name(static_cast<X509*>(cert)));
+#else
+    return nullptr;
+#endif
 }
 
 int PS4_SYSV_ABI sceSslInit(std::size_t poolSize) {
