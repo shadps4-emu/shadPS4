@@ -120,6 +120,9 @@ public:
     /// Mark region as modified from the GPU
     void MarkRegionAsGpuModified(VAddr addr, size_t size);
 
+    /// Mark region as modified from the GPU by an image whose data is not in the buffer cache
+    void MarkImageRegionAsGpuModified(VAddr addr, size_t size);
+
     /// Synchronizes all buffers needed for DMA.
     void SynchronizeDmaBuffers();
 

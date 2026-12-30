@@ -155,7 +155,7 @@ private:
 
     // Experimental tab
     int readbacksModeSetting;
-    bool readbackLinearImagesSetting;
+    bool imageReadbacksSetting;
     bool directMemoryAccessSetting;
     bool windowsGuestRedZoneProtectionModeSetting;
     bool devkitConsoleSetting;

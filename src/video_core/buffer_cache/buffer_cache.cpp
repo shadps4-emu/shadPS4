@@ -146,7 +146,13 @@ void BufferCache::ReadMemory(VAddr device_addr, u64 size, bool is_write, bool as
             std::max<VAddr>(Common::AlignDown(device_addr, WindowSize), arena->cpu_addr);
         const VAddr window_end = std::min<VAddr>(
             std::max<VAddr>(window_start + WindowSize, device_addr + size), arena_end);
-        DownloadMemory(arena, window_start, window_end - window_start, async);
+        const bool downloading_images =
+            texture_cache.ProcessDownloadImages(window_start, window_end - window_start);
+        DownloadMemory(arena, window_start, window_end - window_start, async || downloading_images);
+        if (downloading_images && !async) {
+            scheduler.Finish();
+            scheduler.PopPendingOperations();
+        }
         if (is_write) {
             memory_tracker->MarkRegionAsCpuModified(device_addr, size);
         }
@@ -232,6 +238,10 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 s
     if (is_written) {
         texture_cache.MarkAsMaybeGpuDirty(device_addr, size);
     }
+    if (texture_cache.ProcessDownloadImages(device_addr, size)) {
+        scheduler.Finish();
+        scheduler.PopPendingOperations();
+    }
     SynchronizeMemory(arena, device_addr, size, is_written, is_texel_buffer);
     if (is_written) {
         gpu_modified_ranges.Add(device_addr, size);
@@ -262,6 +272,14 @@ void BufferCache::MarkRegionAsGpuModified(VAddr addr, size_t size) {
     texture_cache.MarkAsMaybeGpuDirty(addr, size);
     memory_tracker->MarkRegionAsGpuModified(addr, size);
     gpu_modified_ranges.Add(addr, size);
+}
+
+void BufferCache::MarkImageRegionAsGpuModified(VAddr addr, size_t size) {
+    const u64 first_block = addr >> block_shift;
+    const u64 last_block = (addr + size - 1) >> block_shift;
+    const auto* arena = GetArena(first_block, last_block);
+    EnsureResident(arena, first_block, last_block);
+    SynchronizeMemory(arena, addr, static_cast<u32>(size), true, false);
 }
 
 void BufferCache::ReadEdgeImagePages(const Image& image) {
