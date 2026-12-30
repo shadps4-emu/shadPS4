@@ -315,7 +315,8 @@ public:
             const char* method, bool multipart,
             const OrbisNpWebApi2ContentParameter* content_parameter)
         : parent_ctx(parent), id(request_id), api_group(api_group), path(path), method(method),
-          multipart_supported(multipart), content_type(content_parameter->content_type),
+          multipart_supported(multipart),
+          content_type(content_parameter->content_type ? content_parameter->content_type : ""),
           content_length(content_parameter->content_length) {}
 
     void Lock() {

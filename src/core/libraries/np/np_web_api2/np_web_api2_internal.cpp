@@ -537,7 +537,6 @@ void processPushEvents() {
         }
 
         OrbisNpWebApi2PushEventDataType data_type{};
-        std::snprintf(data_type.val, sizeof(data_type.val), "%s", ev.dataType.c_str());
         OrbisNpPeerAddressA to{};
         to.accountId = ev.toAccountId;
         to.platform = OrbisNpPlatformType::PS4;
@@ -554,6 +553,9 @@ void processPushEvents() {
             if (!canDeliverPushEvent(delivery)) {
                 continue;
             }
+            const std::string& matched_type =
+                delivery.matched_data_type.empty() ? ev.dataType : delivery.matched_data_type;
+            std::snprintf(data_type.val, sizeof(data_type.val), "%s", matched_type.c_str());
             const char* np_service_name =
                 delivery.np_service_name.empty() ? nullptr : delivery.np_service_name.c_str();
             const OrbisNpWebApi2PushEventExtdData* extd_data =
@@ -562,7 +564,7 @@ void processPushEvents() {
             LOG_DEBUG(Lib_NpWebApi2,
                       "delivering push event, user_ctx_id = {:#x}, callback_id = {:#x}, "
                       "data_type = {}",
-                      delivery.user_ctx_id, delivery.callback_id, ev.dataType);
+                      delivery.user_ctx_id, delivery.callback_id, matched_type);
             if (delivery.push_ctx_cb_func) {
                 delivery.push_ctx_cb_func(
                     delivery.user_ctx_id, delivery.callback_id, &delivery.push_ctx_id,
@@ -814,7 +816,43 @@ s32 sendRequest(s64 request_id, s32 part_index, void* data, u64 data_size,
                     resp_info_option->http_status = http_status;
                 }
                 if (http_status >= 400) {
+                    std::string error_body;
+                    char buf[256];
+                    for (;;) {
+                        const s32 n =
+                            Libraries::Http2::sceHttp2ReadData(http_request_id, buf, sizeof(buf));
+                        if (n <= 0) {
+                            break;
+                        }
+                        error_body.append(buf, static_cast<size_t>(n));
+                        if (error_body.size() > 64u * 1024u) {
+                            break;
+                        }
+                    }
+                    LOG_ERROR(Lib_NpWebApi2, "request {:#x} {} {} failed with http status {}: {}",
+                              request_id, request->GetMethod(), request->GetPath(), http_status,
+                              error_body);
+                    if (resp_info_option) {
+                        resp_info_option->response_data_size = error_body.size();
+                        char* const dst = resp_info_option->error_object;
+                        const u64 cap = resp_info_option->error_object_size;
+                        if (dst != nullptr && cap > 0) {
+                            const u64 n = std::min<u64>(error_body.size(), cap - 1);
+                            if (n > 0) {
+                                std::memcpy(dst, error_body.data(), n);
+                            }
+                            dst[n] = '\0';
+                        }
+                    }
                     result = http_status | 0x82f00000;
+                } else if (resp_info_option) {
+                    s32 length_result{};
+                    u64 content_length{};
+                    if (Libraries::Http2::sceHttp2GetResponseContentLength(
+                            http_request_id, &length_result, &content_length) >= 0 &&
+                        length_result == 0) {
+                        resp_info_option->response_data_size = content_length;
+                    }
                 }
             } else {
                 LOG_ERROR(Lib_NpWebApi2, "Failed to get http status code, error = {:#x}", result);

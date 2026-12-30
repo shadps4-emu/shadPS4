@@ -389,6 +389,8 @@ void UserContext::CollectPushEventDeliveries(const NpWebApi::PushEventInput& ev,
         delivery.user_arg = user_arg;
         delivery.np_service_name = filter->GetServiceName();
         delivery.np_service_label = filter->GetServiceLabel();
+        delivery.matched_data_type.assign(
+            param->data_type.val, strnlen(param->data_type.val, sizeof(param->data_type.val)));
         for (const auto& [key, value] : ev.extdData) {
             const auto requested = std::find_if(
                 param->extd_data_key, param->extd_data_key + param->extd_data_key_num,
@@ -415,8 +417,19 @@ void UserContext::CollectPushEventDeliveries(const NpWebApi::PushEventInput& ev,
         }
     }
 
+    std::string event_push_ctx;
+    for (const auto& [key, value] : ev.extdData) {
+        if (key == "pushContextId") {
+            event_push_ctx = value;
+            break;
+        }
+    }
+
     for (auto& [raw_id, push_ctx] : this->push_contexts) {
         if (!push_ctx->IsStarted()) {
+            continue;
+        }
+        if (!event_push_ctx.empty() && push_ctx->GetUuid() != event_push_ctx) {
             continue;
         }
         for (auto& [callback_id, callback] : this->push_context_callbacks) {
@@ -579,12 +592,15 @@ s32 Request::CreateHttpRequest(s32 http_template_id, const char* url) {
         return http_request_id;
     }
     this->http_request_id = http_request_id;
-    s32 result = Libraries::Http2::sceHttp2AddRequestHeader(http_request_id, "Content-Type",
+    s32 result = ORBIS_OK;
+    if (!this->content_type.empty()) {
+        result = Libraries::Http2::sceHttp2AddRequestHeader(http_request_id, "Content-Type",
                                                             this->content_type.data(), 0);
-    if (result < 0) {
-        LOG_ERROR(Lib_NpWebApi2, "Failed to add Content-Type request header, error = {:#x}",
-                  result);
-        return result;
+        if (result < 0) {
+            LOG_ERROR(Lib_NpWebApi2, "Failed to add Content-Type request header, error = {:#x}",
+                      result);
+            return result;
+        }
     }
 
     UserContext* user_ctx = this->parent_ctx->GetUserContext(this->id >> 0x20);
