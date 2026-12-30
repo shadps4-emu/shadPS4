@@ -325,21 +325,11 @@ void CheckAndMigrateTrophies(TransferOption option, s32 primary_uid) {
     }
 }
 
-bool HasUnmigratedLegacyData(const std::vector<User>& users) {
+bool HasUnmigratedLegacyFiles() {
     const auto user_dir_base = Common::FS::GetUserPath(Common::FS::PathType::UserDir);
     const auto home_dir = EmulatorSettings.GetHomeDir();
     const auto old_home_dir = user_dir_base / "home";
     std::error_code ec;
-
-    if (fs::exists(home_dir / kMigrationMarkerV2, ec)) {
-        return false;
-    }
-
-    for (const auto& user : users) {
-        if (user.user_id >= 0 && !IsValidUserId(user.user_id)) {
-            return true;
-        }
-    }
 
     const auto scan_home = [&](const fs::path& root, bool is_legacy_root) {
         if (!fs::exists(root, ec) || fs::is_symlink(root, ec)) {
@@ -531,19 +521,27 @@ void UserManager::EnsureUserDirectories() const {
 }
 
 bool UserManager::RunLegacyMigrationIfNeeded() {
-    if (!HasUnmigratedLegacyData(m_users.user)) {
-        return false;
-    }
-
-    const TransferOption user_choice = AskMigrationOption();
-    if (user_choice == TransferOption::Nothing || user_choice == TransferOption::SdlCancelled) {
-        return false;
-    }
-
     const auto user_dir_base = Common::FS::GetUserPath(Common::FS::PathType::UserDir);
     const auto home_dir = EmulatorSettings.GetHomeDir();
     const auto old_home_dir = user_dir_base / "home";
     std::error_code ec;
+
+    if (fs::exists(home_dir / kMigrationMarkerV2, ec)) {
+        return false;
+    }
+
+    const bool has_legacy_files = HasUnmigratedLegacyFiles();
+    const bool has_legacy_uids = std::ranges::any_of(
+        m_users.user, [](const User& u) { return u.user_id >= 0 && !IsValidUserId(u.user_id); });
+    if (!has_legacy_files && !has_legacy_uids) {
+        return false;
+    }
+
+    const TransferOption user_choice =
+        has_legacy_files ? AskMigrationOption() : TransferOption::Move;
+    if (user_choice == TransferOption::Nothing || user_choice == TransferOption::SdlCancelled) {
+        return false;
+    }
 
     std::map<s32, s32> uid_map;
     std::set<s32> used_uids;
