@@ -17239,6 +17239,7 @@ STUB(
     _ZN3sce2Np9CppWebApi6Common15TransactionImplINS2_12IntrusivePtrINS1_12Leaderboards2V123RecordScoreResponseBodyEEENS4_INS6_9RecordApi26RecordScoreResponseHeadersEEEE4initEv)
 STUB("4PQ+-MoYPRw", _ZN9Inspector27InspectorFrontendDispatchernwEm)
 STUB("4PTzGjEmkXI", sceCompositorMakeCanvasHandle)
+STUB("4PUc7B6Zr+c", sceHttp2WebSocketSetCloseTimeout)
 STUB(
     "4PZ6VafI6aw",
     _ZN3sce2Np9CppWebApi6Common6VectorINS2_12IntrusivePtrINS1_14SessionManager2V129PostPlayerSessionsRequestBodyEEEEC1Ev)
@@ -117075,6 +117076,7 @@ STUB(
     "fkJJ5zCYrgc",
     _ZN3sce2Np9CppWebApi6Common6VectorINS2_12IntrusivePtrINS1_21AdvancedPlayerProfile2V135MatchCompletionRateCompletedMetricsEEEEC1Ev)
 STUB("fkKkBR8BrAM", _ZNK7WebCore15VisiblePosition14localCaretRectERPNS_12RenderObjectE)
+STUB("fkKvmzFNBe8", sceHttp2SetProxyWithURL)
 STUB("fkN7M+xbnhU", _ZN7WebCore15JSSVGSVGElement6s_infoE)
 STUB("fkNJrxbUFCw", _ZN3WTF8JSONImpl5ValueD1Ev)
 STUB("fkPacJYzO6g",
@@ -134963,6 +134965,7 @@ STUB(
     _ZN3sce2Np9CppWebApi6Common13ConstIteratorINS2_12IntrusivePtrINS1_21AdvancedPlayerProfile2V119BandwidthPropertiesEEEEC2Ev)
 STUB("mMSkjbh+0VI", _ZNK3sce2Np9CppWebApi14SessionManager2V116SearchAttributes11getBoolean6Ev)
 STUB("mMUfpTLzhLs", WKContextConfigurationCopyOverrideLanguages)
+STUB("mMWZm0+7XHM", sceHttp2SetStripGZIPHeadersEnabled)
 STUB(
     "mMZnvQlxzbU",
     _ZNK3sce2Np9CppWebApi6Common13ConstIteratorINS2_12IntrusivePtrINS1_10Activities2V114UserActivities8ActivityEEEEeqERKSA_)
@@ -167675,6 +167678,7 @@ STUB("yYPii65uHyw",
 STUB(
     "yYTGHr7OqtY",
     _ZN3sce2Np9CppWebApi6Common6VectorINS2_12IntrusivePtrINS1_7Matches2V124UpdateMatchStatusRequestEEEE8copyFromERKS9_)
+STUB("yYVB1yGq35k", sceHttp2GetMaxConcurrentRequest)
 STUB("yYiYypRtAEg", _ZN3JSC7Symbols32asyncGeneratorResolvePrivateNameE)
 STUB("yYiv7rqRorw", sceDebugIpmiGetChannelInfo)
 STUB("yYk819F9TyU", _ZSt8_XLgammad)
@@ -171411,6 +171415,7 @@ STUB(
     "zx8WjtrSkaY",
     _ZN3sce2Np9CppWebApi6Common12IntrusivePtrINS1_14SessionManager2V127ResponsePlayerSessionPlayerEE11release_refEv)
 STUB("zx9n5GVq4pI", ubrk_open_67)
+STUB("zx9s1Lk+O90", sceHttp2SetRequestServerName)
 STUB(
     "zxEFw9u9zBE",
     _ZNK3sce2Np9CppWebApi6Common13ConstIteratorINS2_12IntrusivePtrINS1_14SessionManager2V161PostPlayerSessionsSessionIdJoinableSpecifiedUsersResponseBodyEEEEplEm)
