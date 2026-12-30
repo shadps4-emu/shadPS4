@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <map>
+#include <utility>
 #include "common/assert.h"
 #include "shader_recompiler/ir/ir_emitter.h"
 #include "shader_recompiler/ir/opcodes.h"
@@ -100,59 +102,129 @@ void RingAccessElimination(const IR::Program& program, const RuntimeInfo& runtim
             dwords_per_vertex = info.gs_copy_data.num_comps;
         }
 
-        ForEachInstruction([&](IR::IREmitter& ir, IR::Inst& inst) {
-            const auto opcode = inst.GetOpcode();
-            switch (opcode) {
-            case IR::Opcode::LoadBufferU32: {
-                const auto info = inst.Flags<IR::BufferInstInfo>();
-                if (!info.system_coherent || !info.globally_coherent) {
+        const auto emit_attr = [&](IR::IREmitter& ir, IR::Attribute attr, u32 comp,
+                                   const IR::F32& value) {
+            if (IsPosition(attr)) {
+                ExportPosition(ir, gs_info, false, attr, comp, value);
+            } else {
+                ir.SetAttribute(attr, value, comp);
+            }
+        };
+
+        const auto emit_packed = [&](IR::IREmitter& ir, IR::Attribute attr, u32 comp,
+                                     const IR::F32& lo, const IR::F32& hi) {
+            const IR::F32 packed = ir.BitCast<IR::F32>(
+                ir.Pack2x16(AmdGpu::NumberFormat::Float, ir.CompositeConstruct(lo, hi)));
+            emit_attr(ir, attr, comp, packed);
+        };
+
+        struct PackedHalf {
+            IR::F32 value;
+            bool is_high{false};
+        };
+        std::map<std::pair<IR::Attribute, u32>, PackedHalf> pending_packed;
+
+        const auto flush_packed = [&](IR::IREmitter& ir) {
+            for (const auto& [slot, half] : pending_packed) {
+                const IR::F32 zero = ir.Imm32(0.0f);
+                const IR::F32 lo = half.is_high ? zero : half.value;
+                const IR::F32 hi = half.is_high ? half.value : zero;
+                emit_packed(ir, slot.first, slot.second, lo, hi);
+            }
+            pending_packed.clear();
+        };
+
+        for (IR::Block* block : program.blocks) {
+            for (IR::Inst& inst : block->Instructions()) {
+                IR::IREmitter ir{*block, IR::Block::InstructionList::s_iterator_to(inst)};
+                const auto opcode = inst.GetOpcode();
+                switch (opcode) {
+                case IR::Opcode::LoadBufferU32: {
+                    const auto info = inst.Flags<IR::BufferInstInfo>();
+                    if (!info.system_coherent || !info.globally_coherent) {
+                        break;
+                    }
+
+                    const auto vertex_id = (info.index_enable ? IR::GetBufferIndexArg(&inst)
+                                                              : IR::GetBufferVOffsetArg(&inst))
+                                               .U32() >>
+                                           2;
+                    const auto soffset = IR::GetBufferSOffsetArg(&inst);
+                    const auto bucket = soffset.U32() / 256u;
+                    const auto attrib = bucket < 4 ? IR::Attribute::Position0
+                                                   : IR::Attribute::Param0 + (bucket / 4 - 1);
+                    const auto comp = bucket % 4;
+
+                    auto attr_value = ir.GetAttribute(attrib, comp, vertex_id);
+                    inst.ReplaceOpcode(IR::Opcode::BitCastU32F32);
+                    inst.ClearArgs();
+                    inst.SetArg(0, attr_value);
                     break;
                 }
+                case IR::Opcode::StoreBufferU32: {
+                    const auto buffer_info = inst.Flags<IR::BufferInstInfo>();
+                    if (!buffer_info.system_coherent || !buffer_info.globally_coherent) {
+                        break;
+                    }
 
-                const auto vertex_id = (info.index_enable ? IR::GetBufferIndexArg(&inst)
-                                                          : IR::GetBufferVOffsetArg(&inst))
-                                           .U32() >>
-                                       2;
-                const auto soffset = IR::GetBufferSOffsetArg(&inst);
-                const auto bucket = soffset.U32() / 256u;
-                const auto attrib = bucket < 4 ? IR::Attribute::Position0
-                                               : IR::Attribute::Param0 + (bucket / 4 - 1);
-                const auto comp = bucket % 4;
+                    const auto offset = inst.Flags<IR::BufferInstInfo>().inst_offset.Value();
+                    const auto data = ir.BitCast<IR::F32>(IR::U32{inst.Arg(2)});
+                    const auto comp_vertices = info.gs_copy_data.output_vertices
+                                                   ? info.gs_copy_data.output_vertices
+                                                   : gs_info.output_vertices;
+                    const auto out_vertices = gs_info.output_vertices
+                                                  ? gs_info.output_vertices
+                                                  : info.gs_copy_data.output_vertices;
+                    const auto output_size = out_vertices * dwords_per_vertex * sizeof(u32);
 
-                auto attr_value = ir.GetAttribute(attrib, comp, vertex_id);
-                inst.ReplaceOpcode(IR::Opcode::BitCastU32F32);
-                inst.ClearArgs();
-                inst.SetArg(0, attr_value);
-                break;
-            }
-            case IR::Opcode::StoreBufferU32: {
-                const auto buffer_info = inst.Flags<IR::BufferInstInfo>();
-                if (!buffer_info.system_coherent || !buffer_info.globally_coherent) {
+                    if (comp_vertices == 0 || output_size == 0) {
+                        inst.Invalidate();
+                        break;
+                    }
+
+                    const auto comp_ofs = comp_vertices * sizeof(u32);
+                    const auto vc_read_ofs = (((offset / comp_ofs) * comp_ofs) % output_size) * 16u;
+                    const auto& it = info.gs_copy_data.attr_map.find(vc_read_ofs);
+                    ASSERT(it != info.gs_copy_data.attr_map.cend());
+                    const auto& export_info = it->second;
+
+                    inst.Invalidate();
+                    if (!export_info.is_packed) {
+                        emit_attr(ir, export_info.attr, export_info.comp, data);
+                        break;
+                    }
+
+                    const auto key = std::pair{export_info.attr, export_info.comp};
+                    auto [it_half, inserted] = pending_packed.emplace(
+                        key, PackedHalf{.value = data, .is_high = export_info.is_high});
+                    if (inserted) {
+                        break;
+                    }
+                    if (it_half->second.is_high == export_info.is_high) {
+                        it_half->second.value = data;
+                        break;
+                    }
+
+                    const IR::F32 lo = export_info.is_high ? it_half->second.value : data;
+                    const IR::F32 hi = export_info.is_high ? data : it_half->second.value;
+                    emit_packed(ir, export_info.attr, export_info.comp, lo, hi);
+                    pending_packed.erase(it_half);
                     break;
                 }
-
-                const auto offset = inst.Flags<IR::BufferInstInfo>().inst_offset.Value();
-                const auto data = ir.BitCast<IR::F32>(IR::U32{inst.Arg(2)});
-                const auto comp_ofs = info.gs_copy_data.output_vertices * sizeof(u32);
-                const auto output_size = gs_info.output_vertices * dwords_per_vertex * sizeof(u32);
-
-                const auto vc_read_ofs = (((offset / comp_ofs) * comp_ofs) % output_size) * 16u;
-                const auto& it = info.gs_copy_data.attr_map.find(vc_read_ofs);
-                ASSERT(it != info.gs_copy_data.attr_map.cend());
-                const auto& [attr, comp] = it->second;
-
-                inst.Invalidate();
-                if (IsPosition(attr)) {
-                    ExportPosition(ir, gs_info, false, attr, comp, data);
-                } else {
-                    ir.SetAttribute(attr, data, comp);
+                case IR::Opcode::EmitVertex:
+                case IR::Opcode::EmitPrimitive: {
+                    flush_packed(ir);
+                    break;
                 }
-                break;
+                default:
+                    break;
+                }
             }
-            default:
-                break;
+            if (!pending_packed.empty()) {
+                IR::IREmitter ir{*block, block->end()};
+                flush_packed(ir);
             }
-        });
+        }
         break;
     }
     default:
