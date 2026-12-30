@@ -269,6 +269,71 @@ void Runtime::CopyImage(VideoCore::Image* src, VideoCore::Image* dst) {
     const bool is_3d_to_2d = src_is_3d && dst_is_2d;
     const bool is_same_type = !is_2d_to_3d && !is_3d_to_2d;
 
+    const bool is_linear_2d_3d_reinterpret =
+        (is_2d_to_3d || is_3d_to_2d) &&
+        src->info.tile_mode == dst->info.tile_mode &&
+        (src->info.tile_mode == AmdGpu::TileMode::DisplayLinearAligned ||
+         src->info.tile_mode == AmdGpu::TileMode::DisplayLinearGeneral) &&
+        src->info.guest_size == dst->info.guest_size &&
+        src->info.num_bits == dst->info.num_bits &&
+        src->info.resources.layers == 1 &&
+        dst->info.resources.layers == 1 &&
+        (src->info.size.width != dst->info.size.width ||
+         src->info.size.height != dst->info.size.height);
+    if (is_linear_2d_3d_reinterpret) {
+        const u64 copy_bytes = src->info.guest_size;
+        const auto staging = staging_pool.Request(copy_bytes, VideoCore::MemoryType::DeviceLocal);
+        const vk::BufferImageCopy src_copy = {
+            .bufferOffset = staging.offset,
+            .bufferRowLength = 0,
+            .bufferImageHeight = 0,
+            .imageSubresource = {src_aspect, 0u, 0u, 1u},
+            .imageOffset = {0, 0, 0},
+            .imageExtent = {src->info.size.width, src->info.size.height, src->info.size.depth},
+        };
+        const vk::BufferImageCopy dst_copy = {
+            .bufferOffset = staging.offset,
+            .bufferRowLength = 0,
+            .bufferImageHeight = 0,
+            .imageSubresource = {dst_aspect, 0u, 0u, 1u},
+            .imageOffset = {0, 0, 0},
+            .imageExtent = {dst->info.size.width, dst->info.size.height, dst->info.size.depth},
+        };
+
+        scheduler.EndRendering();
+        bool needs_flush =
+            Transit(src, vk::ImageLayout::eTransferSrcOptimal, vk::PipelineStageFlagBits2::eCopy,
+                    vk::AccessFlagBits2::eTransferRead);
+        needs_flush |= Transit(dst, vk::ImageLayout::eTransferDstOptimal,
+                               vk::PipelineStageFlagBits2::eCopy,
+                               vk::AccessFlagBits2::eTransferWrite);
+        needs_flush |= IsBufferAccessed(staging.buffer, staging.offset, copy_bytes);
+        if (needs_flush) {
+            FlushBarriers();
+        }
+
+        auto cmdbuf = scheduler.CommandBuffer();
+        cmdbuf.copyImageToBuffer(src->GetImage(), vk::ImageLayout::eTransferSrcOptimal,
+                                 staging.buffer->Handle(), src_copy);
+        const vk::MemoryBarrier2 post_copy_barrier = {
+            .srcStageMask = vk::PipelineStageFlagBits2::eCopy,
+            .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
+            .dstStageMask = vk::PipelineStageFlagBits2::eCopy,
+            .dstAccessMask = vk::AccessFlagBits2::eTransferRead,
+        };
+        cmdbuf.pipelineBarrier2(vk::DependencyInfo{
+            .dependencyFlags = vk::DependencyFlagBits::eByRegion,
+            .memoryBarrierCount = 1u,
+            .pMemoryBarriers = &post_copy_barrier,
+        });
+        cmdbuf.copyBufferToImage(staging.buffer->Handle(), dst->GetImage(),
+                                 vk::ImageLayout::eTransferDstOptimal, dst_copy);
+
+        dst->flags |= (src->flags & VideoCore::ImageFlagBits::GpuModified);
+        dst->flags &= ~VideoCore::ImageFlagBits::Dirty;
+        return;
+    }
+
     for (u32 mip = 0; mip < num_mips; ++mip) {
         const u32 mip_w = std::max(base_width >> mip, 1u);
         const u32 mip_h = std::max(base_height >> mip, 1u);
