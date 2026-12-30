@@ -723,9 +723,18 @@ public:
     SETTING_FORWARD_BOOL(m_network, ConnectedToNetwork, connected_to_network)
     SETTING_FORWARD(m_network, ShadNetServer, shadnet_server)
     std::string GetShadNetWebApiServer() const {
-        // Strip trailing slashes if exists
         std::string url = m_network.shadnet_webapi_server.get(m_configMode);
-        while (!url.empty() && url.back() == '/') {
+        const auto first = url.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos) {
+            return {};
+        }
+        url.erase(0, first);
+        url.erase(url.find_last_not_of(" \t\r\n") + 1);
+        if (url.find("://") == std::string::npos) {
+            url.insert(0, "http://");
+        }
+        const size_t host_start = url.find("://") + 3;
+        while (url.size() > host_start && url.back() == '/') {
             url.pop_back();
         }
         return url;
