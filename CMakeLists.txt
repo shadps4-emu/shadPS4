@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+# SPDX-FileCopyrightText: Copyright 2024-2027 shadPS4 Emulator Project
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 # Version 3.24 needed for FetchContent OVERRIDE_FIND_PACKAGE
@@ -271,7 +271,7 @@ if (ENABLE_SYSTEM_LIBRARIES)
     find_package(OpenAL CONFIG)
     find_package(LibreSSL 4.3.1 MODULE)
     find_package(RenderDoc 1.6.0 MODULE)
-    find_package(SDL3 3.1.2 CONFIG)
+    # find_package(SDL3 3.1.2 CONFIG)
     find_package(stb MODULE)
     find_package(toml11 4.2.0 CONFIG)
     find_package(tsl-robin-map 1.3.0 CONFIG)

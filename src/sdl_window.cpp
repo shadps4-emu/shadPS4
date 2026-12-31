@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2027 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <SDL3/SDL_events.h>
@@ -118,13 +118,6 @@ static OrbisPadButtonDataOffset SDLGamepadToOrbisButton(u8 button) {
 static Uint32 SDLCALL PollController(void* userdata, SDL_TimerID timer_id, Uint32 interval) {
     auto* controller = reinterpret_cast<Input::GameController*>(userdata);
     controller->PollState();
-    return interval;
-}
-
-static Uint32 SDLCALL PollControllerLightColour(void* userdata, SDL_TimerID timer_id,
-                                                Uint32 interval) {
-    auto* controller = reinterpret_cast<Input::GameController*>(userdata);
-    controller->PollLightColour();
     return interval;
 }
 
@@ -412,6 +405,7 @@ void WindowSDL::WaitEvent() {
 void WindowSDL::InitTimers() {
     for (int i = 0; i < 4; ++i) {
         SDL_AddTimer(4, &PollController, controllers[i]);
+        SDL_AddTimer(13, &PollController, controllers.moves(i));
     }
     SDL_AddTimer(33, Input::MousePolling, (void*)controllers[0]);
 }
@@ -495,12 +489,22 @@ void WindowSDL::OnGamepadEvent(const SDL_Event* event) {
             gamepad = controllers.GetGamepadIndexFromJoystickId(event->gsensor.which);
             if (gamepad < 5) {
                 controllers[gamepad]->UpdateGyro(event->gsensor.data);
+            } else {
+                gamepad = controllers.GetMoveIndexFromJoystickId(event->gsensor.which);
+                if (gamepad < 4) {
+                    controllers.moves(gamepad)->UpdateGyro(event->gsensor.data);
+                }
             }
             break;
         case SDL_SENSOR_ACCEL:
             gamepad = controllers.GetGamepadIndexFromJoystickId(event->gsensor.which);
             if (gamepad < 5) {
                 controllers[gamepad]->UpdateAcceleration(event->gsensor.data);
+            } else {
+                gamepad = controllers.GetMoveIndexFromJoystickId(event->gsensor.which);
+                if (gamepad < 4) {
+                    controllers.moves(gamepad)->UpdateAcceleration(event->gsensor.data);
+                }
             }
             break;
         default:

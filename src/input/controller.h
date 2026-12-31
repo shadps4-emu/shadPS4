@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2027 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -18,6 +18,11 @@
 #include "core/libraries/system/userservice.h"
 
 namespace Input {
+
+enum class ControllerType {
+    Standard,
+    Move,
+};
 
 enum class Axis {
     LeftX = 0,
@@ -140,11 +145,14 @@ private:
 
 class GameControllers {
     std::array<GameController*, 5> controllers;
+    std::array<GameController*, 4> move_controllers;
 
 public:
     GameControllers()
         : controllers({new GameController(), new GameController(), new GameController(),
-                       new GameController(), new GameController()}) {};
+                       new GameController(), new GameController()}),
+          move_controllers({new GameController(), new GameController(), new GameController(),
+                            new GameController()}) {};
     virtual ~GameControllers() = default;
     GameController* operator[](const size_t& i) const {
         if (i > 4) {
@@ -152,10 +160,17 @@ public:
         }
         return controllers[i];
     }
+    GameController* moves(const size_t& i) const {
+        if (i > 3) {
+            UNREACHABLE_MSG("Index {} is out of bounds for GameControllers!", i);
+        }
+        return move_controllers[i];
+    }
     void TryOpenSDLControllers();
     void OnGamepadBatteryEvent(SDL_JoystickID id);
     void FlushPendingNotifications();
     u8 GetGamepadIndexFromJoystickId(SDL_JoystickID id);
+    u8 GetMoveIndexFromJoystickId(SDL_JoystickID id);
     static std::optional<u8> GetControllerIndexFromUserID(s32 user_id);
     static std::optional<u8> GetControllerIndexFromControllerID(s32 controller_id);
 
