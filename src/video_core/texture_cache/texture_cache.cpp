@@ -277,6 +277,13 @@ ImageId TextureCache::ResolveDepthOverlap(const ImageInfo& requested_info, Bindi
         return {};
     }
 
+    const bool is_target =
+        binding == BindingType::RenderTarget || binding == BindingType::DepthTarget;
+    if (is_target && cache_image.binding.is_target &&
+        requested_info.props.is_depth != cache_image.info.props.is_depth) {
+        return {};
+    }
+
     const bool stencil_match =
         requested_info.props.has_stencil == cache_image.info.props.has_stencil;
     const bool bpp_match = requested_info.num_bits == cache_image.info.num_bits;
