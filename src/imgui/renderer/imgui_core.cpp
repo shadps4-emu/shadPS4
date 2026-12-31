@@ -5,6 +5,7 @@
 #include <atomic>
 #include <bit>
 #include <cstdint>
+#include <optional>
 #include <SDL3/SDL_events.h>
 #include <imgui.h>
 
@@ -28,13 +29,19 @@ static void CheckVkResult(const vk::Result err) {
     LOG_ERROR(ImGui, "Vulkan error {}", vk::to_string(err));
 }
 
-static std::vector<ImGui::Layer*> layers;
+struct LayerRegistration {
+    ImGui::Layer* layer;
+    std::optional<std::weak_ptr<ImGui::Layer>> lifetime;
+};
+
+static std::vector<LayerRegistration> layers;
 
 // Update layers before rendering to allow layer changes to be applied during rendering.
 // Using deque to keep the order of changes in case a Layer is removed then added again between
 // frames.
-static std::deque<std::pair<bool, ImGui::Layer*>> change_layers{};
+static std::deque<std::pair<bool, LayerRegistration>> change_layers{};
 static std::mutex change_layers_mutex{};
+static std::mutex input_events_mutex{};
 
 static ImGuiID dock_id;
 static std::atomic<std::uint32_t> force_gamepad_input_capture_count{0};
@@ -181,11 +188,17 @@ void Shutdown(const vk::Device& device) {
 }
 
 bool ProcessEvent(SDL_Event* event) {
-    const auto* context = GetCurrentContext();
-    const auto first_event = context ? context->InputEventsNextEventId : 0;
-    Sdl::ProcessEvent(event);
-    if (context) {
-        Libraries::Ime::TrackImeKeyboardEvents(event, first_event, context->InputEventsNextEventId);
+    {
+        std::scoped_lock lock{input_events_mutex};
+        auto* context = GetCurrentContext();
+        const auto first_event = context ? context->InputEventsNextEventId : 0;
+        const auto queued = context ? context->InputEventsQueue.Size : 0;
+        Sdl::ProcessEvent(event);
+        if (context && !Libraries::Ime::TrackImeKeyboardEvents(event, first_event,
+                                                               context->InputEventsNextEventId)) {
+            context->InputEventsQueue.resize(queued);
+            return true;
+        }
     }
     switch (event->type) {
     // Don't block release/up events
@@ -236,15 +249,19 @@ ImGuiID NewFrame(bool is_reusing_frame) {
             if (to_be_added) {
                 layers.push_back(layer);
             } else {
-                const auto [begin, end] = std::ranges::remove(layers, layer);
+                const auto [begin, end] =
+                    std::ranges::remove(layers, layer.layer, &LayerRegistration::layer);
                 layers.erase(begin, end);
             }
             change_layers.pop_front();
         }
     }
 
-    Sdl::NewFrame(is_reusing_frame);
-    ImGui::NewFrame();
+    {
+        std::scoped_lock lock{input_events_mutex};
+        Sdl::NewFrame(is_reusing_frame);
+        ImGui::NewFrame();
+    }
     SetKeyOwner(ImGuiKey_GamepadFaceUp, ImHashStr("shadps4/pad"));
 
     ImGuiWindowFlags flags =
@@ -254,8 +271,14 @@ ImGuiID NewFrame(bool is_reusing_frame) {
     }
     ImGuiID dockId = DockSpaceOverViewport(0, GetMainViewport(), flags);
 
-    for (auto* layer : layers) {
-        layer->Draw();
+    for (const auto& registration : layers) {
+        if (registration.lifetime) {
+            if (const auto layer = registration.lifetime->lock()) {
+                layer->Draw();
+            }
+        } else {
+            registration.layer->Draw();
+        }
     }
 
     Libraries::Ime::DiscardImeKeyboardContexts();
@@ -303,20 +326,34 @@ void Render(const vk::CommandBuffer& cmdbuf, const vk::ImageView& image_view,
 }
 
 bool MustKeepDrawing() {
-    return std::ranges::any_of(layers, [](Layer* layer) { return layer->ShouldKeepDrawing(); }) ||
-           change_layers.size() > 1;
+    if (std::ranges::any_of(layers, [](const LayerRegistration& registration) {
+            if (registration.lifetime) {
+                const auto layer = registration.lifetime->lock();
+                return layer && layer->ShouldKeepDrawing();
+            }
+            return registration.layer->ShouldKeepDrawing();
+        })) {
+        return true;
+    }
+    const std::scoped_lock lock{change_layers_mutex};
+    return !change_layers.empty();
 }
 
 } // namespace Core
 
 void Layer::AddLayer(Layer* layer) {
     std::scoped_lock lock{change_layers_mutex};
-    change_layers.emplace_back(true, layer);
+    change_layers.emplace_back(true, LayerRegistration{layer, std::nullopt});
+}
+
+void Layer::AddLayer(const std::shared_ptr<Layer>& layer) {
+    std::scoped_lock lock{change_layers_mutex};
+    change_layers.emplace_back(true, LayerRegistration{layer.get(), layer});
 }
 
 void Layer::RemoveLayer(Layer* layer) {
     std::scoped_lock lock{change_layers_mutex};
-    change_layers.emplace_back(false, layer);
+    change_layers.emplace_back(false, LayerRegistration{layer, std::nullopt});
 }
 
 } // namespace ImGui

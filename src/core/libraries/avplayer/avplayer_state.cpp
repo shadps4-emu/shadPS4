@@ -235,6 +235,26 @@ bool AvPlayerState::Resume() {
     return true;
 }
 
+// Called inside GAME thread
+bool AvPlayerState::JumpToTime(u64 time) {
+    std::shared_lock lock(m_source_mutex);
+    if (m_up_source == nullptr) {
+        LOG_ERROR(Lib_AvPlayer, "Could not jump to {} ms. No source.", time);
+        return false;
+    }
+    switch (m_current_state.load()) {
+    case AvState::Play:
+    case AvState::Pause:
+    case AvState::Buffering:
+        break;
+    default:
+        LOG_ERROR(Lib_AvPlayer, "Could not jump to {} ms in the {} state.", time,
+                  magic_enum::enum_name(m_current_state.load()));
+        return false;
+    }
+    return m_up_source->JumpToTime(time);
+}
+
 void AvPlayerState::SetAvSyncMode(AvPlayerAvSyncMode sync_mode) {
     m_sync_mode = sync_mode;
 }

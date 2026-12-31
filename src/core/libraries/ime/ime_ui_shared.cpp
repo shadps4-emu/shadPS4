@@ -5,12 +5,14 @@
 #include "core/libraries/ime/ime_japanese_charset.h"
 #include "core/libraries/ime/ime_ui_shared.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
 #include <numbers>
 #include <string>
 #include <SDL3/SDL_keyboard.h>
+#include <SDL3/SDL_stdinc.h>
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include "common/scope_exit.h"
@@ -60,6 +62,129 @@ bool IsImeKeyPanelHidden(OrbisImeOption option, OrbisImeExtOption extended,
     return !accessibility && True(option & OrbisImeOption::EXT_KEYBOARD) &&
            True(extended & OrbisImeExtOption::HIDE_KEYPANEL_IF_EXT_KEYBOARD) &&
            False(disabled & OrbisImeDisableDevice::EXT_KEYBOARD) && SDL_HasKeyboard();
+}
+
+ImeKbGridLayout BuildImeKeyboardGridLayout(const ImePanelMetrics& metrics,
+                                           const ImeKbLayoutModel& model, float key_gap_y) {
+    ImeKbGridLayout kb_layout{};
+    kb_layout.pos = metrics.kb_pos;
+    kb_layout.size = metrics.kb_size;
+    kb_layout.key_gap_x = metrics.key_gap;
+    kb_layout.key_gap_y = key_gap_y;
+    kb_layout.cols = std::max(1, static_cast<int>(model.cols));
+    kb_layout.rows = std::max(1, static_cast<int>(model.rows));
+    const int layout_rows = std::max(1, kb_layout.rows);
+    kb_layout.fixed_bottom_rows = ImeSelectionGridIndex::ResolveFunctionRows(
+        layout_rows, static_cast<int>(model.function_rows));
+    if (kb_layout.fixed_bottom_rows > 0) {
+        kb_layout.bottom_row_h = std::max(8.0f, metrics.key_h);
+        const int typing_rows = std::max(1, layout_rows - kb_layout.fixed_bottom_rows);
+        const float typing_area_h =
+            kb_layout.size.y - kb_layout.key_gap_y * static_cast<float>(layout_rows - 1) -
+            kb_layout.bottom_row_h * static_cast<float>(kb_layout.fixed_bottom_rows);
+        const float computed_typing_key_h = typing_area_h / static_cast<float>(typing_rows);
+        kb_layout.key_h = std::max(8.0f, computed_typing_key_h);
+    } else {
+        kb_layout.fixed_bottom_rows = 0;
+        kb_layout.bottom_row_h = 0.0f;
+        const float computed_key_h =
+            (kb_layout.size.y - kb_layout.key_gap_y * static_cast<float>(layout_rows - 1)) /
+            static_cast<float>(layout_rows);
+        kb_layout.key_h = std::max(8.0f, computed_key_h);
+    }
+    kb_layout.corner_radius = metrics.corner_radius;
+    return kb_layout;
+}
+
+ImeTopPanelNavigation::ImeTopPanelNavigation(const ImeTopPanelLayoutConfig& config)
+    : column_elements(std::max(1, static_cast<int>(config.cols)), -1) {
+    const int max_col = ColumnCount() - 1;
+    const auto append_element = [&](PanelSelectionTarget target, int first, int last) {
+        const int index = static_cast<int>(elements.size());
+        elements.push_back({target, first, last});
+        std::fill(column_elements.begin() + first, column_elements.begin() + last + 1, index);
+    };
+
+    elements.reserve(std::min(config.element_count, column_elements.size()));
+    for (std::size_t i = 0; i < config.element_count && elements.size() < column_elements.size();
+         ++i) {
+        const auto& spec = config.elements[i];
+        if (spec.id != ImeTopPanelElementId::Prediction && spec.id != ImeTopPanelElementId::Close) {
+            continue;
+        }
+        const auto target = spec.id == ImeTopPanelElementId::Prediction
+                                ? PanelSelectionTarget::Prediction
+                                : PanelSelectionTarget::Close;
+        const int first = std::clamp(static_cast<int>(spec.col), 0, max_col);
+        const int last =
+            std::min(first + std::max(1, static_cast<int>(spec.col_span)) - 1, max_col);
+        append_element(target, first, last);
+    }
+    if (elements.empty()) {
+        append_element(PanelSelectionTarget::Prediction, 0, max_col);
+    }
+}
+
+int ImeTopPanelNavigation::ColumnCount() const {
+    return static_cast<int>(column_elements.size());
+}
+
+static int MapImePanelColumn(int col, int source_cols, int destination_cols) {
+    if (source_cols <= 1 || destination_cols <= 1) {
+        return 0;
+    }
+    return std::clamp(col, 0, source_cols - 1) * (destination_cols - 1) / (source_cols - 1);
+}
+
+int ImeTopPanelNavigation::KeyboardToTopColumn(int col, int keyboard_cols) const {
+    return MapImePanelColumn(col, keyboard_cols, ColumnCount());
+}
+
+int ImeTopPanelNavigation::TopToKeyboardColumn(int col, int keyboard_cols) const {
+    return MapImePanelColumn(col, ColumnCount(), keyboard_cols);
+}
+
+int ImeTopPanelNavigation::ElementIndexForColumn(int col) const {
+    return col >= 0 && col < ColumnCount() ? column_elements[col] : -1;
+}
+
+int ImeTopPanelNavigation::ElementIndexForTarget(PanelSelectionTarget target) const {
+    const auto it = std::ranges::find(elements, target, &Element::target);
+    return it != elements.end() ? static_cast<int>(it - elements.begin()) : -1;
+}
+
+const ImeTopPanelNavigation::Element& ImeTopPanelNavigation::GetElement(int index) const {
+    return elements[index];
+}
+
+int ImeTopPanelNavigation::ClampColumn(PanelSelectionTarget target, int col) const {
+    const int index = ElementIndexForTarget(target);
+    if (index < 0) {
+        return std::clamp(col, 0, ColumnCount() - 1);
+    }
+    const auto& element = GetElement(index);
+    return std::clamp(col, element.min_col, element.max_col);
+}
+
+std::optional<int> FindImeTopPanelNavigationColumn(const ImeTopPanelNavigation& navigation, int col,
+                                                   int origin, int direction, bool repeat,
+                                                   ImeEdgeWrapNavState& wrap_state, double now) {
+    const int span = navigation.ColumnCount();
+    for (int step = 1; step <= span; ++step) {
+        const int next_col_raw = col + direction * step;
+        const int next_col = (next_col_raw + span) % span;
+        const int next_element = navigation.ElementIndexForColumn(next_col);
+        if (next_element < 0 || next_element == origin) {
+            continue;
+        }
+        const bool crossed_wrap = next_col_raw < 0 || next_col_raw >= span;
+        if (ShouldDelayImeEdgeWrap(wrap_state, 0, direction, repeat, crossed_wrap, now,
+                                   kPanelEdgeWrapHoldDelaySec)) {
+            return std::nullopt;
+        }
+        return next_col;
+    }
+    return std::nullopt;
 }
 
 void LockImeWindowScroll() {
@@ -151,32 +276,37 @@ bool DrawImeCloseButton(const char* label, const ImePanelMetrics& metrics,
 }
 
 int DrawImeCandidates(const ImeComposition& composition, ImVec2 position, ImVec2 size,
-                      bool pointer_enabled, const ImeStyleConfig& style) {
+                      bool pointer_enabled, std::optional<ImVec2> aim, bool aim_pressed,
+                      const ImeStyleConfig& style) {
     const auto& candidates = composition.Candidates();
     if (candidates.empty()) {
         return -1;
     }
     auto* draw = ImGui::GetWindowDrawList();
     draw->PushClipRect(position, {position.x + size.x, position.y + size.y}, true);
-    const int selected = std::max(0, composition.Selected());
+    const int selected = composition.Selected();
     constexpr int visible = 5;
-    const int page = selected / visible;
+    const int page = std::max(0, selected) / visible;
     const float cell = size.x / visible;
+    const bool mouse_clicked = pointer_enabled && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    const float text_y = position.y + (size.y - ImGui::GetFontSize()) * 0.5f;
+    const ImU32 text_color = ImeColorToImU32(style.color_text);
+    const ImU32 highlight_color = ImeColorToImU32(style.color_special);
     int chosen = -1;
     for (int i = page * visible;
          i < std::min(static_cast<int>(candidates.size()), (page + 1) * visible); ++i) {
         const ImVec2 minimum{position.x + (i % visible) * cell, position.y};
         const ImVec2 maximum{minimum.x + cell, minimum.y + size.y};
-        if (i == composition.Selected()) {
-            draw->AddRectFilled(minimum, maximum, ImeColorToImU32(style.color_special));
+        const bool aimed = aim && ImRect(minimum, maximum).Contains(*aim);
+        if (aimed || (!aim && i == selected)) {
+            draw->AddRectFilled(minimum, maximum, highlight_color);
         }
         const auto label = std::to_string(i + 1) + " " + candidates[i];
         draw->PushClipRect(minimum, maximum, true);
-        draw->AddText({minimum.x + 4, minimum.y + (size.y - ImGui::GetFontSize()) * 0.5f},
-                      ImeColorToImU32(style.color_text), label.c_str());
+        draw->AddText({minimum.x + 4, text_y}, text_color, label.c_str());
         draw->PopClipRect();
-        if (pointer_enabled && ImGui::IsMouseHoveringRect(minimum, maximum) &&
-            ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if ((aimed && aim_pressed) ||
+            (mouse_clicked && ImGui::IsMouseHoveringRect(minimum, maximum))) {
             chosen = i;
         }
     }
@@ -186,53 +316,65 @@ int DrawImeCandidates(const ImeComposition& composition, ImVec2 position, ImVec2
 
 void CaptureImeCompositionInput(ImeComposition& composition, std::vector<ImeKeyboardText>& pending,
                                 bool native_input_active, std::optional<ImeKeyboardContext> context,
-                                bool capture_direct) {
+                                bool capture_direct, std::vector<ImeKeyboardKey>* keys) {
     auto& io = ImGui::GetIO();
     const bool shortcut = io.KeyCtrl || io.KeyAlt || io.KeySuper;
-    const bool enabled =
-        native_input_active && (composition.Enabled() || context || capture_direct);
-    const auto append = [&](std::string_view text,
-                            std::optional<ImeKeyboardContext> input_context) {
-        if (pending.empty() || pending.back().context != input_context) {
-            pending.push_back({{}, input_context});
+    const bool allow_untagged_text = composition.Enabled() || context || capture_direct;
+    const auto append = [&](std::string_view text, std::optional<ImeKeyboardContext> input_context,
+                            const ImeKeyboardLink& link) {
+        if (pending.empty() || pending.back().context != input_context ||
+            pending.back().link != link) {
+            pending.push_back({{}, input_context, link});
         }
         pending.back().text += text;
     };
     std::vector<bool> captured(io.InputQueueCharacters.Size);
-    const auto capture = [&](int index, std::optional<ImeKeyboardContext> input_context) {
-        if (!enabled || (shortcut && !input_context &&
-                         (io.InputQueueCharacters[index] < 0x200c ||
-                          io.InputQueueCharacters[index] > 0x200f))) {
+    const auto capture = [&](int index, std::optional<ImeKeyboardContext> input_context,
+                             const ImeKeyboardLink& link) {
+        const auto character = io.InputQueueCharacters[index];
+        const bool linked_text = keys && link && character >= 0x20 &&
+                                 (!io.KeyCtrl || (io.KeyAlt && !io.ConfigMacOSXBehaviors));
+        if (!native_input_active || (!allow_untagged_text && !input_context && !linked_text) ||
+            (shortcut && !input_context && !linked_text &&
+             (character < 0x200c || character > 0x200f))) {
             return;
         }
         char text[5]{};
-        ImTextCharToUtf8(text, io.InputQueueCharacters[index]);
+        ImTextCharToUtf8(text, character);
         if (capture_direct || input_context || composition.Accepts(text) || composition.Active() ||
-            !pending.empty()) {
-            append(text, input_context);
+            linked_text || !pending.empty()) {
+            append(text, input_context, link);
             captured[index] = true;
         }
     };
     int character = 0;
     for (const auto& event : ImGui::GetCurrentContext()->InputEventsTrail) {
-        const auto input_context = TakeImeKeyboardContext(event.EventId);
+        const auto input_context = TakeImeKeyboardEventContext(event.EventId);
         const bool stale =
-            input_context && (!context || input_context->generation != context->generation);
+            input_context && (context ? input_context->generation != context->generation
+                                      : !IsCurrentImeKeyboardInput(input_context->generation));
+        const auto mode = input_context ? input_context->mode : std::nullopt;
+        const auto link = input_context ? input_context->link : ImeKeyboardLink{};
         if (event.Type == ImGuiInputEventType_Text) {
             if (character < io.InputQueueCharacters.Size &&
                 event.Text.Char == io.InputQueueCharacters[character]) {
                 if (stale) {
                     captured[character++] = true;
                 } else {
-                    capture(character++, input_context ? input_context : context);
+                    capture(character++, mode ? mode : context, link);
                 }
             }
-        } else if (enabled && input_context && !stale) {
-            append({}, input_context);
+        } else if (native_input_active && !stale) {
+            if (mode) {
+                append({}, mode, link);
+            }
+            if (keys && link && event.Type == ImGuiInputEventType_Key && event.Key.Down) {
+                keys->push_back({event.Key.Key, link});
+            }
         }
     }
     while (character < io.InputQueueCharacters.Size) {
-        capture(character++, context);
+        capture(character++, context, {});
     }
     for (int i = io.InputQueueCharacters.Size - 1; i >= 0; --i) {
         if (captured[i]) {
@@ -301,36 +443,20 @@ float ToAxisUnit(const s32 axis) {
     return std::clamp(centered, -1.0f, 1.0f);
 }
 
-bool ReadControllerState(Libraries::UserService::OrbisUserServiceUserId user_id,
-                         Input::State* out_state) {
-    if (!out_state) {
-        return false;
-    }
+Input::GameController* ReadControllerState(Libraries::UserService::OrbisUserServiceUserId user_id,
+                                           Input::State& out_state) {
     auto* controllers = Common::Singleton<Input::GameControllers>::Instance();
-    if (!controllers) {
-        return false;
-    }
 
-    const auto read_state = [&](u8 index, bool* has_state) {
-        if (has_state) {
-            *has_state = false;
-        }
-        Input::State pad_state = (*controllers)[index]->ReadState();
-        if (!pad_state.connected) {
-            return false;
-        }
-        if (has_state) {
-            *has_state = true;
-        }
-        *out_state = pad_state;
-        return true;
+    const auto read_state = [&](u8 index) -> Input::GameController* {
+        auto* controller = (*controllers)[index];
+        out_state = controller->ReadState();
+        return out_state.connected ? controller : nullptr;
     };
 
     const auto mapped = Input::GameControllers::GetControllerIndexFromUserID(user_id);
     if (mapped.has_value() && *mapped < 5) {
-        bool has_state = false;
-        if (read_state(*mapped, &has_state) && has_state) {
-            return true;
+        if (auto* controller = read_state(*mapped)) {
+            return controller;
         }
     }
 
@@ -338,12 +464,11 @@ bool ReadControllerState(Libraries::UserService::OrbisUserServiceUserId user_id,
         if (mapped.has_value() && index == *mapped) {
             continue;
         }
-        bool has_state = false;
-        if (read_state(index, &has_state) && has_state) {
-            return true;
+        if (auto* controller = read_state(index)) {
+            return controller;
         }
     }
-    return false;
+    return nullptr;
 }
 
 } // namespace UiShared
@@ -520,15 +645,16 @@ void InitializeImeKeyboardLanguages(ImeKeyboardLanguagePicker& picker,
     picker.languages = GetImeInputKeyboards(languages, options, user_id);
     const auto preferred = desired != profiles.end() ? desired->variant : selection.variant;
     picker.requires_direct_input = false;
-    if (std::ranges::find(picker.languages, preferred) != picker.languages.end() &&
-        selection.input_type != OrbisImeType::Number) {
-        const auto candidate = GetImeKeyboardLanguageSelection(selection, preferred);
-        picker.requires_direct_input = !CheckImeKeyboardDictionary(candidate);
-    }
     std::erase_if(picker.languages, [&](const auto variant) {
+        if (selection.input_type == OrbisImeType::Number) {
+            return false;
+        }
         const auto candidate = GetImeKeyboardLanguageSelection(selection, variant);
-        return selection.input_type != OrbisImeType::Number &&
-               !CheckImeKeyboardDictionary(candidate, false);
+        const bool available = CheckImeKeyboardDictionary(candidate, variant == preferred);
+        if (variant == preferred) {
+            picker.requires_direct_input = !available;
+        }
+        return !available;
     });
     selection.multiple_languages =
         selection.input_type != OrbisImeType::Number && picker.languages.size() > 1;
@@ -858,21 +984,73 @@ void CycleKeyboardSymbolPage(ImeKbLayoutSelection& selection) {
     }
 }
 
-int Utf16CountFromUtf8Range(const char* text, const char* end) {
-    if (!text) {
-        return 0;
+void ConvertOrbisToUTF8(const char16_t* orbis_text, std::size_t orbis_text_len, char* utf8_text,
+                        std::size_t utf8_text_len) {
+    if (utf8_text_len == 0) {
+        return;
     }
-    const char* const range_end = end ? end : (text + std::strlen(text));
-    const char* p = text;
-    int utf16_units = 0;
-    while (p < range_end && *p) {
-        unsigned int c = 0;
-        const int step = ImTextCharFromUtf8(&c, p, range_end);
-        if (step <= 0) {
+
+    char* out = utf8_text;
+    const char* end = utf8_text + utf8_text_len - 1;
+    for (std::size_t i = 0; orbis_text && i < orbis_text_len && orbis_text[i] && out < end; ++i) {
+        u32 codepoint = orbis_text[i];
+        if (codepoint < 0x80) {
+            *out++ = static_cast<char>(codepoint);
+            continue;
+        }
+        if (codepoint >= 0xd800 && codepoint <= 0xdbff && i + 1 < orbis_text_len &&
+            orbis_text[i + 1] >= 0xdc00 && orbis_text[i + 1] <= 0xdfff) {
+            codepoint = 0x10000 + ((codepoint - 0xd800) << 10) + (orbis_text[++i] - 0xdc00);
+        }
+        char bytes[4];
+        const auto count = SDL_UCS4ToUTF8(codepoint, bytes) - bytes;
+        if (count > end - out) {
             break;
         }
-        utf16_units += (c > 0xFFFF) ? 2 : 1;
-        p += step;
+        out = std::copy_n(bytes, count, out);
+    }
+    std::fill(out, utf8_text + utf8_text_len, '\0');
+}
+
+void ConvertUTF8ToOrbis(const char* utf8_text, std::size_t utf8_text_len, char16_t* orbis_text,
+                        std::size_t orbis_text_len) {
+    if (orbis_text_len == 0) {
+        return;
+    }
+
+    char16_t* out = orbis_text;
+    const char16_t* end = orbis_text + orbis_text_len - 1;
+    while (utf8_text && utf8_text_len != 0 && out < end) {
+        const auto codepoint = SDL_StepUTF8(&utf8_text, &utf8_text_len);
+        if (codepoint == 0) {
+            break;
+        }
+        if (codepoint <= 0xffff) {
+            *out++ = static_cast<char16_t>(codepoint);
+        } else {
+            if (end - out < 2) {
+                break;
+            }
+            const auto supplementary = codepoint - 0x10000;
+            *out++ = static_cast<char16_t>(0xd800 + (supplementary >> 10));
+            *out++ = static_cast<char16_t>(0xdc00 + (supplementary & 0x3ff));
+        }
+    }
+    std::fill(out, orbis_text + orbis_text_len, u'\0');
+}
+
+int Utf16CountFromUtf8Range(const char* text, const char* end) {
+    if (!text || (end && end <= text)) {
+        return 0;
+    }
+    std::size_t remaining = end ? end - text : std::strlen(text);
+    int utf16_units = 0;
+    while (remaining != 0) {
+        const auto codepoint = SDL_StepUTF8(&text, &remaining);
+        if (codepoint == 0) {
+            break;
+        }
+        utf16_units += codepoint > 0xffff ? 2 : 1;
     }
     return utf16_units;
 }
@@ -882,21 +1060,59 @@ int Utf8ByteIndexFromUtf16Index(const char* text, int utf16_index) {
         return 0;
     }
     const char* p = text;
+    std::size_t remaining = std::strlen(text);
     int count = 0;
-    while (*p && count < utf16_index) {
-        unsigned int c = 0;
-        const int step = ImTextCharFromUtf8(&c, p, nullptr);
-        if (step <= 0) {
-            break;
-        }
-        const int utf16_units = (c > 0xFFFF) ? 2 : 1;
+    while (remaining != 0 && count < utf16_index) {
+        const char* next = p;
+        const auto codepoint = SDL_StepUTF8(&next, &remaining);
+        const int utf16_units = codepoint > 0xffff ? 2 : 1;
         if (count + utf16_units > utf16_index) {
             break;
         }
         count += utf16_units;
-        p += step;
+        p = next;
     }
     return static_cast<int>(p - text);
+}
+
+std::pair<int, int> ResolveImeSelectionRange(const char* text, int size, int caret,
+                                             std::pair<int, int> selection_bytes,
+                                             std::optional<std::pair<int, int>> osk_selection) {
+    const int len = Utf16CountFromUtf8Range(text, text ? text + size : nullptr);
+    if (osk_selection) {
+        const int anchor = std::clamp(osk_selection->first, 0, len);
+        const int focus = std::clamp(osk_selection->second, 0, len);
+        return {std::min(anchor, focus), std::max(anchor, focus)};
+    }
+    const int start = std::clamp(selection_bytes.first, 0, size);
+    const int end = std::clamp(selection_bytes.second, start, size);
+    if (start < end) {
+        return {Utf16CountFromUtf8Range(text, text + start),
+                Utf16CountFromUtf8Range(text, text + end)};
+    }
+    caret = std::clamp(caret, 0, len);
+    return {caret, caret};
+}
+
+int PreviousImeCharacter(const char* text, int caret_utf16) {
+    int byte = Utf8ByteIndexFromUtf16Index(text, caret_utf16);
+    if (byte == 0) {
+        return 0;
+    }
+    do {
+        --byte;
+    } while (byte > 0 && (static_cast<unsigned char>(text[byte]) & 0xC0u) == 0x80u);
+    return Utf16CountFromUtf8Range(text, text + byte);
+}
+
+int NextImeCharacter(const char* text, int caret_utf16) {
+    if (!text) {
+        return 0;
+    }
+    const char* next = text + Utf8ByteIndexFromUtf16Index(text, caret_utf16);
+    auto remaining = std::strlen(next);
+    SDL_StepUTF8(&next, &remaining);
+    return Utf16CountFromUtf8Range(text, next);
 }
 
 int MoveImeCaretByLine(const char* text, int caret_utf16, int direction, int& preferred_column) {
@@ -936,7 +1152,8 @@ int MoveImeCaretByLine(const char* text, int caret_utf16, int direction, int& pr
     }
     const int column =
         std::min(preferred_column, Utf16CountFromUtf8Range(text + target_start, text + target_end));
-    return Utf16CountFromUtf8Range(text, text + target_start) + column;
+    const char* target = text + target_start;
+    return Utf16CountFromUtf8Range(text, target + Utf8ByteIndexFromUtf16Index(target, column));
 }
 
 bool IsImeCharacterAllowed(unsigned int character, OrbisImeType type,
@@ -1167,7 +1384,8 @@ std::string BoundImeInsertion(const char* text, int max_utf16, bool multiline, b
     return result;
 }
 
-bool FilterImeText(OrbisImeTextFilter filter, std::u16string& text, u32 max_length, u32& caret) {
+bool FilterImeText(OrbisImeTextFilter filter, std::u16string& text, u32 max_length, u32& caret,
+                   bool allow_surrogate_pairs) {
     if (!filter) {
         return false;
     }
@@ -1179,10 +1397,14 @@ bool FilterImeText(OrbisImeTextFilter filter, std::u16string& text, u32 max_leng
     }
     u32 count = 0;
     while (count < length && output[count]) {
-        if ((static_cast<u16>(output[count]) & 0xf800U) == 0xd800U) {
-            return false;
+        const char16_t unit = output[count++];
+        if (unit >= 0xd800 && unit <= 0xdfff) {
+            if (!allow_surrogate_pairs || unit > 0xdbff || count >= length ||
+                output[count] < 0xdc00 || output[count] > 0xdfff) {
+                return false;
+            }
+            ++count;
         }
-        ++count;
     }
     std::u16string filtered(output.data(), count);
     if (filtered == text) {
@@ -1208,6 +1430,9 @@ bool FilterImeText(OrbisImeTextFilter filter, std::u16string& text, u32 max_leng
                                  : filtered.size() - suffix);
     }
     caret = std::min(caret, count);
+    if (caret < count && filtered[caret] >= 0xdc00 && filtered[caret] <= 0xdfff) {
+        --caret;
+    }
     text = std::move(filtered);
     return true;
 }
@@ -1246,8 +1471,9 @@ bool RejectInputCharByUtf16Limit(const ImGuiInputTextCallbackData* data, int max
     const int cur_units = Utf16CountFromUtf8Range(st->TextSrc, st->TextSrc + st->TextLen);
     int selected_units = 0;
     if (st->HasSelection()) {
-        const int sel_begin = st->GetSelectionStart();
-        const int sel_end = st->GetSelectionEnd();
+        const int first = st->GetSelectionStart();
+        const int last = st->GetSelectionEnd();
+        const auto [sel_begin, sel_end] = std::minmax(first, last);
         selected_units = Utf16CountFromUtf8Range(st->TextSrc + sel_begin, st->TextSrc + sel_end);
     }
 
@@ -1387,6 +1613,32 @@ static float ApplyAxisDeadzone(float v) {
     return std::copysign(std::clamp(scaled, 0.0f, 1.0f), v);
 }
 
+void ImeGyroPointer::Update(ImVec2 angular_velocity, float delta_time, ImVec2 minimum,
+                            ImVec2 maximum) {
+    if (!active || !std::isfinite(delta_time) || delta_time <= 0.0f) {
+        return;
+    }
+    const float elapsed = std::min(delta_time, 0.05f);
+    const auto integrate = [elapsed](float position, float velocity, float min, float max) {
+        if (std::isfinite(velocity) && std::abs(velocity) > 0.01f) {
+            position += velocity * elapsed * 1.5f;
+        }
+        return std::clamp(position, min, max);
+    };
+    position = {integrate(position.x, angular_velocity.x, minimum.x, maximum.x),
+                integrate(position.y, angular_velocity.y, minimum.y, maximum.y)};
+}
+
+static u32 RemapOskFaceButtons(u32 buttons, bool circle_enter) {
+    using Button = Libraries::Pad::OrbisPadButtonDataOffset;
+    constexpr u32 cross = static_cast<u32>(Button::Cross);
+    constexpr u32 circle = static_cast<u32>(Button::Circle);
+    if (circle_enter && ((buttons & cross) != 0) != ((buttons & circle) != 0)) {
+        buttons ^= cross | circle;
+    }
+    return buttons;
+}
+
 VirtualPadSnapshot ReadVirtualPadSnapshot(Libraries::UserService::OrbisUserServiceUserId user_id,
                                           float delta_time, bool include_imgui_fallback) {
     VirtualPadSnapshot snapshot{};
@@ -1415,13 +1667,11 @@ VirtualPadSnapshot ReadVirtualPadSnapshot(Libraries::UserService::OrbisUserServi
     float r2_analog = 0.0f;
     u32 buttons = 0;
     Input::State state{};
-    if (UiShared::ReadControllerState(user_id, &state)) {
-        buttons = static_cast<u32>(state.buttonsState);
-        const bool cross_down = (buttons & kMaskCross) != 0;
-        const bool circle_down = (buttons & kMaskCircle) != 0;
-        if (EmulatorSettings.IsCircleEnter() && cross_down != circle_down) {
-            buttons ^= kMaskCross | kMaskCircle;
-        }
+    snapshot.circle_enter = EmulatorSettings.IsCircleEnter();
+    snapshot.controller = UiShared::ReadControllerState(user_id, state);
+    if (snapshot.controller) {
+        snapshot.angular_velocity = {-state.angularVelocity.y, -state.angularVelocity.x};
+        buttons = RemapOskFaceButtons(static_cast<u32>(state.buttonsState), snapshot.circle_enter);
         lx = ApplyAxisDeadzone(
             UiShared::ToAxisUnit(state.axes[static_cast<std::size_t>(Input::Axis::LeftX)]));
         ly = ApplyAxisDeadzone(
@@ -1507,6 +1757,19 @@ VirtualPadSnapshot ReadVirtualPadSnapshot(Libraries::UserService::OrbisUserServi
                                 ry * UiShared::kPanelMoveSpeed * delta_time};
     }
     return snapshot;
+}
+
+void ConsumeOskFinishButtonsForGuest(const VirtualPadSnapshot& snapshot, bool cancel_shortcut,
+                                     bool trigger_shortcut) {
+    using Button = Libraries::Pad::OrbisPadButtonDataOffset;
+    const u32 button_mask =
+        static_cast<u32>(cancel_shortcut ? Button::Cross | Button::Circle : Button::Cross);
+    const u32 buttons =
+        trigger_shortcut ? static_cast<u32>(Button::R2) : snapshot.buttons & button_mask;
+    if (snapshot.controller && buttons != 0) {
+        snapshot.controller->ConsumeButtonsForGuest(
+            static_cast<Button>(RemapOskFaceButtons(buttons, snapshot.circle_enter)));
+    }
 }
 
 static StickNavDirection ResolveStickNavDirection(float lx, float ly, float* strength) {
@@ -1783,9 +2046,9 @@ OskShortcutActionResult EvaluateOskShortcutAction(bool allow_osk_shortcuts, bool
     } else if (r1_repeat_pressed) {
         result.action = ImeKbKeyAction::ArrowRight;
         result.repeat = !virtual_pad_input.Pressed(Libraries::Pad::OrbisPadButtonDataOffset::R1);
-    } else if (!numeric &&
+    } else if (!numeric && !True(selection.ext_options & OrbisImeExtOption::DISABLE_POINTER) &&
                virtual_pad_input.Pressed(Libraries::Pad::OrbisPadButtonDataOffset::R3)) {
-        result.action = ImeKbKeyAction::Settings;
+        result.action = ImeKbKeyAction::Gyro;
     } else if (!numeric && selection.family != ImeKbLayoutFamily::Symbols && l2_pressed) {
         result.action = ImeKbKeyAction::Shift;
     }
@@ -1868,8 +2131,7 @@ OskPadInputFrame ComputeOskPadInputFrame(const VirtualPadSnapshot& virtual_pad,
         virtual_down(kMaskCross), virtual_pressed(kMaskCross), now, repeat_delay, repeat_rate,
         prev_virtual_cross_hold_down, state.virtual_cross_next_repeat_time);
 
-    const bool prev_cross_down = first_render ? frame.cross_down : state.prev_virtual_cross_down;
-    frame.panel_activate_pressed_raw = frame.cross_down && !prev_cross_down;
+    frame.panel_activate_pressed_raw = virtual_pressed(kMaskCross);
     frame.panel_activate_repeat_raw = virtual_cross_repeat.repeat;
 
     const VirtualButtonRepeatResult virtual_nav_left = ProcessVirtualPadButtonRepeat(
@@ -1978,9 +2240,19 @@ OskPadInputFrame ComputeOskPadInputFrame(const VirtualPadSnapshot& virtual_pad,
     return frame;
 }
 
+bool ShouldEnterImeTopPanel(const ImeKbLayoutModel& keyboard, int row, int col,
+                            const OskPadInputFrame& input, ImeEdgeWrapNavState& wrap_state,
+                            double now) {
+    if (input.nav_up && DoesImeKeyboardNavigationWrap(keyboard, row, col, -1, 0)) {
+        return true;
+    }
+    return input.nav_down && DoesImeKeyboardNavigationWrap(keyboard, row, col, 1, 0) &&
+           !ShouldDelayImeEdgeWrap(wrap_state, 1, 0, input.nav_down_repeat, true, now,
+                                   kPanelEdgeWrapHoldDelaySec);
+}
+
 void CommitOskPadInputFrame(const OskPadInputFrame& frame, OskPadInputState& state) {
     state.prev_virtual_buttons = frame.virtual_buttons;
-    state.prev_virtual_cross_down = frame.cross_down;
     state.prev_virtual_lstick_left_down = frame.virtual_lstick_dirs.left;
     state.prev_virtual_lstick_right_down = frame.virtual_lstick_dirs.right;
     state.prev_virtual_lstick_up_down = frame.virtual_lstick_dirs.up;

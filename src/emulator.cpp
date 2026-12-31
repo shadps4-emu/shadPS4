@@ -44,6 +44,7 @@
 #include "core/kernel/kernel.h"
 #include "core/kernel/self.h"
 #include "core/kernel/self_patches.h"
+#include "core/libraries/ime/ime.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
@@ -53,7 +54,6 @@
 #include "core/libraries/np/np_handler/np_handler.h"
 #include "core/libraries/np/np_trophy.h"
 #include "core/libraries/save_data/save_backup.h"
-#include "core/libraries/usbd/usbstorage.h"
 #include "core/user_settings.h"
 #include "emulator.h"
 #include "video_core/cache_storage.h"
@@ -146,6 +146,7 @@ void Emulator::Shutdown() {
     if (exit_done) {
         return;
     }
+    Libraries::Ime::SaveImeKeyboardPreference();
     Common::Log::Flush();
     Libraries::SaveData::Backup::StopThread();
     Storage::DataBase::Instance().Close();
@@ -348,7 +349,9 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         Debugger::WaitForDebuggerAttach();
     }
 
+    bool use_default_executable = false;
     if (std::filesystem::is_directory(file)) {
+        use_default_executable = true;
         file /= "eboot.bin";
     }
 
@@ -376,6 +379,7 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
             found = false;
         }
         if (found && archive_inner.empty()) {
+            use_default_executable = true;
             archive_inner = "eboot.bin";
         }
     }
@@ -477,6 +481,12 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         app_version = param_sfo->GetString("APP_VER").value_or("Unknown version");
         if (const auto raw_attributes = param_sfo->GetInteger("ATTRIBUTE")) {
             psf_attributes.raw = *raw_attributes;
+        }
+        if (use_default_executable) {
+            if (const auto category = param_sfo->GetString("CATEGORY");
+                category.has_value() && (*category == "gdk" || *category == "gpk")) {
+                eboot_name = "eboot2.bin";
+            }
         }
 
         // Extract sdk version from pubtool info.
@@ -694,11 +704,6 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         std::filesystem::create_directory(mount_download_dir);
     }
     mnt->Mount(mount_download_dir, "/download0");
-
-    const auto mount_usb_dir = Libraries::UsbStorage::GetUsbMountPath();
-    std::error_code ec_usb;
-    std::filesystem::create_directories(mount_usb_dir, ec_usb);
-    mnt->Mount(mount_usb_dir, "/mnt/usb0");
 
     const auto& mount_captures_dir = Common::FS::GetUserPath(Common::FS::PathType::CapturesDir);
     if (!std::filesystem::exists(mount_captures_dir)) {

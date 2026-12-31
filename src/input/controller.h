@@ -80,6 +80,7 @@ public:
     Libraries::Pad::OrbisFQuaternion orientation = {0.0f, 0.0f, 0.0f, 1.0f};
     u64 touch_time_since_held_down{};
     bool connected{};
+    bool guest_intercepted{};
     u8 connected_count{};
 };
 
@@ -99,6 +100,7 @@ public:
 
     State ReadState();
     int ReadStates(State* states, int states_num);
+    void ConsumeButtonsForGuest(Libraries::Pad::OrbisPadButtonDataOffset buttons);
 
     void Button(Libraries::Pad::OrbisPadButtonDataOffset button, bool isPressed);
     void Axis(Input::Axis axis, int value, bool smooth = true);
@@ -123,6 +125,7 @@ public:
 
 private:
     // m_state_mutex must be held by the caller.
+    State GuestStateLocked() const;
     void PushStateLocked(u64 timestamp = 0);
     void UpdateOrientationLocked(u64 timestamp);
 
@@ -133,6 +136,8 @@ private:
     std::optional<Colour> override_colour{};
 
     State m_state;
+    Libraries::Pad::OrbisPadButtonDataOffset m_guest_consumed_buttons{};
+    bool m_guest_consumed_right_trigger{};
 
     std::mutex m_state_mutex;
     RingBufferQueue<State> m_states_queue;

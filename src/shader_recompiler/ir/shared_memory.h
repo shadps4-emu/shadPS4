@@ -8,7 +8,7 @@
 namespace Shader::SharedMemory {
 
 union Flags {
-    Flags(bool _is_gds, bool _is_scratch) {
+    Flags(bool _is_gds, bool _is_scratch) : raw{} {
         is_gds.Assign(_is_gds), is_scratch.Assign(_is_scratch);
     }
     Flags() : Flags(false, false) {}

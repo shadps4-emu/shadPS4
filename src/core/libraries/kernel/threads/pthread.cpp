@@ -19,6 +19,7 @@
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/posix_error.h"
+#include "core/libraries/kernel/process.h"
 #include "core/libraries/kernel/threads.h"
 #include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/kernel/threads/thread_state.h"
@@ -309,6 +310,11 @@ static void* RunThread(void* arg) {
 int PS4_SYSV_ABI posix_pthread_create_name_np(PthreadT* thread, const PthreadAttrT* attr,
                                               PthreadEntryFunc start_routine, void* arg,
                                               const char* name) {
+    auto* memory = Core::Memory::Instance();
+    if (name && !memory->IsValidMapping(reinterpret_cast<VAddr>(name))) {
+        return POSIX_EFAULT;
+    }
+
     Pthread* curthread = g_curthread;
     auto* thread_state = ThrState::Instance();
     Pthread* new_thread = thread_state->Alloc(curthread);
@@ -316,12 +322,39 @@ int PS4_SYSV_ABI posix_pthread_create_name_np(PthreadT* thread, const PthreadAtt
         return POSIX_EAGAIN;
     }
 
+    const Cpuset* attr_cpuset = nullptr;
+    size_t attr_cpusetsize = 0;
     if (attr == nullptr || *attr == nullptr) {
         new_thread->attr = PthreadAttrDefault;
     } else {
         new_thread->attr = *(*attr);
+        attr_cpuset = new_thread->attr.cpuset;
+        attr_cpusetsize = new_thread->attr.cpusetsize;
+        new_thread->attr.cpuset = nullptr;
         new_thread->attr.cpusetsize = 0;
     }
+
+    const u64 allowed_mask = GetProcessCpuMask();
+    u64 initial_mask = allowed_mask;
+    if (attr_cpuset != nullptr) {
+        u64 req_mask = 0;
+        memcpy(&req_mask, attr_cpuset, std::min(attr_cpusetsize, KernCpusetSize));
+        if ((req_mask & ~allowed_mask) != 0) {
+            thread_state->Free(curthread, new_thread);
+            return POSIX_EPERM;
+        }
+        if (req_mask == 0) {
+            thread_state->Free(curthread, new_thread);
+            return POSIX_EDEADLK;
+        }
+        initial_mask = req_mask;
+    } else if (curthread != nullptr) {
+        if (const auto* cur_ctx = curthread->GetHostContext();
+            cur_ctx != nullptr && cur_ctx->affinity_mask != 0) {
+            initial_mask = cur_ctx->affinity_mask;
+        }
+    }
+    new_thread->GetHostContext()->affinity_mask = initial_mask;
     if (curthread != nullptr && new_thread->attr.sched_inherit == PthreadInheritSched) {
         if (True(curthread->attr.flags & PthreadAttrFlags::ScopeSystem)) {
             new_thread->attr.flags |= PthreadAttrFlags::ScopeSystem;
@@ -378,8 +411,9 @@ int PS4_SYSV_ABI posix_pthread_create_name_np(PthreadT* thread, const PthreadAtt
 
     ASSERT_MSG(ret == 0, "Failed to create thread with error {}", ret);
 
-    if (attr != nullptr && *attr != nullptr && (*attr)->cpuset != nullptr) {
-        new_thread->SetAffinity((*attr)->cpuset);
+    if (attr_cpuset != nullptr) {
+        const Cpuset cpuset{.bits = initial_mask, ._reserved = 0};
+        new_thread->SetAffinity(&cpuset);
     }
     if (ret) {
         *thread = nullptr;
@@ -399,6 +433,7 @@ void InitializePrimaryThread(Core::NativeThread& native_thread, VAddr stack_star
     thread->magic = Pthread::ThrMagic;
     auto* host_ctx = thread->GetHostContext();
     host_ctx->name = "Game:Main";
+    host_ctx->affinity_mask = GetProcessCpuMask();
     thread->attr = PthreadAttrDefault;
     thread->attr.stackaddr_attr = reinterpret_cast<void*>(stack_start);
     thread->attr.stacksize_attr = stack_size;
@@ -1223,7 +1258,7 @@ int Pthread::SetAffinity(const Cpuset* cpuset) {
 }
 
 int PS4_SYSV_ABI posix_pthread_getaffinity_np(PthreadT thread, size_t cpusetsize, Cpuset* cpusetp) {
-    if (thread == nullptr || cpusetp == nullptr) {
+    if (thread == nullptr) {
         return POSIX_EINVAL;
     }
 
@@ -1235,8 +1270,21 @@ int PS4_SYSV_ABI posix_pthread_getaffinity_np(PthreadT thread, size_t cpusetsize
         return ret;
     }
 
-    auto* attr_ptr = &thread->attr;
-    auto ret = posix_pthread_attr_getaffinity_np(&attr_ptr, cpusetsize, cpusetp);
+    int ret = 0;
+    if (cpusetsize < KernCpusetSize || cpusetsize > MaxCpusetSize) {
+        ret = POSIX_ERANGE;
+    } else if (cpusetp == nullptr) {
+        ret = POSIX_EFAULT;
+    } else {
+        const auto* host_ctx = thread->GetHostContext();
+        const u64 mask = (host_ctx != nullptr && host_ctx->affinity_mask != 0)
+                             ? host_ctx->affinity_mask
+                             : GetProcessCpuMask();
+        memcpy(cpusetp, &mask, KernCpusetSize);
+        if (cpusetsize > KernCpusetSize) {
+            memset(reinterpret_cast<u8*>(cpusetp) + KernCpusetSize, 0, cpusetsize - KernCpusetSize);
+        }
+    }
 
     thread->GetLock().unlock();
     return ret;
@@ -1244,7 +1292,7 @@ int PS4_SYSV_ABI posix_pthread_getaffinity_np(PthreadT thread, size_t cpusetsize
 
 int PS4_SYSV_ABI posix_pthread_setaffinity_np(PthreadT thread, size_t cpusetsize,
                                               const Cpuset* cpusetp) {
-    if (thread == nullptr || cpusetp == nullptr) {
+    if (thread == nullptr) {
         return POSIX_EINVAL;
     }
 
@@ -1256,15 +1304,212 @@ int PS4_SYSV_ABI posix_pthread_setaffinity_np(PthreadT thread, size_t cpusetsize
         return ret;
     }
 
-    auto* attr_ptr = &thread->attr;
-    auto ret = posix_pthread_attr_setaffinity_np(&attr_ptr, cpusetsize, cpusetp);
-
-    if (ret == ORBIS_OK) {
-        ret = thread->SetAffinity(thread->attr.cpuset);
+    int ret = 0;
+    if (cpusetsize < KernCpusetSize || cpusetsize > MaxCpusetSize) {
+        ret = POSIX_ERANGE;
+    } else if (cpusetp == nullptr) {
+        ret = POSIX_EFAULT;
+    } else {
+        const auto* bytes = reinterpret_cast<const u8*>(cpusetp);
+        for (size_t i = KernCpusetSize; i < cpusetsize; ++i) {
+            if (bytes[i] != 0) {
+                ret = POSIX_EINVAL;
+                break;
+            }
+        }
+        if (ret == 0) {
+            u64 req_mask = 0;
+            memcpy(&req_mask, cpusetp, KernCpusetSize);
+            const u64 allowed_mask = GetProcessCpuMask();
+            if ((req_mask & ~allowed_mask) != 0) {
+                ret = POSIX_EPERM;
+            } else if (req_mask == 0) {
+                ret = POSIX_EDEADLK;
+            } else {
+                if (auto* host_ctx = thread->GetHostContext()) {
+                    host_ctx->affinity_mask = req_mask;
+                }
+                const Cpuset cpuset{.bits = req_mask, ._reserved = 0};
+                ret = thread->SetAffinity(&cpuset);
+            }
+        }
     }
 
     thread->GetLock().unlock();
     return ret;
+}
+
+int PS4_SYSV_ABI posix_cpuset_getaffinity(s32 level, s32 which, s64 id, size_t cpusetsize,
+                                          Cpuset* cpusetp) {
+    constexpr s32 CPU_LEVEL_ROOT = 1;
+    constexpr s32 CPU_LEVEL_CPUSET = 2;
+    constexpr s32 CPU_LEVEL_WHICH = 3;
+    constexpr s32 CPU_WHICH_TID = 1;
+    constexpr s32 CPU_WHICH_PID = 2;
+    constexpr u64 AllPhysicalCpusMask = 0xffULL;
+
+    if (cpusetsize < KernCpusetSize || cpusetsize > MaxCpusetSize) {
+        *__Error() = POSIX_ERANGE;
+        return -1;
+    }
+    if (cpusetp == nullptr) {
+        *__Error() = POSIX_EFAULT;
+        return -1;
+    }
+    if (level != CPU_LEVEL_ROOT && level != CPU_LEVEL_CPUSET && level != CPU_LEVEL_WHICH) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+
+    u64 out_mask = 0;
+    auto* thread_state = ThrState::Instance();
+    if (which == CPU_WHICH_TID) {
+        Pthread* target = nullptr;
+        if (id == -1) {
+            target = g_curthread;
+            if (target == nullptr) {
+                *__Error() = POSIX_ESRCH;
+                return -1;
+            }
+            target->GetLock().lock();
+        } else {
+            std::scoped_lock lk{thread_state->thread_list_lock};
+            for (Pthread* td : thread_state->threads) {
+                if (td->tid == id) {
+                    td->GetLock().lock();
+                    if (td->state != PthreadState::Dead) {
+                        target = td;
+                        break;
+                    }
+                    td->GetLock().unlock();
+                }
+            }
+            if (target == nullptr) {
+                *__Error() = POSIX_ESRCH;
+                return -1;
+            }
+        }
+
+        if (level == CPU_LEVEL_ROOT || level == CPU_LEVEL_CPUSET) {
+            out_mask = AllPhysicalCpusMask;
+        } else {
+            const auto* host_ctx = target->GetHostContext();
+            out_mask = (host_ctx != nullptr && host_ctx->affinity_mask != 0)
+                           ? host_ctx->affinity_mask
+                           : GetProcessCpuMask();
+        }
+        target->GetLock().unlock();
+    } else if (which == CPU_WHICH_PID) {
+        if (id != -1 && id != GLOBAL_PID) {
+            *__Error() = POSIX_ESRCH;
+            return -1;
+        }
+        if (level == CPU_LEVEL_ROOT || level == CPU_LEVEL_CPUSET) {
+            out_mask = AllPhysicalCpusMask;
+        } else {
+            std::scoped_lock lk{thread_state->thread_list_lock};
+            for (Pthread* td : thread_state->threads) {
+                td->GetLock().lock();
+                if (td->state != PthreadState::Dead) {
+                    const auto* host_ctx = td->GetHostContext();
+                    out_mask |= (host_ctx != nullptr && host_ctx->affinity_mask != 0)
+                                    ? host_ctx->affinity_mask
+                                    : GetProcessCpuMask();
+                }
+                td->GetLock().unlock();
+            }
+            if (out_mask == 0) {
+                out_mask = GetProcessCpuMask();
+            }
+        }
+    } else {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+
+    memcpy(cpusetp, &out_mask, KernCpusetSize);
+    if (cpusetsize > KernCpusetSize) {
+        memset(reinterpret_cast<u8*>(cpusetp) + KernCpusetSize, 0, cpusetsize - KernCpusetSize);
+    }
+    return 0;
+}
+
+int PS4_SYSV_ABI posix_cpuset_setaffinity(s32 level, s32 which, s64 id, size_t cpusetsize,
+                                          const Cpuset* cpusetp) {
+    constexpr s32 CPU_LEVEL_WHICH = 3;
+    constexpr s32 CPU_WHICH_TID = 1;
+
+    if (cpusetsize < KernCpusetSize || cpusetsize > MaxCpusetSize) {
+        *__Error() = POSIX_ERANGE;
+        return -1;
+    }
+    if (cpusetp == nullptr) {
+        *__Error() = POSIX_EFAULT;
+        return -1;
+    }
+    if (level != CPU_LEVEL_WHICH || which != CPU_WHICH_TID) {
+        *__Error() = POSIX_EINVAL;
+        return -1;
+    }
+
+    const auto* bytes = reinterpret_cast<const u8*>(cpusetp);
+    for (size_t i = KernCpusetSize; i < cpusetsize; ++i) {
+        if (bytes[i] != 0) {
+            *__Error() = POSIX_EINVAL;
+            return -1;
+        }
+    }
+
+    u64 req_mask = 0;
+    memcpy(&req_mask, cpusetp, KernCpusetSize);
+    const u64 allowed_mask = GetProcessCpuMask();
+    if ((req_mask & ~allowed_mask) != 0) {
+        *__Error() = POSIX_EPERM;
+        return -1;
+    }
+    if (req_mask == 0) {
+        *__Error() = POSIX_EDEADLK;
+        return -1;
+    }
+
+    auto* thread_state = ThrState::Instance();
+    Pthread* target = nullptr;
+    if (id == -1) {
+        target = g_curthread;
+        if (target == nullptr) {
+            *__Error() = POSIX_ESRCH;
+            return -1;
+        }
+        target->GetLock().lock();
+    } else {
+        std::scoped_lock lk{thread_state->thread_list_lock};
+        for (Pthread* td : thread_state->threads) {
+            if (td->tid == id) {
+                td->GetLock().lock();
+                if (td->state != PthreadState::Dead) {
+                    target = td;
+                    break;
+                }
+                td->GetLock().unlock();
+            }
+        }
+        if (target == nullptr) {
+            *__Error() = POSIX_ESRCH;
+            return -1;
+        }
+    }
+
+    if (auto* host_ctx = target->GetHostContext()) {
+        host_ctx->affinity_mask = req_mask;
+    }
+    const Cpuset cpuset{.bits = req_mask, ._reserved = 0};
+    const int ret = target->SetAffinity(&cpuset);
+    target->GetLock().unlock();
+    if (ret != 0) {
+        *__Error() = ret;
+        return -1;
+    }
+    return 0;
 }
 
 int PS4_SYSV_ABI scePthreadGetaffinity(PthreadT thread, u64* mask) {
@@ -1554,6 +1799,8 @@ void RegisterThread(HleModuleDefinition& module) {
     lib.Export<&posix_pthread_timedjoin_np>("PkS44IGrDkM");
     lib.Export<&posix_pthread_getaffinity_np>("Jb2uGFMr688");
     lib.Export<&posix_pthread_setaffinity_np>("5KWrg7-ZqvE");
+    lib.Export<&posix_cpuset_getaffinity>("Pdgml4rbxYk");
+    lib.Export<&posix_cpuset_setaffinity>("0Ma-LQjv6So");
     lib.Export<&posix_pthread_getthreadid_np>("3eqs37G74-s");
     lib.Export<&posix_pthread_rename_np>("9vyP6Z7bqzc");
     lib.Export<&posix_pthread_getschedparam>("FIs3-UQT9sg");

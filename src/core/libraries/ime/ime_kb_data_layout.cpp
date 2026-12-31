@@ -3,6 +3,7 @@
 
 #include "core/libraries/ime/ime_kb_data.h"
 
+#include <limits>
 #include <map>
 #include <mutex>
 #include <numeric>
@@ -16,6 +17,7 @@ namespace {
 
 struct KeyboardLayout {
     std::vector<ImeKbKeySpec> keys;
+    std::vector<u8> cell_key_indices;
     ImeKbLayoutModel model;
 };
 
@@ -152,7 +154,7 @@ KeyboardLayout MakeLayout(const ImeKbLayoutSelection& selection, ImeKbVariant va
             control(1, 6, 1,
                     True(selection.ext_options & OrbisImeExtOption::DISABLE_POINTER)
                         ? ImeKbKeyAction::None
-                        : ImeKbKeyAction::Settings,
+                        : ImeKbKeyAction::Gyro,
                     ImeKbKeyGlyph::Gyro, nullptr, "R3");
         }
         control(1, 7, 1, selection.multiline ? ImeKbKeyAction::NewLine : ImeKbKeyAction::None,
@@ -161,6 +163,21 @@ KeyboardLayout MakeLayout(const ImeKbLayoutSelection& selection, ImeKbVariant va
     }
     result.model = {nullptr, result.keys.size(), static_cast<u8>(columns),
                     static_cast<u8>(numeric ? 6 : page.rows + 2), static_cast<u8>(numeric ? 1 : 2)};
+    ASSERT(result.keys.size() <= std::numeric_limits<u8>::max());
+    result.cell_key_indices.resize(result.model.rows * columns);
+    for (std::size_t i = 0; i < result.keys.size(); ++i) {
+        const auto& key = result.keys[i];
+        if (key.col >= columns) {
+            continue;
+        }
+        const int row_end = std::min<int>(result.model.rows, key.row + key.row_span);
+        const int col_end = std::min(columns, key.col + key.col_span);
+        for (int row = key.row; row < row_end; ++row) {
+            std::fill(result.cell_key_indices.begin() + row * columns + key.col,
+                      result.cell_key_indices.begin() + row * columns + col_end,
+                      static_cast<u8>(i + 1));
+        }
+    }
     return result;
 }
 
@@ -198,6 +215,7 @@ const ImeKbLayoutModel& GetImeKeyboardLayout(const ImeKbLayoutSelection& selecti
     if (inserted) {
         entry->second = MakeLayout(selection, profile.variant, *page);
         entry->second.model.keys = entry->second.keys.data();
+        entry->second.model.cell_key_indices = entry->second.cell_key_indices;
     }
     return entry->second.model;
 }
