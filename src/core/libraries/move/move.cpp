@@ -20,7 +20,7 @@ s32 PS4_SYSV_ABI sceMoveInit() {
     if (g_library_initialized) {
         return ORBIS_MOVE_ERROR_ALREADY_INIT;
     }
-    LOG_WARNING(Lib_Move, "Move controllers are not supported yet");
+    LOG_WARNING(Lib_Move, "Move controllers are not fully supported yet");
     g_library_initialized = true;
     return ORBIS_OK;
 }
