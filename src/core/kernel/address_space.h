@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2027 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -42,6 +42,9 @@ public:
 
     [[nodiscard]] u8* BackingBase() const noexcept {
         return backing_base;
+    }
+    [[nodiscard]] u64 BackingBytes() const noexcept {
+        return backing_size;
     }
     [[nodiscard]] const BackingPageTable& BackingPages() const noexcept {
         return backing_pages;
@@ -106,6 +109,7 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl;
     u8* backing_base{};
+    u64 backing_size{};
     u8* system_managed_base{};
     u64 system_managed_size{};
     u8* system_reserved_base{};
