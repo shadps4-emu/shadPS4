@@ -33,7 +33,7 @@ MemoryManager::MemoryManager()
     }
     const s32 extra_dmem = EmulatorSettings.GetExtraDmemInMBytes();
     const s32 extra_fmem = EmulatorSettings.GetExtraFmemInMBytes();
-    
+
     // Init flexible memory pool
     const u64 fmem_start = bigapp_memory + extra_dmem * 1_MB;
     flex_pool.Init(fmem_start, impl.BackingSize() - fmem_start);
