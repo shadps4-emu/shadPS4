@@ -30,7 +30,7 @@ namespace Libraries::Ime {
 
 extern const RtcImports* g_rtc;
 
-struct ImeKeyboardUse {
+struct alignas(4) ImeKeyboardUse {
     enum class Kind : u16 {
         Pending,
         Operation,
