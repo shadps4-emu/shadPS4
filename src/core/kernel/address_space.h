@@ -43,7 +43,7 @@ public:
     [[nodiscard]] u8* BackingBase() const noexcept {
         return backing_base;
     }
-    [[nodiscard]] u64 BackingSize() const noexcept {
+    [[nodiscard]] u64 BackingBytes() const noexcept {
         return backing_size;
     }
     [[nodiscard]] const BackingPageTable& BackingPages() const noexcept {

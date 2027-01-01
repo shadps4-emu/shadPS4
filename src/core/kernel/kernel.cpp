@@ -36,7 +36,7 @@ MemoryManager::MemoryManager()
 
     // Init flexible memory pool
     const u64 fmem_start = bigapp_memory + extra_dmem * 1_MB;
-    flex_pool.Init(fmem_start, impl.BackingSize() - fmem_start);
+    flex_pool.Init(fmem_start, impl.BackingBytes() - fmem_start);
 
     bigapp_memory += extra_dmem * 1_MB + extra_fmem * 1_MB;
     bigapp_max_fmem_size = ORBIS_KERNEL_FLEXIBLE_MEMORY_SIZE + extra_fmem * 1_MB;
