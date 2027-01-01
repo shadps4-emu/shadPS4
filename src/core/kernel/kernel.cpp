@@ -24,7 +24,6 @@ MemoryManager::MemoryManager()
 
     // Construct vma_map using the regions reserved by the address space
     vm_map.Init(impl.GetUsableRegions(), sdk_version);
-    flex_pool.Init(ORBIS_KERNEL_TOTAL_MEM, 8_GB - ORBIS_KERNEL_TOTAL_MEM);
 
     const bool is_neo = ::Libraries::Kernel::sceKernelIsNeoMode();
     const bool is_devkit = EmulatorSettings.IsDevKit();
@@ -34,6 +33,11 @@ MemoryManager::MemoryManager()
     }
     const s32 extra_dmem = EmulatorSettings.GetExtraDmemInMBytes();
     const s32 extra_fmem = EmulatorSettings.GetExtraFmemInMBytes();
+    
+    // Init flexible memory pool
+    const u64 fmem_start = bigapp_memory + extra_dmem * 1_MB;
+    flex_pool.Init(fmem_start, impl.BackingSize() - fmem_start);
+
     bigapp_memory += extra_dmem * 1_MB + extra_fmem * 1_MB;
     bigapp_max_fmem_size = ORBIS_KERNEL_FLEXIBLE_MEMORY_SIZE + extra_fmem * 1_MB;
 
