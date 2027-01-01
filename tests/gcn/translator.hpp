@@ -9,7 +9,8 @@
 #include "common/types.h"
 
 std::vector<u32> TranslateToSpirv(u64 raw_gcn_inst);
-std::vector<u32> TranslateToSpirv(std::span<const u64> raw_gcn_insts);
+std::vector<u32> TranslateToSpirv(std::span<const u64> raw_gcn_insts,
+                                  bool shared_float_min_max = false);
 std::vector<u32> TranslateFragmentFrontFaceToSpirv(bool front_face_all_bits);
 std::vector<u32> TranslateFragmentPullModelToSpirv(bool use_amd_barycentrics);
 

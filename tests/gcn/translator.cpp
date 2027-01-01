@@ -30,7 +30,7 @@ std::vector<u32> TranslateToSpirv(u64 raw_gcn_inst) {
     return TranslateToSpirv(std::span<const u64>{&raw_gcn_inst, 1});
 }
 
-std::vector<u32> TranslateToSpirv(std::span<const u64> raw_gcn_insts) {
+std::vector<u32> TranslateToSpirv(std::span<const u64> raw_gcn_insts, bool shared_float_min_max) {
     std::array<u32, 2> store{
         0xe0700000,
         0x80000000 // buffer_store_dword v0, v0, s[0:3], 0
@@ -71,11 +71,14 @@ std::vector<u32> TranslateToSpirv(std::span<const u64> raw_gcn_insts) {
     Profile profile{};
     profile.supported_spirv = 0x00010600;
     profile.subgroup_size = 32;
+    profile.max_shared_memory_size = 64;
+    profile.supports_shared_fp32_atomic_min_max = shared_float_min_max;
 
     RuntimeInfo runtime_info{};
     runtime_info.Initialize(HwStage::Compute, SwStage::Compute);
     runtime_info.props.num_user_data = 4;
     runtime_info.hw.cs.workgroup_size = {1, 1, 1};
+    runtime_info.hw.cs.shared_memory_size = 64;
 
     Gcn::Translator translator(program.info, runtime_info, profile);
     translator.EmitPrologue(block);
