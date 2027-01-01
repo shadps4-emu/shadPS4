@@ -681,9 +681,8 @@ void Translator::S_BITCMP(bool compare_mode, u32 bits, const GcnInst& inst) {
         const IR::U32 bittest = [&]() -> IR::U32 {
             if (bits == 64) {
                 const IR::U64 src0 = GetSrc64(inst.src[0]);
-                const IR::U64 bit{
-                    ir.BitwiseAnd(ir.ShiftRightLogical(src0, bitpos), ir.Imm64(u64(1)))};
-                return ir.UConvert(32, bit);
+                const IR::Value shifted{ir.UnpackUint2x32(ir.ShiftRightLogical(src0, bitpos))};
+                return ir.BitwiseAnd(IR::U32{ir.CompositeExtract(shifted, 0U)}, ir.Imm32(1));
             }
             if (bits != 32) {
                 UNREACHABLE();
