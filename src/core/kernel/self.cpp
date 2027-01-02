@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2027 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -626,12 +626,9 @@ static KernelError LoadSelfImage(Image& obj, SelfImageKind kind, bool wire = fal
                 }
             }
 #ifdef ARCH_X86_64
-            if (use_static_patching) {
-                Dwarf::EHHeaderInfo hdr_info;
-                if (Dwarf::DecodeEHHdr(eh_hdr_start, eh_hdr_end, hdr_info)) {
-                    SelfPatches::DecodeFunctionStarts(hdr_info, eh_hdr_end, obj.name,
-                                                      function_starts);
-                }
+            Dwarf::EHHeaderInfo hdr_info;
+            if (Dwarf::DecodeEHHdr(eh_hdr_start, eh_hdr_end, hdr_info)) {
+                SelfPatches::DecodeFunctionStarts(hdr_info, eh_hdr_end, obj.name, function_starts);
             }
 #endif
             break;
