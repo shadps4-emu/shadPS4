@@ -21,7 +21,7 @@ void SetMainImage(std::string_view name, VAddr image_base, u64 image_size) {
     std::string lower_name{name};
     std::ranges::transform(lower_name, lower_name.begin(),
                            [](unsigned char c) { return std::tolower(c); });
-    if (lower_name != "eboot.bin" && !lower_name.ends_with(".elf")) {
+    if (lower_name != "eboot.bin" && lower_name != "eboot2.bin" && !lower_name.ends_with(".elf")) {
         return;
     }
     MemoryPatcher::g_eboot_address = image_base;
