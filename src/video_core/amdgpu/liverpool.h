@@ -211,6 +211,7 @@ private:
     u32 num_mapped_queues{1u}; // GFX is always available
 
     VAddr indirect_args_addr{};
+    VAddr dispatch_indirect_args_addr{};
     u32 num_counter_pairs{};
     u64 pixel_counter{};
     u32 vgt_strmout_buffer_filled_size[4]{};
