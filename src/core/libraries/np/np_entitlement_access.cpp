@@ -18,13 +18,13 @@
 #include "common/endian.h"
 #include "common/io_file.h"
 #include "common/logging/log.h"
-#include "common/path_util.h"
 #include "common/singleton.h"
 #include "core/emulator_settings.h"
 #include "core/file_format/psf.h"
 #include "core/file_format/rif.h"
 #include "core/file_sys/fs.h"
 #include "core/libraries/libs.h"
+#include "core/user_settings.h"
 #include "np_entitlement_access.h"
 #include "np_entitlement_access_error.h"
 
@@ -121,7 +121,7 @@ static void LoadAddcontEntitlements() {
 
     auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
     const auto addons_dir = EmulatorSettings.GetAddonInstallDir();
-    const auto& licenses_dir = Common::FS::GetUserPath(Common::FS::PathType::LicensesDir);
+    const auto license_dirs = UserManagement.GetLicenseDirectories();
     const auto title_id = param_sfo->GetString("TITLE_ID").value_or("");
 
     for (const auto& srv : services) {
@@ -190,70 +190,69 @@ static void LoadAddcontEntitlements() {
             }
         }
 
-        const std::filesystem::path ridx_path =
-            licenses_dir / fmt::format("{}.idx", srv.service_id);
-        const std::filesystem::path rifa_path =
-            licenses_dir / fmt::format("{}.rif", srv.service_id);
-        if (!std::filesystem::exists(ridx_path) || !std::filesystem::exists(rifa_path)) {
-            continue;
-        }
-
-        RIF rif;
-        if (!rif.Open(ridx_path, rifa_path)) {
-            continue;
-        }
-
-        for (const auto& [label, data] : rif.GetAllEntitlements()) {
-            if (label.length() >= ENTITLEMENT_LABEL_SIZE) {
+        for (const auto& licenses_dir : license_dirs) {
+            const std::filesystem::path ridx_path =
+                licenses_dir / fmt::format("{}.idx", srv.service_id);
+            const std::filesystem::path rifa_path =
+                licenses_dir / fmt::format("{}.rif", srv.service_id);
+            if (!std::filesystem::exists(ridx_path) || !std::filesystem::exists(rifa_path)) {
                 continue;
             }
 
-            if (auto* existing = FindEntitlement(srv.service_label, label); existing != nullptr) {
-                if (rif.GetEntitlementKey(label, existing->key)) {
-                    existing->has_key = true;
+            RIF rif;
+            if (!rif.Open(ridx_path, rifa_path)) {
+                continue;
+            }
+
+            for (const auto& [label, data] : rif.GetAllEntitlements()) {
+                if (label.length() >= ENTITLEMENT_LABEL_SIZE) {
+                    continue;
                 }
-                continue;
-            }
 
-            u32 package_type = 0;
-            u32 download_status = 0;
-            if (data.content_type == 0x1a00 || data.content_type == 0x001a) {
-                package_type = PACKAGE_TYPE_APP;
-                download_status = DOWNLOAD_STATUS_NO_IN_QUEUE;
-            } else if (data.content_type == 0x1b00 || data.content_type == 0x001b) {
-                package_type = PACKAGE_TYPE_ADDCONT;
-                download_status = DOWNLOAD_STATUS_NO_IN_QUEUE;
-            } else if (data.content_type == RIF_CONTENT_TYPE_PS4AL || data.content_type == 0x001c) {
-                package_type = PACKAGE_TYPE_LICENSE_ONLY;
-                download_status = DOWNLOAD_STATUS_NO_EXTRA_DATA;
-            } else {
-                continue;
-            }
+                if (auto* existing = FindEntitlement(srv.service_label, label);
+                    existing != nullptr) {
+                    if (rif.GetEntitlementKey(label, existing->key)) {
+                        existing->has_key = true;
+                    }
+                    continue;
+                }
 
-            AddcontEntitlementEntry item{};
-            item.service_label = srv.service_label;
-            item.is_base_app = srv.service_label == 0 && !base_entitlement_label.empty() &&
-                               label == base_entitlement_label;
-            label.copy(item.info.entitlement_label.data, label.length());
-            item.info.package_type = package_type;
-            item.info.download_status = download_status;
-            if (rif.GetEntitlementKey(label, item.key)) {
-                item.has_key = true;
+                u32 package_type = 0;
+                u32 download_status = 0;
+                if (data.content_type == 0x1a00 || data.content_type == 0x001a) {
+                    package_type = PACKAGE_TYPE_APP;
+                    download_status = DOWNLOAD_STATUS_NO_IN_QUEUE;
+                } else if (data.content_type == 0x1b00 || data.content_type == 0x001b) {
+                    package_type = PACKAGE_TYPE_ADDCONT;
+                    download_status = DOWNLOAD_STATUS_NO_IN_QUEUE;
+                } else if (data.content_type == RIF_CONTENT_TYPE_PS4AL ||
+                           data.content_type == 0x001c) {
+                    package_type = PACKAGE_TYPE_LICENSE_ONLY;
+                    download_status = DOWNLOAD_STATUS_NO_EXTRA_DATA;
+                } else {
+                    continue;
+                }
+
+                AddcontEntitlementEntry item{};
+                item.service_label = srv.service_label;
+                item.is_base_app = srv.service_label == 0 && !base_entitlement_label.empty() &&
+                                   label == base_entitlement_label;
+                label.copy(item.info.entitlement_label.data, label.length());
+                item.info.package_type = package_type;
+                item.info.download_status = download_status;
+                if (rif.GetEntitlementKey(label, item.key)) {
+                    item.has_key = true;
+                }
+                addcont_entitlements.push_back(item);
             }
-            addcont_entitlements.push_back(item);
         }
     }
 }
 
-static std::vector<std::string> GetCandidateServiceIds() {
+static std::vector<std::string> GetCandidateServiceIds(const std::filesystem::path& licenses_dir) {
     std::vector<std::string> service_ids;
     auto* param_sfo = Common::Singleton<PSF>::Instance();
     if (!param_sfo) {
-        return service_ids;
-    }
-
-    const auto& licenses_dir = Common::FS::GetUserPath(Common::FS::PathType::LicensesDir);
-    if (!std::filesystem::exists(licenses_dir)) {
         return service_ids;
     }
 
@@ -279,39 +278,36 @@ static std::vector<std::string> GetCandidateServiceIds() {
 }
 
 static u32 QueryLicenseSkuFlag() {
-    const auto& licenses_dir = Common::FS::GetUserPath(Common::FS::PathType::LicensesDir);
-    if (!std::filesystem::exists(licenses_dir)) {
-        return SKU_FLAG_FULL;
-    }
+    for (const auto& licenses_dir : UserManagement.GetLicenseDirectories()) {
+        const auto service_ids = GetCandidateServiceIds(licenses_dir);
+        for (const auto& service_id : service_ids) {
+            std::filesystem::path idx_path = licenses_dir / fmt::format("{}.idx", service_id);
+            std::filesystem::path rif_path = licenses_dir / fmt::format("{}.rif", service_id);
 
-    const auto service_ids = GetCandidateServiceIds();
-    for (const auto& service_id : service_ids) {
-        std::filesystem::path idx_path = licenses_dir / fmt::format("{}.idx", service_id);
-        std::filesystem::path rif_path = licenses_dir / fmt::format("{}.rif", service_id);
-
-        if (std::filesystem::exists(idx_path) && std::filesystem::exists(rif_path)) {
-            RIF rif;
-            if (rif.Open(idx_path, rif_path)) {
-                if (auto sku = rif.GetSkuFlag(); sku.has_value()) {
-                    LOG_INFO(Lib_NpCommon, "Found SKU flag 0x{:x} from license container {}", *sku,
-                             service_id);
-                    return *sku;
+            if (std::filesystem::exists(idx_path) && std::filesystem::exists(rif_path)) {
+                RIF rif;
+                if (rif.Open(idx_path, rif_path)) {
+                    if (auto sku = rif.GetSkuFlag(); sku.has_value()) {
+                        LOG_INFO(Lib_NpCommon, "Found SKU flag 0x{:x} from license container {}",
+                                 *sku, service_id);
+                        return *sku;
+                    }
                 }
             }
-        }
 
-        if (std::filesystem::exists(rif_path)) {
-            Common::FS::IOFile f(rif_path, Common::FS::FileAccessMode::Read);
-            if (f.IsOpen() && f.GetSize() >= sizeof(RIFData)) {
-                RIFData r{};
-                if (f.Read(r) > 0 && r.magic == RIF_MAGIC) {
-                    u16 val_le = static_cast<u16>(r.sku_flag);
-                    u16 val_be = std::byteswap(val_le);
-                    u32 flag = (val_be != 0 && val_be < 0x100) ? val_be : val_le;
-                    if (flag != 0) {
-                        LOG_INFO(Lib_NpCommon, "Found SKU flag 0x{:x} from single RIF {}", flag,
-                                 service_id);
-                        return flag;
+            if (std::filesystem::exists(rif_path)) {
+                Common::FS::IOFile f(rif_path, Common::FS::FileAccessMode::Read);
+                if (f.IsOpen() && f.GetSize() >= sizeof(RIFData)) {
+                    RIFData r{};
+                    if (f.Read(r) > 0 && r.magic == RIF_MAGIC) {
+                        u16 val_le = static_cast<u16>(r.sku_flag);
+                        u16 val_be = std::byteswap(val_le);
+                        u32 flag = (val_be != 0 && val_be < 0x100) ? val_be : val_le;
+                        if (flag != 0) {
+                            LOG_INFO(Lib_NpCommon, "Found SKU flag 0x{:x} from single RIF {}", flag,
+                                     service_id);
+                            return flag;
+                        }
                     }
                 }
             }
