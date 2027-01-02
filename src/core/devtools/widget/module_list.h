@@ -41,7 +41,7 @@ public:
     }
 
     static void AddModule(const std::string& name, std::string_view path) {
-        if (name == "eboot.bin") {
+        if (name == "eboot.bin" || name == "eboot2.bin") {
             return;
         }
         std::scoped_lock lock(modules_mutex);

@@ -204,11 +204,27 @@ std::optional<fs::path> FindGameByID(const fs::path& dir, const std::string& gam
     const auto boot_path_for = [](const fs::path& root) -> std::optional<fs::path> {
         std::error_code ec;
         if (fs::is_directory(root, ec) && !ec) {
-            if (!fs::exists(root / "sce_sys" / "param.sfo")) {
+            if (!fs::exists(root / "sce_sys" / "param.sfo", ec)) {
                 return std::nullopt;
             }
-            if (auto eboot_path = root / "eboot.bin"; fs::exists(eboot_path)) {
+            if (auto eboot_path = root / "eboot.bin"; fs::exists(eboot_path, ec)) {
                 return eboot_path;
+            }
+            for (const std::string_view suffix : {"-UPDATE", "-patch"}) {
+                fs::path overlay = root;
+                overlay += suffix;
+                if (auto eboot2_path = overlay / "eboot2.bin"; fs::exists(eboot2_path, ec)) {
+                    return eboot2_path;
+                }
+                fs::path overlay_zar = overlay;
+                overlay_zar += ".zar";
+                if (Core::FileSys::IsZArchiveFile(overlay_zar) &&
+                    Core::FileSys::ReadGameFile(overlay_zar, "sce_sys/param.sfo").has_value()) {
+                    return root;
+                }
+            }
+            if (auto eboot2_path = root / "eboot2.bin"; fs::exists(eboot2_path, ec)) {
+                return eboot2_path;
             }
             return std::nullopt;
         }
