@@ -7,6 +7,12 @@
 
 namespace Shader::Gcn {
 
+/// GDS addresses are relative to the GDS base in M0[31:16].
+static IR::U32 GdsAddress(IR::IREmitter& ir, const IR::U32& address) {
+    const IR::U32 base = ir.BitFieldExtract(ir.GetM0(), ir.Imm32(16), ir.Imm32(16));
+    return ir.IAdd(base, address);
+}
+
 void Translator::EmitDataShare(const GcnInst& inst) {
     switch (inst.opcode) {
         // DS
@@ -128,7 +134,8 @@ void Translator::V_WRITELANE_B32(const GcnInst& inst) {
 template <typename T>
 void Translator::DS_OP(const GcnInst& inst, AtomicOp op, bool rtn) {
     const bool is_gds = inst.control.ds.gds;
-    const IR::U32 addr{GetSrc(inst.src[0])};
+    const IR::U32 vaddr{GetSrc(inst.src[0])};
+    const IR::U32 addr = is_gds ? GdsAddress(ir, vaddr) : vaddr;
     const T data = [&] {
         if (op == AtomicOp::Inc || op == AtomicOp::Dec) {
             return T{};
@@ -181,7 +188,8 @@ void Translator::DS_OP(const GcnInst& inst, AtomicOp op, bool rtn) {
 
 void Translator::DS_OP_F32(const GcnInst& inst, AtomicOp op) {
     const bool is_gds = inst.control.ds.gds;
-    const IR::U32 addr{GetSrc(inst.src[0])};
+    const IR::U32 vaddr{GetSrc(inst.src[0])};
+    const IR::U32 addr = is_gds ? GdsAddress(ir, vaddr) : vaddr;
     const IR::F32 data{GetSrc<IR::F32>(inst.src[1])};
 
     const IR::U32 offset =
@@ -202,7 +210,8 @@ void Translator::DS_OP_F32(const GcnInst& inst, AtomicOp op) {
 
 void Translator::DS_CMPST(int bit_size, bool rtn, const GcnInst& inst) {
     const bool is_gds = inst.control.ds.gds;
-    const IR::U32 addr{GetSrc(inst.src[0])};
+    const IR::U32 vaddr{GetSrc(inst.src[0])};
+    const IR::U32 addr = is_gds ? GdsAddress(ir, vaddr) : vaddr;
     const IR::U32 offset =
         ir.Imm32((u32(inst.control.ds.offset1) << 8u) + u32(inst.control.ds.offset0));
     const IR::U32 addr_offset = ir.IAdd(addr, offset);
@@ -228,7 +237,8 @@ void Translator::DS_CMPST(int bit_size, bool rtn, const GcnInst& inst) {
 void Translator::DS_WRITE(int bit_size, bool is_signed, bool is_pair, bool stride64,
                           const GcnInst& inst) {
     const bool is_gds = inst.control.ds.gds;
-    const IR::U32 addr{ir.GetVectorReg(IR::VectorReg(inst.src[0].code))};
+    const IR::U32 vaddr{ir.GetVectorReg(IR::VectorReg(inst.src[0].code))};
+    const IR::U32 addr = is_gds ? GdsAddress(ir, vaddr) : vaddr;
     const IR::VectorReg data0{inst.src[1].code};
     const IR::VectorReg data1{inst.src[2].code};
     const u32 offset = (inst.control.ds.offset1 << 8u) + inst.control.ds.offset0;
@@ -279,7 +289,8 @@ void Translator::DS_WRITE(int bit_size, bool is_signed, bool is_pair, bool strid
 void Translator::DS_READ(int bit_size, bool is_signed, bool is_pair, bool stride64,
                          const GcnInst& inst) {
     const bool is_gds = inst.control.ds.gds;
-    const IR::U32 addr{ir.GetVectorReg(IR::VectorReg(inst.src[0].code))};
+    const IR::U32 vaddr{ir.GetVectorReg(IR::VectorReg(inst.src[0].code))};
+    const IR::U32 addr = is_gds ? GdsAddress(ir, vaddr) : vaddr;
     IR::VectorReg dst_reg{inst.dst[0].code};
     const u32 offset = (inst.control.ds.offset1 << 8u) + inst.control.ds.offset0;
     if (info.hw_stage == HwStage::Fragment) {
@@ -363,16 +374,14 @@ void Translator::DS_SWIZZLE_B32(const GcnInst& inst) {
 
 void Translator::DS_APPEND(const GcnInst& inst) {
     const u32 inst_offset = (u32(inst.control.ds.offset1) << 8u) + inst.control.ds.offset0;
-    const IR::U32 base = ir.BitFieldExtract(ir.GetM0(), ir.Imm32(16), ir.Imm32(16));
-    const IR::U32 gds_offset = ir.IAdd(base, ir.Imm32(inst_offset));
+    const IR::U32 gds_offset = GdsAddress(ir, ir.Imm32(inst_offset));
     const IR::U32 prev = ir.DataAppend(ir.ShiftRightLogical(gds_offset, ir.Imm32(2u)));
     SetDst(inst.dst[0], prev);
 }
 
 void Translator::DS_CONSUME(const GcnInst& inst) {
     const u32 inst_offset = (u32(inst.control.ds.offset1) << 8u) + inst.control.ds.offset0;
-    const IR::U32 base = ir.BitFieldExtract(ir.GetM0(), ir.Imm32(16), ir.Imm32(16));
-    const IR::U32 gds_offset = ir.IAdd(base, ir.Imm32(inst_offset));
+    const IR::U32 gds_offset = GdsAddress(ir, ir.Imm32(inst_offset));
     const IR::U32 prev = ir.DataConsume(ir.ShiftRightLogical(gds_offset, ir.Imm32(2u)));
     SetDst(inst.dst[0], prev);
 }
