@@ -692,8 +692,9 @@ void PatchImageSampleArgs(IR::Inst& inst, Info& info, const ImageResource& image
         // The offsets are six-bit signed integers: X=[5:0], Y=[13:8], and Z=[21:16].
         IR::Value arg = get_addr_reg(addr_reg++);
         if (const IR::Inst* offset_inst = arg.TryInst()) {
-            ASSERT(offset_inst->GetOpcode() == IR::Opcode::BitCastF32U32);
-            arg = offset_inst->Arg(0);
+            arg = offset_inst->GetOpcode() == IR::Opcode::BitCastF32U32
+                      ? offset_inst->Arg(0)
+                      : IR::Value{ir.BitCast<IR::U32>(IR::F32{arg})};
         }
 
         const auto read = [&](u32 off) -> IR::U32 {
