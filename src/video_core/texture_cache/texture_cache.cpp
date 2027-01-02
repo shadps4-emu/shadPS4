@@ -749,12 +749,16 @@ void TextureCache::RegisterMeta(VAddr address, MetaDataInfo info) {
     }
 
     auto& registered = it->second;
-    if (registered.type != info.type || registered.owner_uid != info.owner_uid) {
+    if (registered.type != info.type) {
         registered = info;
         return;
     }
 
-    // Preserve the current clear state when the same render target is rebound.
+    // Preserve the current clear state when the surface is rebound, by another image too.
+    if (registered.owner_uid != info.owner_uid) {
+        registered.owner_uid = info.owner_uid;
+        registered.clear_mask |= info.clear_mask;
+    }
     registered.owner_id = info.owner_id;
     registered.num_samples = info.num_samples;
 }
