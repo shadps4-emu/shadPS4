@@ -349,7 +349,9 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         Debugger::WaitForDebuggerAttach();
     }
 
+    bool use_default_executable = false;
     if (std::filesystem::is_directory(file)) {
+        use_default_executable = true;
         file /= "eboot.bin";
     }
 
@@ -377,6 +379,7 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
             found = false;
         }
         if (found && archive_inner.empty()) {
+            use_default_executable = true;
             archive_inner = "eboot.bin";
         }
     }
@@ -478,6 +481,12 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         app_version = param_sfo->GetString("APP_VER").value_or("Unknown version");
         if (const auto raw_attributes = param_sfo->GetInteger("ATTRIBUTE")) {
             psf_attributes.raw = *raw_attributes;
+        }
+        if (use_default_executable) {
+            if (const auto category = param_sfo->GetString("CATEGORY");
+                category.has_value() && (*category == "gdk" || *category == "gpk")) {
+                eboot_name = "eboot2.bin";
+            }
         }
 
         // Extract sdk version from pubtool info.
