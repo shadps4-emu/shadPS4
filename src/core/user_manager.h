@@ -2,11 +2,45 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
+#include <cstdio>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 #include <nlohmann/json.hpp>
 #include "common/types.h"
+
+constexpr s32 USER_ID_MIN = 0x10000000;
+constexpr s32 USER_ID_MAX = 0x1fffffff;
+
+[[nodiscard]] inline std::string FormatUidHex(u32 user_id) {
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%08x", user_id);
+    return std::string(buf);
+}
+
+[[nodiscard]] inline bool IsValidUserId(s32 user_id) {
+    return user_id >= USER_ID_MIN && user_id <= USER_ID_MAX;
+}
+
+[[nodiscard]] inline s32 MapLegacyUserId(s32 user_id) {
+    if (IsValidUserId(user_id)) {
+        return user_id;
+    }
+    if (user_id >= 1000) {
+        const s32 mapped = USER_ID_MIN + (user_id - 1000);
+        if (IsValidUserId(mapped)) {
+            return mapped;
+        }
+    }
+    if (user_id >= 0) {
+        const s32 mapped = USER_ID_MIN + user_id;
+        if (IsValidUserId(mapped)) {
+            return mapped;
+        }
+    }
+    return USER_ID_MIN;
+}
 
 struct User {
     s32 user_id = -1;
@@ -53,10 +87,14 @@ public:
     User* GetUserByPlayerIndex(s32 index);
     const std::vector<User>& GetAllUsers() const;
     Users CreateDefaultUsers();
+    void EnsureUserDirectories() const;
+    bool RunLegacyMigrationIfNeeded();
     bool SetDefaultUser(u32 user_id);
     User GetDefaultUser();
     void SetControllerPort(u32 user_id, int port);
     std::vector<User> GetValidUsers() const;
+    std::vector<std::filesystem::path> GetLicenseDirectories(
+        std::optional<s32> user_id = std::nullopt) const;
     LoggedInUsers GetLoggedInUsers() const;
     void LoginUser(User* u, s32 player_index);
     void LogoutUser(User* u);

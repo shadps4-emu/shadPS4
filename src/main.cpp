@@ -170,6 +170,7 @@ int main(int argc, char* argv[]) {
     UserSettings.Load();
 
     if (bigPicture) {
+        UserManagement.RunLegacyMigrationIfNeeded();
         BigPictureMode::Launch(argv[0], sameProcess);
         return 0;
     }
@@ -188,6 +189,8 @@ int main(int argc, char* argv[]) {
         LOG_INFO(Config, "Addon folder successfully saved.");
         return 0;
     }
+
+    UserManagement.RunLegacyMigrationIfNeeded();
 
     if (!gamePath.has_value()) {
         if (!gameArgs.empty()) {
