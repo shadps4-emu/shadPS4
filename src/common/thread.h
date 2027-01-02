@@ -47,6 +47,8 @@ public:
     }
 };
 
+s32 GetCurrentCpu();
+
 std::string GetCurrentThreadName();
 
 } // namespace Common
