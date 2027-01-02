@@ -498,6 +498,16 @@ s32 PS4_SYSV_ABI posix_sysctlbyname(const char* name, void* oldp, size_t* oldlen
         return CopyOutSysctl(oldp, oldlenp, &neomode, sizeof(neomode));
     }
 
+    if (name_view == "kern.cpumode") {
+        const s32 cpumode = Libraries::Kernel::sceKernelGetCpumode();
+        return CopyOutSysctl(oldp, oldlenp, &cpumode, sizeof(cpumode));
+    }
+
+    if (name_view == "kern.sched.cpusetsize") {
+        static constexpr s32 cpusetsize = sizeof(u64);
+        return CopyOutSysctl(oldp, oldlenp, &cpusetsize, sizeof(cpusetsize));
+    }
+
     if (name_view == "kern.neomode_switch") {
         if (newp != nullptr) {
             Libraries::Kernel::sceKernelSwitchToNeoMode(0);
