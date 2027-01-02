@@ -39,6 +39,15 @@
 #define ORBIS_HTTP_WITH_HTTPLIB 1
 #endif
 
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+#include <openssl/err.h>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/ssl.h>
+#include <openssl/x509.h>
+#include <openssl/x509v3.h>
+#endif
+
 namespace Libraries::Http {
 
 struct LibkernelImports {
@@ -63,14 +72,25 @@ struct HttpSettings {
     u64 recv_block_size = 0;     // Hint to streaming receiver; 0 = default
     u64 response_header_max = 0; // Max response-header bytes accepted; 0 = default
     bool auto_redirect = true;
-    bool inflate_gzip = true;                     // Auto-decompress response body if gzipped
-    bool accept_encoding_gzip = false;            // Send "Accept-Encoding: gzip" request header.
-    bool cache_redirected_connection = true;      // sceHttpCacheRedirectedConnectionEnabled.
+    bool inflate_gzip = true;                // Auto-decompress response body if gzipped
+    bool accept_encoding_gzip = false;       // Send "Accept-Encoding: gzip" request header.
+    bool cache_redirected_connection = true; // sceHttpCacheRedirectedConnectionEnabled.
+    bool auth_enabled = true;
     u32 ssl_flags = ORBIS_HTTPS_FLAG_SDK_DEFAULT; // SSL flag mask. Bitmask of OrbisHttpsFlags.
+    int min_ssl_version = 0;
+    int ssl_version = 0;
+    OrbisHttpsCallback ssl_cb = nullptr;
+    void* ssl_user_arg = nullptr;
+    OrbisHttpRedirectCallback redirect_cb = nullptr;
+    void* redirect_user_arg = nullptr;
+    OrbisHttpAuthInfoCallback auth_info_cb = nullptr;
+    void* auth_info_user_arg = nullptr;
     bool nonblock = false; // false = blocking (default), true = nonblock (EAGAIN)
     // (0 = no proxy, 1 = manual host:port, 2 = automatic/PAC).
     std::string proxy_host;
     u16 proxy_port = 0;
+    std::string proxy_username;
+    std::string proxy_password;
     int proxy_http_conf = 0;
     int proxy_wlan_conf = 0;
 };
@@ -124,6 +144,14 @@ struct HttpResponse {
     std::vector<u8> body;
     u64 read_cursor = 0;
     std::string all_headers_blob; // Pre-formatted "Name: Value\r\n..." string.
+    std::string all_trailers_blob;
+    std::vector<std::pair<std::string, std::string>> received_set_cookies;
+    bool was_gzip_encoded = false;
+
+    void PopulateFromRaw(s32 status, std::string_view proto, std::string_view reason,
+                         const std::vector<u8>& raw_body,
+                         const std::vector<std::pair<std::string, std::string>>& headers,
+                         std::string_view hop_url, std::string trailers, bool inflate_gzip);
 };
 
 struct HttpRequest {
@@ -135,6 +163,8 @@ struct HttpRequest {
     HttpRequestState state = HttpRequestState::Created;
     bool deleted = false;
     s32 last_errno = 0; // populated by SendRequest, read by GetLastErrno
+    int ssl_error = 0;
+    u32 ssl_error_detail = 0;
     HttpSettings settings;
     HttpResponse res;
     std::condition_variable cv; // waiters in blocking getters block on this
@@ -144,6 +174,18 @@ struct HttpRequest {
     std::vector<std::pair<std::string, std::string>> headers;
 };
 
+struct HttpContextInfo {
+    int libssl_ctx_id = 0;
+    u64 pool_size = 0;
+    u64 current_inuse_size = 0;
+    u64 max_inuse_size = 0;
+    std::vector<std::vector<u8>> ca_certs_der;
+    std::vector<u8> client_cert_der;
+    std::vector<u8> client_key_der;
+};
+
+struct SendRequestPlan;
+
 struct HttpState {
     std::mutex m_mutex;
     bool inited = false;
@@ -151,6 +193,7 @@ struct HttpState {
     int next_obj_id = 0;
     bool default_accept_encoding_gzip = false;
     std::unordered_set<int> active_contexts;
+    std::unordered_map<int, HttpContextInfo> context_info;
     // Contexts where sceHttpsLoadCert was called. We can't actually parse the
     // PS4 cert blobs, but we use this as a signal that
     // the game expects custom CA validation. Connections under these contexts
@@ -163,6 +206,81 @@ struct HttpState {
     // 301-redirect cache
     std::unordered_map<int, std::unordered_map<std::string, ResolvedRedirect>> redirect_cache_301;
     std::atomic<bool> shutting_down{false};
+
+    void UpdatePoolStatsLocked(int ctx_id) {
+        auto ctx_it = context_info.find(ctx_id);
+        if (ctx_it == context_info.end()) {
+            return;
+        }
+        u64 used = 0;
+        for (const auto& [tid, tmpl] : templates) {
+            if (tmpl.ctx_id == ctx_id) {
+                used += sizeof(HttpTemplate) + tmpl.user_agent.size();
+            }
+        }
+        for (const auto& [cid, conn] : connections) {
+            auto tit = templates.find(conn.tmpl_id);
+            if (tit != templates.end() && tit->second.ctx_id == ctx_id) {
+                used += sizeof(HttpConnection) + conn.url.size();
+            }
+        }
+        for (const auto& [rid, req] : requests) {
+            auto cit = connections.find(req->conn_id);
+            if (cit != connections.end()) {
+                auto tit = templates.find(cit->second.tmpl_id);
+                if (tit != templates.end() && tit->second.ctx_id == ctx_id) {
+                    used += sizeof(HttpRequest) + req->url.size() + req->res.body.size() +
+                            req->res.all_headers_blob.size() + req->res.all_trailers_blob.size();
+                }
+            }
+        }
+        ctx_it->second.current_inuse_size = used;
+        ctx_it->second.max_inuse_size = std::max(ctx_it->second.max_inuse_size, used);
+    }
+
+    int ResolveContextIdLocked(int id) const {
+        if (auto it = templates.find(id); it != templates.end()) {
+            return it->second.ctx_id;
+        }
+        if (auto it = connections.find(id); it != connections.end()) {
+            if (auto tit = templates.find(it->second.tmpl_id); tit != templates.end()) {
+                return tit->second.ctx_id;
+            }
+        }
+        if (auto it = requests.find(id); it != requests.end()) {
+            if (auto cit = connections.find(it->second->conn_id); cit != connections.end()) {
+                if (auto tit = templates.find(cit->second.tmpl_id); tit != templates.end()) {
+                    return tit->second.ctx_id;
+                }
+            }
+        }
+        return 0;
+    }
+
+    bool Lookup301RedirectLocked(int ctx_id, const std::string& scheme, const std::string& host,
+                                 u16 port, const std::string& path, ResolvedRedirect& out) const {
+        auto ctx_it = redirect_cache_301.find(ctx_id);
+        if (ctx_it == redirect_cache_301.end()) {
+            return false;
+        }
+        const std::string key = scheme + "://" + host + ":" + std::to_string(port) + path;
+        auto it = ctx_it->second.find(key);
+        if (it == ctx_it->second.end()) {
+            return false;
+        }
+        out = it->second;
+        return true;
+    }
+
+    void Cache301RedirectLocked(int ctx_id, const std::string& from_scheme,
+                                const std::string& from_host, u16 from_port,
+                                const std::string& from_path, ResolvedRedirect target) {
+        const std::string key =
+            from_scheme + "://" + from_host + ":" + std::to_string(from_port) + from_path;
+        redirect_cache_301[ctx_id][key] = std::move(target);
+    }
+
+    bool BuildSendPlanLocked(int reqId, SendRequestPlan& plan, int& out_tmpl_id) const;
 };
 
 static HttpState g_state;
@@ -403,14 +521,34 @@ bool ApplyHostOverride(std::string& scheme, std::string& host, u16& port, bool& 
     //   "host"                - matches host on any scheme/port
     //   "*"                   - catch-all fallback
     const std::string full_key = scheme + "://" + host + ":" + std::to_string(port);
+    const std::string scheme_host_key = scheme + "://" + host;
     const std::string host_port_key = host + ":" + std::to_string(port);
 
     auto it = state.entries.find(full_key);
+    if (it == state.entries.end()) {
+        it = state.entries.find(scheme_host_key);
+    }
     if (it == state.entries.end()) {
         it = state.entries.find(host_port_key);
     }
     if (it == state.entries.end()) {
         it = state.entries.find(host);
+    }
+    if (it == state.entries.end()) {
+        std::string lower_host = host;
+        std::transform(lower_host.begin(), lower_host.end(), lower_host.begin(), [](char c) {
+            return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        });
+        it = state.entries.find(scheme + "://" + lower_host + ":" + std::to_string(port));
+        if (it == state.entries.end()) {
+            it = state.entries.find(scheme + "://" + lower_host);
+        }
+        if (it == state.entries.end()) {
+            it = state.entries.find(lower_host + ":" + std::to_string(port));
+        }
+        if (it == state.entries.end()) {
+            it = state.entries.find(lower_host);
+        }
     }
     if (it == state.entries.end()) {
         it = state.entries.find("*");
@@ -458,10 +596,14 @@ struct SendRequestPlan {
     std::vector<u8> body;
     std::vector<std::pair<std::string, std::string>> headers; // Merged tmpl + conn + req
     HttpSettings settings;
-    // True if the request's owning ctx had sceHttpsLoadCert called. In that
-    // case we bypass TLS verification because we can't load the game's CAs.
+    // True if the request's owning ctx had unparseable placeholder certs (e.g. "dummy" stub).
     bool ctx_has_loaded_certs = false;
+    std::vector<std::vector<u8>> ca_certs_der;
+    std::vector<u8> client_cert_der;
+    std::vector<u8> client_key_der;
     int ctx_id = 0;
+    int req_id = 0;
+    int libssl_ctx_id = 0;
 };
 
 // Extract the path-and-query portion from a full URL
@@ -664,12 +806,6 @@ static s32 TranslateHttplibError(httplib::Error err) {
 
 constexpr int MaxRedirects = 5;
 
-// Key for HttpState::redirect_cache_301, identifying a requested URL (not a redirect target).
-static std::string Make301CacheKey(const std::string& scheme, const std::string& host, u16 port,
-                                   const std::string& path) {
-    return scheme + "://" + host + ":" + std::to_string(port) + path;
-}
-
 bool IsFollowableRedirect(int status, s32 method) {
     const bool status_in_set = (status >= 300 && status <= 303) || (status == 307);
     if (!status_in_set) {
@@ -792,8 +928,10 @@ static std::optional<std::vector<u8>> InflateGzipBody(const std::string& compres
 }
 
 static s32 RunRealHttpRequest(const SendRequestPlan& plan_in, HttpResponse& out_res,
-                              u32& out_event_bits) {
+                              u32& out_event_bits, int& out_ssl_error, u32& out_ssl_error_detail) {
     out_event_bits = 0;
+    out_ssl_error = 0;
+    out_ssl_error_detail = 0;
 #ifndef ORBIS_HTTP_WITH_HTTPLIB
     // Test or no-httplib build: behave like a transport failure.
     SynthesizeTransportFailureResponse(out_res);
@@ -821,28 +959,22 @@ static s32 RunRealHttpRequest(const SendRequestPlan& plan_in, HttpResponse& out_
         // Replay a cached 301 target.
         if (depth < MaxRedirects && plan.settings.auto_redirect &&
             plan.settings.cache_redirected_connection) {
-            std::optional<ResolvedRedirect> cached;
+            ResolvedRedirect cached;
+            bool has_cached = false;
             {
                 std::lock_guard<std::mutex> lock(g_state.m_mutex);
-                if (auto ctx_it = g_state.redirect_cache_301.find(plan.ctx_id);
-                    ctx_it != g_state.redirect_cache_301.end()) {
-                    const std::string key =
-                        Make301CacheKey(plan.scheme, plan.host, plan.port, plan.path);
-                    if (auto it = ctx_it->second.find(key); it != ctx_it->second.end()) {
-                        cached = it->second;
-                    }
-                }
+                has_cached = g_state.Lookup301RedirectLocked(plan.ctx_id, plan.scheme, plan.host,
+                                                             plan.port, plan.path, cached);
             }
-            if (cached) {
-                const bool host_changed =
-                    (cached->host != plan.host) || (cached->port != plan.port);
+            if (has_cached) {
+                const bool host_changed = (cached.host != plan.host) || (cached.port != plan.port);
                 LOG_INFO(Lib_Http, "redirect: depth={} cached 301 {}://{}:{}{} -> {}://{}:{}{}",
-                         depth, plan.scheme, plan.host, plan.port, plan.path, cached->scheme,
-                         cached->host, cached->port, cached->path);
-                plan.scheme = std::move(cached->scheme);
-                plan.host = std::move(cached->host);
-                plan.port = cached->port;
-                plan.path = std::move(cached->path);
+                         depth, plan.scheme, plan.host, plan.port, plan.path, cached.scheme,
+                         cached.host, cached.port, cached.path);
+                plan.scheme = std::move(cached.scheme);
+                plan.host = std::move(cached.host);
+                plan.port = cached.port;
+                plan.path = std::move(cached.path);
                 if (host_changed) {
                     std::string host_value = plan.host;
                     const bool default_port = (plan.scheme == "https" && plan.port == 443) ||
@@ -875,6 +1007,13 @@ static s32 RunRealHttpRequest(const SendRequestPlan& plan_in, HttpResponse& out_
         cli.set_connection_timeout(pick_timeout_seconds(plan.settings.connect_timeout_us, 30));
         cli.set_read_timeout(pick_timeout_seconds(plan.settings.recv_timeout_us, 120));
         cli.set_write_timeout(pick_timeout_seconds(plan.settings.send_timeout_us, 120));
+        if (!plan.settings.proxy_host.empty() && plan.settings.proxy_port > 0) {
+            cli.set_proxy(plan.settings.proxy_host, plan.settings.proxy_port);
+            if (!plan.settings.proxy_username.empty() || !plan.settings.proxy_password.empty()) {
+                cli.set_proxy_basic_auth(plan.settings.proxy_username,
+                                         plan.settings.proxy_password);
+            }
+        }
 
         // We always handle redirects manually per PS4 rules
         cli.set_follow_location(false);
@@ -890,6 +1029,15 @@ static s32 RunRealHttpRequest(const SendRequestPlan& plan_in, HttpResponse& out_
 
 #ifdef CPPHTTPLIB_OPENSSL_SUPPORT
         if (plan.scheme == "https") {
+            if (auto* ssl_ctx = static_cast<SSL_CTX*>(cli.tls_context())) {
+                HttpTlsConfig tls_cfg;
+                tls_cfg.min_ssl_version = plan.settings.min_ssl_version;
+                tls_cfg.ssl_version = plan.settings.ssl_version;
+                tls_cfg.ca_certs_der = plan.ca_certs_der;
+                tls_cfg.client_cert_der = plan.client_cert_der;
+                tls_cfg.client_key_der = plan.client_key_der;
+                ConfigureLibreSslContext(ssl_ctx, tls_cfg);
+            }
             const bool config_disabled_verify = EmulatorSettings.IsForcedHttpsDisabled();
             const bool game_disabled_verify =
                 (plan.settings.ssl_flags & ORBIS_HTTPS_FLAG_SERVER_VERIFY) == 0;
@@ -897,11 +1045,43 @@ static s32 RunRealHttpRequest(const SendRequestPlan& plan_in, HttpResponse& out_
             if (verify_server && plan.ctx_has_loaded_certs) {
                 verify_server = false;
                 LOG_INFO(Lib_Http,
-                         "{}://{}: ctx loaded custom CAs (libSceSsl integration absent) -> "
-                         "bypassing cert verification",
+                         "{}://{}: ctx has unparsed cert stubs -> bypassing cert verification",
                          plan.scheme, plan.host);
             }
             cli.enable_server_certificate_verification(verify_server);
+            if (plan.settings.ssl_cb) {
+                cli.set_session_verifier([&plan, verify_server, &out_ssl_error,
+                                          &out_ssl_error_detail](httplib::tls::session_t session) {
+                    auto* ssl = static_cast<SSL*>(session);
+                    const long x509_err = ssl ? SSL_get_verify_result(ssl) : X509_V_OK;
+                    u32 verify_mask = verify_server ? LibreSslVerifyErrorMask(x509_err) : 0;
+                    std::vector<void*> cert_ptrs;
+                    if (ssl) {
+                        if (STACK_OF(X509)* chain = SSL_get_peer_cert_chain(ssl)) {
+                            for (int i = 0; i < sk_X509_num(chain); ++i) {
+                                cert_ptrs.push_back(sk_X509_value(chain, i));
+                            }
+                        }
+                    }
+                    if (verify_mask != 0) {
+                        out_ssl_error = ORBIS_HTTPS_ERROR_CERT;
+                        out_ssl_error_detail = verify_mask;
+                    }
+                    const int cb_res = plan.settings.ssl_cb(
+                        plan.libssl_ctx_id, verify_mask,
+                        cert_ptrs.empty() ? nullptr : cert_ptrs.data(),
+                        static_cast<int>(cert_ptrs.size()), plan.settings.ssl_user_arg);
+                    if (cb_res < 0) {
+                        if (out_ssl_error == 0) {
+                            out_ssl_error = ORBIS_HTTPS_ERROR_CERT;
+                            out_ssl_error_detail =
+                                verify_mask != 0 ? verify_mask : ORBIS_HTTPS_ERROR_SSL_INTERNAL;
+                        }
+                        return httplib::SSLVerifierResponse::CertificateRejected;
+                    }
+                    return httplib::SSLVerifierResponse::CertificateAccepted;
+                });
+            }
             if (config_disabled_verify) {
                 LOG_INFO(Lib_Http, "{}://{}: server cert verification disabled by configuration",
                          plan.scheme, plan.host);
@@ -924,7 +1104,7 @@ static s32 RunRealHttpRequest(const SendRequestPlan& plan_in, HttpResponse& out_
             plan.body.empty() ? "" : reinterpret_cast<const char*>(plan.body.data());
         const size_t body_size = plan.body.size();
 
-        auto result = [&]() {
+        auto dispatch_once = [&]() {
             switch (plan.method) {
             case ORBIS_HTTP_METHOD_GET:
                 return cli.Get(plan.path, headers);
@@ -952,7 +1132,55 @@ static s32 RunRealHttpRequest(const SendRequestPlan& plan_in, HttpResponse& out_
                 LOG_ERROR(Lib_Http, "Unsupported method {}; using GET", plan.method);
                 return cli.Get(plan.path, headers);
             }
-        }();
+        };
+
+        auto result = dispatch_once();
+
+        if (result && (result->status == 401 || result->status == 407) &&
+            plan.settings.auth_enabled && plan.settings.auth_info_cb) {
+            const bool is_proxy_auth = (result->status == 407);
+            const char* challenge_hdr = is_proxy_auth ? "Proxy-Authenticate" : "WWW-Authenticate";
+            std::string challenge;
+            for (const auto& [k, v] : result->headers) {
+                if (HeaderNameMatches(k, challenge_hdr)) {
+                    challenge = v;
+                    break;
+                }
+            }
+            const bool is_digest =
+                challenge.size() >= 6 && HeaderNameMatches(challenge.substr(0, 6), "Digest");
+            std::string realm;
+            if (const auto rpos = challenge.find("realm=\""); rpos != std::string::npos) {
+                const auto rend = challenge.find('"', rpos + 7);
+                if (rend != std::string::npos) {
+                    realm = challenge.substr(rpos + 7, rend - (rpos + 7));
+                }
+            }
+            std::array<char, 256> user_buf{};
+            std::array<char, 256> pass_buf{};
+            u8* entity_body = nullptr;
+            u64 entity_size = 0;
+            int is_save = 0;
+            const int cb_res = plan.settings.auth_info_cb(
+                plan.req_id, is_digest ? 1 : 0, realm.c_str(), user_buf.data(), pass_buf.data(), 0,
+                &entity_body, &entity_size, &is_save, plan.settings.auth_info_user_arg);
+            if (cb_res >= 0) {
+                if (is_proxy_auth) {
+                    if (is_digest) {
+                        cli.set_proxy_digest_auth(user_buf.data(), pass_buf.data());
+                    } else {
+                        cli.set_proxy_basic_auth(user_buf.data(), pass_buf.data());
+                    }
+                } else {
+                    if (is_digest) {
+                        cli.set_digest_auth(user_buf.data(), pass_buf.data());
+                    } else {
+                        cli.set_basic_auth(user_buf.data(), pass_buf.data());
+                    }
+                }
+                result = dispatch_once();
+            }
+        }
 
         if (!result) {
             const int err_val = static_cast<int>(result.error());
@@ -963,47 +1191,28 @@ static s32 RunRealHttpRequest(const SendRequestPlan& plan_in, HttpResponse& out_
             return TranslateHttplibError(result.error());
         }
 
-        // Populate response (overwrites any prior-iteration 3xx).
-        out_res.status_code = result->status;
-        out_res.content_length_result = 0;
-        out_res.read_cursor = 0;
-
-        // Inflate only when the response is actually GZIP-encoded and the flag is enabled
-        std::string content_encoding;
+        const std::string hop_url = base_url + plan.path;
+        std::vector<std::pair<std::string, std::string>> resp_headers;
+        resp_headers.reserve(result->headers.size());
         for (const auto& [k, v] : result->headers) {
-            if (HeaderNameMatches(k, "Content-Encoding")) {
-                content_encoding = v;
-                break;
+            resp_headers.emplace_back(k, v);
+        }
+        std::string trailers_blob;
+        if (!result->trailers.empty()) {
+            for (const auto& [k, v] : result->trailers) {
+                trailers_blob += k + ": " + v + "\r\n";
             }
+            trailers_blob += "\r\n";
         }
-        bool inflated = false;
-        if (plan.settings.inflate_gzip && HeaderNameMatches(content_encoding, "gzip")) {
-            if (auto inflated_body = InflateGzipBody(result->body)) {
-                out_res.body = std::move(*inflated_body);
-                inflated = true;
-            } else {
-                LOG_ERROR(Lib_Http,
-                          "{}://{}{}: Content-Encoding: gzip but body failed to inflate; "
-                          "returning raw bytes",
-                          plan.scheme, plan.host, plan.path);
-            }
-        }
-        if (!inflated) {
-            out_res.body.assign(result->body.begin(), result->body.end());
-        }
-        out_res.content_length = out_res.body.size();
         std::string reason;
         {
             const std::string label = HttpStatusLabel(result->status);
             const auto space = label.find(' ');
             reason = (space == std::string::npos) ? label : label.substr(space + 1);
         }
-        out_res.all_headers_blob =
-            "HTTP/1.1 " + std::to_string(result->status) + " " + reason + "\r\n";
-        for (const auto& [k, v] : result->headers) {
-            out_res.all_headers_blob += k + ": " + v + "\r\n";
-        }
-        out_res.all_headers_blob += "\r\n";
+        const std::vector<u8> raw_bytes(result->body.begin(), result->body.end());
+        out_res.PopulateFromRaw(result->status, "HTTP/1.1", reason, raw_bytes, resp_headers,
+                                hop_url, std::move(trailers_blob), plan.settings.inflate_gzip);
 
         // -- PS4-faithful redirect decision --
         if (!plan.settings.auto_redirect) {
@@ -1042,16 +1251,22 @@ static s32 RunRealHttpRequest(const SendRequestPlan& plan_in, HttpResponse& out_
 
         const int prev_status = out_res.status_code;
         const s32 prev_method = plan.method;
-        const s32 next_method = MethodAfterRedirect(prev_status, prev_method);
+        s32 next_method = MethodAfterRedirect(prev_status, prev_method);
+        if (plan.settings.redirect_cb) {
+            const int cb_res =
+                plan.settings.redirect_cb(plan.req_id, prev_status, &next_method, location.c_str(),
+                                          plan.settings.redirect_user_arg);
+            if (cb_res < 0) {
+                return ORBIS_HTTP_ERROR_ABORTED;
+            }
+        }
         const bool host_changed = (resolved->host != plan.host) || (resolved->port != plan.port);
 
         if (prev_status == 301 && plan.settings.cache_redirected_connection) {
-            const std::string cache_key =
-                Make301CacheKey(plan.scheme, plan.host, plan.port, plan.path);
-            ResolvedRedirect cache_value{resolved->scheme, resolved->host, resolved->port,
-                                         resolved->path};
             std::lock_guard<std::mutex> lock(g_state.m_mutex);
-            g_state.redirect_cache_301[plan.ctx_id][cache_key] = std::move(cache_value);
+            g_state.Cache301RedirectLocked(
+                plan.ctx_id, plan.scheme, plan.host, plan.port, plan.path,
+                ResolvedRedirect{resolved->scheme, resolved->host, resolved->port, resolved->path});
         }
 
         plan.scheme = std::move(resolved->scheme);
@@ -1621,7 +1836,20 @@ int PS4_SYSV_ABI sceHttpDbgShowStat() {
 }
 
 int PS4_SYSV_ABI sceHttpGetAuthEnabled(int id, int* isEnable) {
-    LOG_ERROR(Lib_Http, "(STUBBED) called id={}, isEnable={}", id, fmt::ptr(isEnable));
+    LOG_INFO(Lib_Http, "called id={}, isEnable={}", id, fmt::ptr(isEnable));
+    std::lock_guard<std::mutex> lock(g_state.m_mutex);
+    if (!g_state.inited) {
+        return ORBIS_HTTP_ERROR_BEFORE_INIT;
+    }
+    if (!isEnable) {
+        return ORBIS_HTTP_ERROR_INVALID_VALUE;
+    }
+    const char* level = "";
+    const HttpSettings* s = ResolveSettings(id, level);
+    if (!s) {
+        return ORBIS_HTTP_ERROR_INVALID_ID;
+    }
+    *isEnable = s->auth_enabled ? 1 : 0;
     return ORBIS_OK;
 }
 
@@ -1658,8 +1886,24 @@ int PS4_SYSV_ABI sceHttpGetEpollId() {
 
 int PS4_SYSV_ABI sceHttpGetMemoryPoolStats(int libhttpCtxId,
                                            OrbisHttpMemoryPoolStats* currentStat) {
-    LOG_ERROR(Lib_Http, "(STUBBED) called libhttpCtxId={}, currentStat={}", libhttpCtxId,
-              fmt::ptr(currentStat));
+    LOG_INFO(Lib_Http, "called libhttpCtxId={}, currentStat={}", libhttpCtxId,
+             fmt::ptr(currentStat));
+    std::lock_guard<std::mutex> lock(g_state.m_mutex);
+    if (!g_state.inited) {
+        return ORBIS_HTTP_ERROR_BEFORE_INIT;
+    }
+    if (!currentStat) {
+        return ORBIS_HTTP_ERROR_INVALID_VALUE;
+    }
+    auto it = g_state.context_info.find(libhttpCtxId);
+    if (it == g_state.context_info.end()) {
+        return ORBIS_HTTP_ERROR_INVALID_ID;
+    }
+    g_state.UpdatePoolStatsLocked(libhttpCtxId);
+    std::memset(currentStat, 0, sizeof(OrbisHttpMemoryPoolStats));
+    currentStat->poolSize = it->second.pool_size;
+    currentStat->maxInuseSize = it->second.max_inuse_size;
+    currentStat->currentInuseSize = it->second.current_inuse_size;
     return ORBIS_OK;
 }
 
@@ -1678,6 +1922,7 @@ int PS4_SYSV_ABI sceHttpInit(int libnetMemId, int libsslCtxId, u64 poolSize) {
     }
     const int ctx_id = ++g_state.next_ctx_id;
     g_state.active_contexts.insert(ctx_id);
+    g_state.context_info.emplace(ctx_id, HttpContextInfo{libsslCtxId, poolSize, 0, 0});
     g_state.inited = true; // true while at least one context is alive
     g_state.shutting_down.store(false);
     LOG_INFO(Lib_Http, "initialized -> ctxId={} (active contexts: {})", ctx_id,
@@ -1741,53 +1986,8 @@ int PS4_SYSV_ABI sceHttpSendRequest(int reqId, const void* postData, u64 size) {
         req_ptr = it->second;
         LogSendRequestSettings(req, reqId, size);
 
-        plan.method = req.method;
-        plan.method_str = req.method_str;
-        // np_web_api sends ORBIS_HTTP_METHOD_CUSTOM (8) with no method string as an
-        // out-of-band PATCH marker
-        if (plan.method == ORBIS_HTTP_METHOD_CUSTOM && plan.method_str.empty()) {
-            plan.method_str = "PATCH";
-        }
-        plan.path = ExtractPathFromUrl(req.url);
-        plan.settings = req.settings;
-        std::string tmpl_user_agent;
-        if (auto conn_it = g_state.connections.find(req.conn_id);
-            conn_it != g_state.connections.end()) {
-            plan.scheme = conn_it->second.scheme;
-            plan.host = conn_it->second.hostname;
-            plan.port = static_cast<u16>(conn_it->second.port);
-            // Inherit headers in tmpl to conn to req order
-            if (auto tmpl_it = g_state.templates.find(conn_it->second.tmpl_id);
-                tmpl_it != g_state.templates.end()) {
-                plan.headers = tmpl_it->second.headers;
-                tmpl_user_agent = tmpl_it->second.user_agent;
-                // Check if the owning context loaded custom CAs - if so the
-                // worker will bypass TLS verification.
-                plan.ctx_has_loaded_certs =
-                    g_state.contexts_with_loaded_certs.contains(tmpl_it->second.ctx_id);
-                plan.ctx_id = tmpl_it->second.ctx_id;
-            }
-            for (const auto& h : conn_it->second.headers) {
-                plan.headers.push_back(h);
-            }
-        }
-        for (const auto& h : req.headers) {
-            plan.headers.push_back(h);
-        }
-        // The template's User-Agent is used unless a header explicitly overrides it
-        if (std::none_of(plan.headers.begin(), plan.headers.end(),
-                         [](const auto& h) { return HeaderNameMatches(h.first, "User-Agent"); })) {
-            plan.headers.emplace_back("User-Agent", !tmpl_user_agent.empty()
-                                                        ? tmpl_user_agent
-                                                        : BuildLibhttpUserAgent(""));
-        }
-        // Pull Content-Type out of headers
-        for (const auto& [k, v] : plan.headers) {
-            if (HeaderNameMatches(k, "Content-Type")) {
-                plan.content_type = v;
-                break;
-            }
-        }
+        int unused_tmpl_id = 0;
+        g_state.BuildSendPlanLocked(reqId, plan, unused_tmpl_id);
         if (postData && size > 0) {
             plan.body.assign(static_cast<const u8*>(postData),
                              static_cast<const u8*>(postData) + size);
@@ -1803,12 +2003,15 @@ int PS4_SYSV_ABI sceHttpSendRequest(int reqId, const void* postData, u64 size) {
         HttpResponse local_res;
         s32 worker_errno = 0;
         u32 success_event_bits = 0; // 0 = no event (offline path uses failure bits)
+        int ssl_err = 0;
+        u32 ssl_err_detail = 0;
 
         if (!online) {
             SynthesizeTransportFailureResponse(local_res);
             worker_errno = ORBIS_HTTP_ERROR_RESOLVER_ENODNS;
         } else {
-            worker_errno = RunRealHttpRequest(plan, local_res, success_event_bits);
+            worker_errno =
+                RunRealHttpRequest(plan, local_res, success_event_bits, ssl_err, ssl_err_detail);
         }
 
         std::lock_guard<std::mutex> lock(g_state.m_mutex);
@@ -1827,6 +2030,9 @@ int PS4_SYSV_ABI sceHttpSendRequest(int reqId, const void* postData, u64 size) {
         req_ptr->res = std::move(local_res);
         req_ptr->state = HttpRequestState::Sent;
         req_ptr->last_errno = worker_errno;
+        req_ptr->ssl_error = ssl_err;
+        req_ptr->ssl_error_detail = ssl_err_detail;
+        g_state.UpdatePoolStatsLocked(plan.ctx_id);
         if (worker_errno == 0) {
             LOG_INFO(Lib_Http, "(SUCCESS) reqId={} status={} body={} bytes", reqId,
                      req_ptr->res.status_code, req_ptr->res.body.size());
@@ -1864,14 +2070,35 @@ int PS4_SYSV_ABI sceHttpSendRequest(int reqId, const void* postData, u64 size) {
 }
 
 int PS4_SYSV_ABI sceHttpSetAuthEnabled(int id, int isEnable) {
-    LOG_ERROR(Lib_Http, "(STUBBED) called id={}, isEnable={}", id, isEnable);
+    LOG_INFO(Lib_Http, "called id={}, isEnable={}", id, isEnable);
+    std::lock_guard<std::mutex> lock(g_state.m_mutex);
+    if (!g_state.inited) {
+        return ORBIS_HTTP_ERROR_BEFORE_INIT;
+    }
+    const char* level = "";
+    HttpSettings* s = ResolveSettings(id, level);
+    if (!s) {
+        return ORBIS_HTTP_ERROR_INVALID_ID;
+    }
+    s->auth_enabled = (isEnable != 0);
     return ORBIS_OK;
 }
 
 int PS4_SYSV_ABI sceHttpSetAuthInfoCallback(int id, OrbisHttpAuthInfoCallback cbfunc,
                                             void* userArg) {
-    LOG_ERROR(Lib_Http, "(STUBBED) called id={}, cbfunc={}, userArg={}", id,
-              fmt::ptr(reinterpret_cast<void*>(cbfunc)), fmt::ptr(userArg));
+    LOG_INFO(Lib_Http, "called id={}, cbfunc={}, userArg={}", id,
+             fmt::ptr(reinterpret_cast<void*>(cbfunc)), fmt::ptr(userArg));
+    std::lock_guard<std::mutex> lock(g_state.m_mutex);
+    if (!g_state.inited) {
+        return ORBIS_HTTP_ERROR_BEFORE_INIT;
+    }
+    const char* level = "";
+    HttpSettings* s = ResolveSettings(id, level);
+    if (!s) {
+        return ORBIS_HTTP_ERROR_INVALID_ID;
+    }
+    s->auth_info_cb = cbfunc;
+    s->auth_info_user_arg = userArg;
     return ORBIS_OK;
 }
 
@@ -1946,8 +2173,19 @@ int PS4_SYSV_ABI sceHttpSetPriorityOption() {
 
 int PS4_SYSV_ABI sceHttpSetRedirectCallback(int id, OrbisHttpRedirectCallback cbfunc,
                                             void* userArg) {
-    LOG_ERROR(Lib_Http, "(STUBBED) called id={}, cbfunc={}, userArg={}", id,
-              fmt::ptr(reinterpret_cast<void*>(cbfunc)), fmt::ptr(userArg));
+    LOG_INFO(Lib_Http, "called id={}, cbfunc={}, userArg={}", id,
+             fmt::ptr(reinterpret_cast<void*>(cbfunc)), fmt::ptr(userArg));
+    std::lock_guard<std::mutex> lock(g_state.m_mutex);
+    if (!g_state.inited) {
+        return ORBIS_HTTP_ERROR_BEFORE_INIT;
+    }
+    const char* level = "";
+    HttpSettings* s = ResolveSettings(id, level);
+    if (!s) {
+        return ORBIS_HTTP_ERROR_INVALID_ID;
+    }
+    s->redirect_cb = cbfunc;
+    s->redirect_user_arg = userArg;
     return ORBIS_OK;
 }
 
@@ -2003,8 +2241,23 @@ int PS4_SYSV_ABI sceHttpsGetCaList(int httpCtxId, OrbisHttpsCaList* list) {
 }
 
 int PS4_SYSV_ABI sceHttpsGetSslError(int id, int* errNum, u32* detail) {
-    LOG_ERROR(Lib_Http, "(STUBBED) called id={}, errNum={}, detail={}", id, fmt::ptr(errNum),
-              fmt::ptr(detail));
+    LOG_INFO(Lib_Http, "called id={}, errNum={}, detail={}", id, fmt::ptr(errNum),
+             fmt::ptr(detail));
+    std::lock_guard<std::mutex> lock(g_state.m_mutex);
+    if (!g_state.inited) {
+        return ORBIS_HTTP_ERROR_BEFORE_INIT;
+    }
+    if (!errNum) {
+        return ORBIS_HTTP_ERROR_INVALID_VALUE;
+    }
+    auto it = g_state.requests.find(id);
+    if (it == g_state.requests.end()) {
+        return ORBIS_HTTP_ERROR_INVALID_ID;
+    }
+    *errNum = it->second->ssl_error;
+    if (detail) {
+        *detail = it->second->ssl_error_detail;
+    }
     return ORBIS_OK;
 }
 
@@ -2021,33 +2274,183 @@ int PS4_SYSV_ABI sceHttpsLoadCert(int libhttpCtxId, int caCertNum, const void** 
         LOG_ERROR(Lib_Http, "Invalid libhttpCtxId={}", libhttpCtxId);
         return ORBIS_HTTP_ERROR_INVALID_ID;
     }
-    // Firmware would hand caList/cert/privKey to libSceSsl, which would parse
-    // them into an X509_STORE used by the TLS layer. We don't implement that
-    // pipeline. Instead, we record that this context expects custom CA-based
-    // verification, and at TLS-handshake time we bypass cpp-httplib's default
-    // CA verification so the game's private-CA-signed endpoints aren't blocked
-    // by our system CA store not knowing about them.
-    g_state.contexts_with_loaded_certs.insert(libhttpCtxId);
-    LOG_ERROR(Lib_Http,
-              "ctxId={} marked as using custom CAs; subsequent HTTPS requests on this "
-              "context will bypass cert verification (libSceSsl integration not implemented)",
-              libhttpCtxId);
+    auto& ctx_info = g_state.context_info[libhttpCtxId];
+    std::vector<std::vector<u8>> parsed_cas;
+    std::vector<u8> parsed_client_cert;
+    std::vector<u8> parsed_client_key;
+    bool saw_unparsed = false;
+
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+    struct SslDataBlob {
+        const void* ptr;
+        u64 size;
+    };
+    auto parse_x509_blob = [&](const void* data_ptr, std::vector<std::vector<u8>>& out_ders) {
+        if (!data_ptr) {
+            return;
+        }
+        const auto* blob = static_cast<const SslDataBlob*>(data_ptr);
+        if (!blob->ptr || blob->size == 0 || blob->size > 4 * 1024 * 1024) {
+            return;
+        }
+        const int sz = static_cast<int>(blob->size);
+        bool parsed_any = false;
+        if (BIO* bio = BIO_new_mem_buf(blob->ptr, sz)) {
+            while (X509* x509 = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr)) {
+                const int der_len = i2d_X509(x509, nullptr);
+                if (der_len > 0) {
+                    std::vector<u8> der(static_cast<size_t>(der_len));
+                    unsigned char* p = der.data();
+                    if (i2d_X509(x509, &p) == der_len) {
+                        out_ders.push_back(std::move(der));
+                        parsed_any = true;
+                    }
+                }
+                X509_free(x509);
+            }
+            ERR_clear_error();
+            BIO_free(bio);
+        }
+        if (!parsed_any) {
+            const auto* p = static_cast<const unsigned char*>(blob->ptr);
+            if (X509* x509 = d2i_X509(nullptr, &p, sz)) {
+                const int der_len = i2d_X509(x509, nullptr);
+                if (der_len > 0) {
+                    std::vector<u8> der(static_cast<size_t>(der_len));
+                    unsigned char* out_p = der.data();
+                    if (i2d_X509(x509, &out_p) == der_len) {
+                        out_ders.push_back(std::move(der));
+                        parsed_any = true;
+                    }
+                }
+                X509_free(x509);
+            }
+            ERR_clear_error();
+        }
+        if (!parsed_any) {
+            saw_unparsed = true;
+        }
+    };
+
+    if (caCertNum > 0 && caList) {
+        for (int i = 0; i < caCertNum; ++i) {
+            parse_x509_blob(caList[i], parsed_cas);
+        }
+    }
+    if (cert) {
+        std::vector<std::vector<u8>> certs;
+        parse_x509_blob(cert, certs);
+        if (!certs.empty()) {
+            parsed_client_cert = std::move(certs.front());
+        }
+    }
+    if (privKey) {
+        const auto* blob = static_cast<const SslDataBlob*>(privKey);
+        if (blob->ptr && blob->size > 0 && blob->size <= 4 * 1024 * 1024) {
+            const int sz = static_cast<int>(blob->size);
+            EVP_PKEY* pkey = nullptr;
+            if (BIO* bio = BIO_new_mem_buf(blob->ptr, sz)) {
+                pkey = PEM_read_bio_PrivateKey(bio, nullptr, nullptr, nullptr);
+                if (!pkey) {
+                    ERR_clear_error();
+                    (void)BIO_reset(bio);
+                    pkey = d2i_PrivateKey_bio(bio, nullptr);
+                }
+                ERR_clear_error();
+                BIO_free(bio);
+            }
+            if (pkey) {
+                if (BIO* out_bio = BIO_new(BIO_s_mem())) {
+                    if (i2d_PKCS8PrivateKey_bio(out_bio, pkey, nullptr, nullptr, 0, nullptr,
+                                                nullptr) == 1) {
+                        BUF_MEM* bptr = nullptr;
+                        BIO_get_mem_ptr(out_bio, &bptr);
+                        if (bptr && bptr->length > 0) {
+                            const auto* bytes = reinterpret_cast<const u8*>(bptr->data);
+                            parsed_client_key.assign(bytes, bytes + bptr->length);
+                        }
+                    }
+                    BIO_free(out_bio);
+                }
+                EVP_PKEY_free(pkey);
+            } else {
+                saw_unparsed = true;
+            }
+        }
+    }
+#else
+    if ((caCertNum > 0 && caList) || cert || privKey) {
+        saw_unparsed = true;
+    }
+#endif
+
+    for (auto& der : parsed_cas) {
+        ctx_info.ca_certs_der.push_back(std::move(der));
+    }
+    if (!parsed_client_cert.empty()) {
+        ctx_info.client_cert_der = std::move(parsed_client_cert);
+    }
+    if (!parsed_client_key.empty()) {
+        ctx_info.client_key_der = std::move(parsed_client_key);
+    }
+    if (saw_unparsed && ctx_info.ca_certs_der.empty()) {
+        g_state.contexts_with_loaded_certs.insert(libhttpCtxId);
+    } else {
+        g_state.contexts_with_loaded_certs.erase(libhttpCtxId);
+    }
     return ORBIS_OK;
 }
 
 int PS4_SYSV_ABI sceHttpsSetMinSslVersion(int id, int version) {
-    LOG_ERROR(Lib_Http, "(STUBBED) called id={}, version={}", id, version);
+    LOG_INFO(Lib_Http, "called id={}, version={}", id, version);
+    std::lock_guard<std::mutex> lock(g_state.m_mutex);
+    if (!g_state.inited) {
+        return ORBIS_HTTP_ERROR_BEFORE_INIT;
+    }
+    if (version < 1 || version > 5) {
+        return ORBIS_HTTP_ERROR_INVALID_VALUE;
+    }
+    const char* level = "";
+    HttpSettings* s = ResolveSettings(id, level);
+    if (!s) {
+        return ORBIS_HTTP_ERROR_INVALID_ID;
+    }
+    s->min_ssl_version = version;
     return ORBIS_OK;
 }
 
 int PS4_SYSV_ABI sceHttpsSetSslCallback(int id, OrbisHttpsCallback cbfunc, void* userArg) {
-    LOG_ERROR(Lib_Http, "(STUBBED) called id={}, cbfunc={}, userArg={}", id,
-              fmt::ptr(reinterpret_cast<void*>(cbfunc)), fmt::ptr(userArg));
+    LOG_INFO(Lib_Http, "called id={}, cbfunc={}, userArg={}", id,
+             fmt::ptr(reinterpret_cast<void*>(cbfunc)), fmt::ptr(userArg));
+    std::lock_guard<std::mutex> lock(g_state.m_mutex);
+    if (!g_state.inited) {
+        return ORBIS_HTTP_ERROR_BEFORE_INIT;
+    }
+    const char* level = "";
+    HttpSettings* s = ResolveSettings(id, level);
+    if (!s) {
+        return ORBIS_HTTP_ERROR_INVALID_ID;
+    }
+    s->ssl_cb = cbfunc;
+    s->ssl_user_arg = userArg;
     return ORBIS_OK;
 }
 
 int PS4_SYSV_ABI sceHttpsSetSslVersion(int id, int version) {
-    LOG_ERROR(Lib_Http, "(STUBBED) called id={}, version={}", id, version);
+    LOG_INFO(Lib_Http, "called id={}, version={}", id, version);
+    std::lock_guard<std::mutex> lock(g_state.m_mutex);
+    if (!g_state.inited) {
+        return ORBIS_HTTP_ERROR_BEFORE_INIT;
+    }
+    if (version < 1 || version > 5) {
+        return ORBIS_HTTP_ERROR_INVALID_VALUE;
+    }
+    const char* level = "";
+    HttpSettings* s = ResolveSettings(id, level);
+    if (!s) {
+        return ORBIS_HTTP_ERROR_INVALID_ID;
+    }
+    s->ssl_version = version;
     return ORBIS_OK;
 }
 
@@ -2062,8 +2465,12 @@ int PS4_SYSV_ABI sceHttpsUnloadCert(int libhttpCtxId) {
         LOG_ERROR(Lib_Http, "Invalid libhttpCtxId={}", libhttpCtxId);
         return ORBIS_HTTP_ERROR_INVALID_ID;
     }
+    if (auto it = g_state.context_info.find(libhttpCtxId); it != g_state.context_info.end()) {
+        it->second.ca_certs_der.clear();
+        it->second.client_cert_der.clear();
+        it->second.client_key_der.clear();
+    }
     g_state.contexts_with_loaded_certs.erase(libhttpCtxId);
-    LOG_INFO(Lib_Http, "ctxId={} cleared custom-CA marker", libhttpCtxId);
     return ORBIS_OK;
 }
 
@@ -2167,6 +2574,7 @@ int PS4_SYSV_ABI sceHttpTerm(int libhttpCtxId) {
         LOG_ERROR(Lib_Http, "Invalid or already-terminated ctxId={}", libhttpCtxId);
         return ORBIS_HTTP_ERROR_INVALID_ID;
     }
+    g_state.context_info.erase(libhttpCtxId);
     g_state.contexts_with_loaded_certs.erase(libhttpCtxId);
     g_state.redirect_cache_301.erase(libhttpCtxId);
     if (g_state.active_contexts.empty()) {
@@ -2197,6 +2605,7 @@ int PS4_SYSV_ABI sceHttpTerm(int libhttpCtxId) {
         g_state.templates.clear();
         g_state.epolls.clear();
         g_state.contexts_with_loaded_certs.clear();
+        g_state.context_info.clear();
         g_state.redirect_cache_301.clear();
         g_state.inited = false;
     } else {
@@ -2250,6 +2659,8 @@ int PS4_SYSV_ABI sceHttpSetProxy(int id, int httpProxyConf, int wlanProxyConf, c
     s->proxy_wlan_conf = wlanProxyConf;
     s->proxy_host = host;
     s->proxy_port = port;
+    s->proxy_username.clear();
+    s->proxy_password.clear();
     LOG_INFO(Lib_Http, "set {} id={} proxy={}:{} (httpConf={}, wlanConf={})", level, id, host, port,
              httpProxyConf, wlanProxyConf);
     return ORBIS_OK;
@@ -2958,6 +3369,582 @@ int PS4_SYSV_ABI sceHttpSetRequestContentLength(int id, u64 contentLength) {
     }
     it->second->content_length = contentLength;
     return ORBIS_OK;
+}
+
+u64 GetRequestContentLength(int reqId) {
+    std::lock_guard<std::mutex> lock(g_state.m_mutex);
+    if (auto it = g_state.requests.find(reqId); it != g_state.requests.end()) {
+        return it->second->content_length;
+    }
+    return 0;
+}
+
+void SetRequestProxyCredentials(int id, std::string host, u16 port, std::string username,
+                                std::string password) {
+    std::lock_guard<std::mutex> lock(g_state.m_mutex);
+    if (!g_state.inited) {
+        return;
+    }
+    const char* level = "";
+    if (HttpSettings* s = ResolveSettings(id, level)) {
+        s->proxy_host = std::move(host);
+        s->proxy_port = port;
+        s->proxy_username = std::move(username);
+        s->proxy_password = std::move(password);
+    }
+}
+
+bool GetRequestEffectiveUrl(int reqId, std::string& out_url) {
+    std::lock_guard<std::mutex> lock(g_state.m_mutex);
+    auto it = g_state.requests.find(reqId);
+    if (it == g_state.requests.end()) {
+        return false;
+    }
+    out_url = it->second->url;
+    return true;
+}
+
+s32 WaitForRequestCompletion(int reqId) {
+    std::unique_lock<std::mutex> lock(g_state.m_mutex);
+    if (!g_state.inited) {
+        return ORBIS_HTTP_ERROR_BEFORE_INIT;
+    }
+    auto it = g_state.requests.find(reqId);
+    if (it == g_state.requests.end()) {
+        return ORBIS_HTTP_ERROR_INVALID_ID;
+    }
+    auto req_ptr = it->second;
+    if (req_ptr->state == HttpRequestState::Created) {
+        return ORBIS_HTTP_ERROR_BEFORE_SEND;
+    }
+    if (req_ptr->state == HttpRequestState::Sending) {
+        req_ptr->cv.wait(lock, [&req_ptr]() {
+            return req_ptr->state != HttpRequestState::Sending || g_state.shutting_down.load();
+        });
+    }
+    if (g_state.shutting_down.load() || req_ptr->deleted ||
+        req_ptr->state == HttpRequestState::Aborted) {
+        return ORBIS_HTTP_ERROR_ABORTED;
+    }
+    return req_ptr->last_errno;
+}
+
+bool GetRequestResponseData(int reqId, std::string& out_trailers_blob,
+                            std::vector<std::pair<std::string, std::string>>& out_set_cookies,
+                            bool& out_was_gzip, bool& out_inflate_gzip) {
+    std::lock_guard<std::mutex> lock(g_state.m_mutex);
+    auto it = g_state.requests.find(reqId);
+    if (it == g_state.requests.end() || it->second->state != HttpRequestState::Sent) {
+        return false;
+    }
+    const auto& req = *it->second;
+    out_trailers_blob = req.res.all_trailers_blob;
+    out_set_cookies = req.res.received_set_cookies;
+    out_was_gzip = req.res.was_gzip_encoded;
+    out_inflate_gzip = req.settings.inflate_gzip;
+    return true;
+}
+
+void GetTemplateOrRequestTlsSettings(int id, HttpTlsConfig& out_tls,
+                                     std::vector<std::pair<std::string, std::string>>& out_headers,
+                                     std::string& out_user_agent) {
+    out_tls = {};
+    out_headers.clear();
+    out_user_agent.clear();
+    std::lock_guard<std::mutex> lock(g_state.m_mutex);
+    if (auto it = g_state.templates.find(id); it != g_state.templates.end()) {
+        const auto& t = it->second;
+        out_tls.ssl_flags = t.settings.ssl_flags;
+        out_tls.min_ssl_version = t.settings.min_ssl_version;
+        out_tls.ssl_version = t.settings.ssl_version;
+        out_tls.ssl_cb = t.settings.ssl_cb;
+        out_tls.ssl_user_arg = t.settings.ssl_user_arg;
+        out_tls.ctx_loaded_certs = g_state.contexts_with_loaded_certs.contains(t.ctx_id);
+        if (auto ctx_it = g_state.context_info.find(t.ctx_id);
+            ctx_it != g_state.context_info.end()) {
+            out_tls.libssl_ctx_id = ctx_it->second.libssl_ctx_id;
+            out_tls.ca_certs_der = ctx_it->second.ca_certs_der;
+            out_tls.client_cert_der = ctx_it->second.client_cert_der;
+            out_tls.client_key_der = ctx_it->second.client_key_der;
+        }
+        out_tls.connect_timeout_us = t.settings.connect_timeout_us;
+        out_tls.send_timeout_us = t.settings.send_timeout_us;
+        out_tls.recv_timeout_us = t.settings.recv_timeout_us;
+        out_headers = t.headers;
+        out_user_agent = t.user_agent;
+    }
+}
+
+void ConfigureLibreSslContext(void* raw_ssl_ctx, const HttpTlsConfig& tls) {
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+    auto* ssl_ctx = static_cast<SSL_CTX*>(raw_ssl_ctx);
+    if (!ssl_ctx) {
+        return;
+    }
+    const int chosen_ver = tls.min_ssl_version != 0 ? tls.min_ssl_version : tls.ssl_version;
+    if (const int proto = ToLibreSslProtoVersion(chosen_ver); proto > 0) {
+        SSL_CTX_set_min_proto_version(ssl_ctx, proto);
+    }
+    if (!tls.ca_certs_der.empty()) {
+        X509_STORE* store = SSL_CTX_get_cert_store(ssl_ctx);
+        if (!store) {
+            store = X509_STORE_new();
+            if (store) {
+                X509_STORE_set_default_paths(store);
+                SSL_CTX_set_cert_store(ssl_ctx, store);
+            }
+        }
+        if (store) {
+            for (const auto& der : tls.ca_certs_der) {
+                const unsigned char* p = der.data();
+                if (X509* x509 = d2i_X509(nullptr, &p, static_cast<long>(der.size()))) {
+                    X509_STORE_add_cert(store, x509);
+                    X509_free(x509);
+                }
+                ERR_clear_error();
+            }
+        }
+    }
+    if (!tls.client_cert_der.empty() && !tls.client_key_der.empty()) {
+        const unsigned char* cp = tls.client_cert_der.data();
+        if (X509* x509 = d2i_X509(nullptr, &cp, static_cast<long>(tls.client_cert_der.size()))) {
+            SSL_CTX_use_certificate(ssl_ctx, x509);
+            X509_free(x509);
+        }
+        const unsigned char* kp = tls.client_key_der.data();
+        if (PKCS8_PRIV_KEY_INFO* p8 = d2i_PKCS8_PRIV_KEY_INFO(
+                nullptr, &kp, static_cast<long>(tls.client_key_der.size()))) {
+            if (EVP_PKEY* pkey = EVP_PKCS82PKEY(p8)) {
+                SSL_CTX_use_PrivateKey(ssl_ctx, pkey);
+                EVP_PKEY_free(pkey);
+            }
+            PKCS8_PRIV_KEY_INFO_free(p8);
+        }
+        ERR_clear_error();
+    }
+#else
+    (void)raw_ssl_ctx;
+    (void)tls;
+#endif
+}
+
+void HttpResponse::PopulateFromRaw(s32 status, std::string_view proto, std::string_view reason,
+                                   const std::vector<u8>& raw_body,
+                                   const std::vector<std::pair<std::string, std::string>>& headers,
+                                   std::string_view hop_url, std::string trailers,
+                                   bool inflate_gzip) {
+    status_code = status;
+    content_length_result = 0;
+    read_cursor = 0;
+
+    std::string content_encoding;
+    for (const auto& [k, v] : headers) {
+        if (!hop_url.empty() && HeaderNameMatches(k, "Set-Cookie")) {
+            received_set_cookies.emplace_back(std::string(hop_url),
+                                              std::string(TrimHeaderValue(v)));
+        }
+        if (HeaderNameMatches(k, "Content-Encoding") && content_encoding.empty()) {
+            content_encoding = v;
+        }
+    }
+    was_gzip_encoded = HeaderNameMatches(content_encoding, "gzip");
+    bool inflated = false;
+    if (inflate_gzip && was_gzip_encoded) {
+        std::string compressed(raw_body.begin(), raw_body.end());
+        if (auto inflated_body = InflateGzipBody(compressed)) {
+            body = std::move(*inflated_body);
+            inflated = true;
+        }
+    }
+    if (!inflated) {
+        body = raw_body;
+    }
+    content_length = body.size();
+    all_headers_blob = fmt::format("{} {} {}\r\n", proto, status, reason);
+    for (const auto& [k, v] : headers) {
+        all_headers_blob += k + ": " + v + "\r\n";
+    }
+    all_headers_blob += "\r\n";
+    all_trailers_blob = std::move(trailers);
+}
+
+bool HttpState::BuildSendPlanLocked(int reqId, SendRequestPlan& plan, int& out_tmpl_id) const {
+    auto req_it = requests.find(reqId);
+    if (req_it == requests.end()) {
+        return false;
+    }
+    const auto& req = *req_it->second;
+    plan.method = req.method;
+    plan.method_str = req.method_str;
+    plan.req_id = reqId;
+    if (plan.method == ORBIS_HTTP_METHOD_CUSTOM && plan.method_str.empty()) {
+        plan.method_str = "PATCH";
+    }
+    plan.path = ExtractPathFromUrl(req.url);
+    plan.settings = req.settings;
+    out_tmpl_id = 0;
+    std::string tmpl_user_agent;
+    if (auto conn_it = connections.find(req.conn_id); conn_it != connections.end()) {
+        plan.scheme = conn_it->second.scheme;
+        plan.host = conn_it->second.hostname;
+        plan.port = static_cast<u16>(conn_it->second.port);
+        out_tmpl_id = conn_it->second.tmpl_id;
+        if (auto tmpl_it = templates.find(conn_it->second.tmpl_id); tmpl_it != templates.end()) {
+            plan.headers = tmpl_it->second.headers;
+            tmpl_user_agent = tmpl_it->second.user_agent;
+            plan.ctx_has_loaded_certs = contexts_with_loaded_certs.contains(tmpl_it->second.ctx_id);
+            plan.ctx_id = tmpl_it->second.ctx_id;
+            if (auto ctx_it = context_info.find(plan.ctx_id); ctx_it != context_info.end()) {
+                plan.libssl_ctx_id = ctx_it->second.libssl_ctx_id;
+                plan.ca_certs_der = ctx_it->second.ca_certs_der;
+                plan.client_cert_der = ctx_it->second.client_cert_der;
+                plan.client_key_der = ctx_it->second.client_key_der;
+            }
+        }
+        for (const auto& h : conn_it->second.headers) {
+            plan.headers.push_back(h);
+        }
+    }
+    for (const auto& h : req.headers) {
+        plan.headers.push_back(h);
+    }
+    if (std::none_of(plan.headers.begin(), plan.headers.end(),
+                     [](const auto& h) { return HeaderNameMatches(h.first, "User-Agent"); })) {
+        plan.headers.emplace_back(
+            "User-Agent", !tmpl_user_agent.empty() ? tmpl_user_agent : BuildLibhttpUserAgent(""));
+    }
+    plan.content_type.clear();
+    for (const auto& [k, v] : plan.headers) {
+        if (HeaderNameMatches(k, "Content-Type")) {
+            plan.content_type = v;
+            break;
+        }
+    }
+    return true;
+}
+
+bool GetRequestDispatchConfig(int reqId, int& out_ctx_id, int& out_tmpl_id, int& out_method,
+                              std::string& out_method_str, std::string& out_scheme,
+                              std::string& out_host, u16& out_port, std::string& out_path,
+                              std::string& out_content_type,
+                              std::vector<std::pair<std::string, std::string>>& out_headers,
+                              HttpTlsConfig& out_tls) {
+    std::lock_guard<std::mutex> lock(g_state.m_mutex);
+    SendRequestPlan plan;
+    if (!g_state.BuildSendPlanLocked(reqId, plan, out_tmpl_id)) {
+        return false;
+    }
+    out_ctx_id = plan.ctx_id;
+    out_method = plan.method;
+    out_method_str = std::move(plan.method_str);
+    out_scheme = std::move(plan.scheme);
+    out_host = std::move(plan.host);
+    out_port = plan.port;
+    out_path = std::move(plan.path);
+    out_content_type = std::move(plan.content_type);
+    out_headers = std::move(plan.headers);
+    const auto& s = plan.settings;
+    out_tls.ssl_flags = s.ssl_flags;
+    out_tls.libssl_ctx_id = plan.libssl_ctx_id;
+    out_tls.ctx_loaded_certs = plan.ctx_has_loaded_certs;
+    out_tls.ca_certs_der = std::move(plan.ca_certs_der);
+    out_tls.client_cert_der = std::move(plan.client_cert_der);
+    out_tls.client_key_der = std::move(plan.client_key_der);
+    out_tls.min_ssl_version = s.min_ssl_version;
+    out_tls.ssl_version = s.ssl_version;
+    out_tls.ssl_cb = s.ssl_cb;
+    out_tls.ssl_user_arg = s.ssl_user_arg;
+    out_tls.redirect_cb = s.redirect_cb;
+    out_tls.redirect_user_arg = s.redirect_user_arg;
+    out_tls.auth_info_cb = s.auth_info_cb;
+    out_tls.auth_info_user_arg = s.auth_info_user_arg;
+    out_tls.auth_enabled = s.auth_enabled;
+    out_tls.auto_redirect = s.auto_redirect;
+    out_tls.inflate_gzip = s.inflate_gzip;
+    out_tls.accept_encoding_gzip = s.accept_encoding_gzip;
+    out_tls.cache_redirected_connection = s.cache_redirected_connection;
+    out_tls.connect_timeout_us = s.connect_timeout_us;
+    out_tls.send_timeout_us = s.send_timeout_us;
+    out_tls.recv_timeout_us = s.recv_timeout_us;
+    out_tls.resolve_timeout_us = s.resolve_timeout_us;
+    out_tls.resolve_retry = s.resolve_retry;
+    out_tls.proxy_host = s.proxy_host;
+    out_tls.proxy_port = s.proxy_port;
+    out_tls.proxy_username = s.proxy_username;
+    out_tls.proxy_password = s.proxy_password;
+    return true;
+}
+
+bool StoreExternalHttpResponse(int reqId, s32 status_code, const std::vector<u8>& raw_body,
+                               const std::vector<std::pair<std::string, std::string>>& resp_headers,
+                               const std::vector<std::pair<std::string, std::string>>& set_cookies,
+                               const std::string& trailers_blob, s32 result_errno, s32 ssl_err,
+                               u32 ssl_err_detail) {
+    std::lock_guard<std::mutex> lock(g_state.m_mutex);
+    auto req_it = g_state.requests.find(reqId);
+    if (req_it == g_state.requests.end()) {
+        return false;
+    }
+    auto& req = *req_it->second;
+    if (g_state.shutting_down.load() || req.deleted || req.state == HttpRequestState::Aborted) {
+        req.cv.notify_all();
+        return false;
+    }
+
+    HttpResponse out_res;
+    if (result_errno < 0 && status_code == 0) {
+        SynthesizeTransportFailureResponse(out_res);
+    } else {
+        const std::string label = HttpStatusLabel(status_code);
+        const auto space = label.find(' ');
+        const std::string reason = (space == std::string::npos) ? label : label.substr(space + 1);
+        out_res.PopulateFromRaw(status_code, "HTTP/2.0", reason, raw_body, resp_headers, {},
+                                trailers_blob, req.settings.inflate_gzip);
+        out_res.received_set_cookies = set_cookies;
+    }
+
+    req.res = std::move(out_res);
+    req.state = HttpRequestState::Sent;
+    req.last_errno = result_errno;
+    req.ssl_error = ssl_err;
+    req.ssl_error_detail = ssl_err_detail;
+    g_state.UpdatePoolStatsLocked(g_state.ResolveContextIdLocked(reqId));
+    req.cv.notify_all();
+    return true;
+}
+
+void CacheHttp301Redirect(int ctxId, const std::string& from_scheme, const std::string& from_host,
+                          u16 from_port, const std::string& from_path, const std::string& to_scheme,
+                          const std::string& to_host, u16 to_port, const std::string& to_path) {
+    std::lock_guard<std::mutex> lock(g_state.m_mutex);
+    g_state.Cache301RedirectLocked(ctxId, from_scheme, from_host, from_port, from_path,
+                                   ResolvedRedirect{to_scheme, to_host, to_port, to_path});
+}
+
+bool LookupHttp301Redirect(int ctxId, const std::string& from_scheme, const std::string& from_host,
+                           u16 from_port, const std::string& from_path, std::string& to_scheme,
+                           std::string& to_host, u16& to_port, std::string& to_path) {
+    std::lock_guard<std::mutex> lock(g_state.m_mutex);
+    ResolvedRedirect cached;
+    if (!g_state.Lookup301RedirectLocked(ctxId, from_scheme, from_host, from_port, from_path,
+                                         cached)) {
+        return false;
+    }
+    to_scheme = std::move(cached.scheme);
+    to_host = std::move(cached.host);
+    to_port = cached.port;
+    to_path = std::move(cached.path);
+    return true;
+}
+
+bool ResolveHttpRedirect(std::string_view current_scheme, std::string_view current_host,
+                         u16 current_port, std::string_view location, s32 status_code,
+                         s32 current_method, std::string& out_scheme, std::string& out_host,
+                         u16& out_port, std::string& out_path, s32& out_next_method) {
+    if (!IsFollowableRedirect(status_code, current_method)) {
+        return false;
+    }
+    auto resolved = ResolveRedirectLocation(std::string(current_scheme), std::string(current_host),
+                                            current_port, location);
+    if (!resolved) {
+        return false;
+    }
+    out_scheme = std::move(resolved->scheme);
+    out_host = std::move(resolved->host);
+    out_port = resolved->port;
+    out_path = std::move(resolved->path);
+    out_next_method = MethodAfterRedirect(status_code, current_method);
+    return true;
+}
+
+int ToLibreSslProtoVersion(int ps4_version) {
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+    switch (ps4_version) {
+    case 1:
+#ifdef SSL3_VERSION
+        return SSL3_VERSION;
+#else
+        return TLS1_VERSION;
+#endif
+    case 2:
+        return TLS1_VERSION;
+    case 3:
+        return TLS1_1_VERSION;
+    case 4:
+        return TLS1_2_VERSION;
+    case 5:
+        return TLS1_3_VERSION;
+    default:
+        return 0;
+    }
+#else
+    (void)ps4_version;
+    return 0;
+#endif
+}
+
+u32 LibreSslVerifyErrorMask(long x509_err) {
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+    switch (x509_err) {
+    case X509_V_OK:
+        return 0;
+    case X509_V_ERR_CERT_HAS_EXPIRED:
+    case X509_V_ERR_CRL_HAS_EXPIRED:
+        return ORBIS_HTTPS_ERROR_SSL_NOT_AFTER_CHECK;
+    case X509_V_ERR_CERT_NOT_YET_VALID:
+    case X509_V_ERR_CRL_NOT_YET_VALID:
+        return ORBIS_HTTPS_ERROR_SSL_NOT_BEFORE_CHECK;
+    case X509_V_ERR_HOSTNAME_MISMATCH:
+    case X509_V_ERR_IP_ADDRESS_MISMATCH:
+    case X509_V_ERR_EMAIL_MISMATCH:
+    case X509_V_ERR_SUBJECT_ISSUER_MISMATCH:
+        return ORBIS_HTTPS_ERROR_SSL_CN_CHECK;
+    case X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT:
+    case X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY:
+    case X509_V_ERR_UNABLE_TO_VERIFY_LEAF_SIGNATURE:
+    case X509_V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT:
+    case X509_V_ERR_SELF_SIGNED_CERT_IN_CHAIN:
+        return ORBIS_HTTPS_ERROR_SSL_UNKNOWN_CA;
+    default:
+        return ORBIS_HTTPS_ERROR_SSL_INVALID_CERT;
+    }
+#else
+    (void)x509_err;
+    return 0;
+#endif
+}
+
+std::string Base64Encode(std::string_view input) {
+    static constexpr char kB64[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((input.size() + 2) / 3) * 4);
+    for (size_t i = 0; i < input.size(); i += 3) {
+        const u32 n = (static_cast<u8>(input[i]) << 16) |
+                      ((i + 1 < input.size() ? static_cast<u8>(input[i + 1]) : 0) << 8) |
+                      (i + 2 < input.size() ? static_cast<u8>(input[i + 2]) : 0);
+        out.push_back(kB64[(n >> 18) & 0x3f]);
+        out.push_back(kB64[(n >> 12) & 0x3f]);
+        out.push_back(i + 1 < input.size() ? kB64[(n >> 6) & 0x3f] : '=');
+        out.push_back(i + 2 < input.size() ? kB64[n & 0x3f] : '=');
+    }
+    return out;
+}
+
+bool BuildHttpAuthHeader(int reqId, const HttpTlsConfig& tls, bool is_proxy_auth,
+                         std::string_view challenge, std::string_view method, std::string_view path,
+                         std::string& out_header_name, std::string& out_header_value) {
+    if (!tls.auth_enabled || !tls.auth_info_cb || challenge.empty()) {
+        return false;
+    }
+
+    auto extract_param = [&](std::string_view key) -> std::string {
+        std::string lower_ch(challenge);
+        std::string lower_key(key);
+        for (char& c : lower_ch) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        for (char& c : lower_key) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        size_t pos = 0;
+        while ((pos = lower_ch.find(lower_key, pos)) != std::string::npos) {
+            const bool word_start =
+                (pos == 0 || !std::isalnum(static_cast<unsigned char>(lower_ch[pos - 1])));
+            const size_t eq_pos = pos + lower_key.size();
+            if (word_start && eq_pos < challenge.size() && challenge[eq_pos] == '=') {
+                size_t val_start = eq_pos + 1;
+                if (val_start < challenge.size() && challenge[val_start] == '"') {
+                    val_start++;
+                    const size_t end = challenge.find('"', val_start);
+                    if (end != std::string_view::npos) {
+                        return std::string(challenge.substr(val_start, end - val_start));
+                    }
+                } else {
+                    size_t end = val_start;
+                    while (end < challenge.size() && challenge[end] != ',' &&
+                           !std::isspace(static_cast<unsigned char>(challenge[end]))) {
+                        end++;
+                    }
+                    return std::string(challenge.substr(val_start, end - val_start));
+                }
+            }
+            pos++;
+        }
+        return {};
+    };
+
+    const bool is_digest =
+        challenge.size() >= 6 && HeaderNameMatches(challenge.substr(0, 6), "Digest");
+    const std::string realm = extract_param("realm");
+    std::array<char, 256> user_buf{};
+    std::array<char, 256> pass_buf{};
+    u8* entity_body = nullptr;
+    u64 entity_size = 0;
+    int is_save = 0;
+    const int cb_res =
+        tls.auth_info_cb(reqId, is_digest ? 1 : 0, realm.c_str(), user_buf.data(), pass_buf.data(),
+                         0, &entity_body, &entity_size, &is_save, tls.auth_info_user_arg);
+    if (cb_res < 0) {
+        return false;
+    }
+
+    const std::string user(user_buf.data());
+    const std::string pass(pass_buf.data());
+    out_header_name = is_proxy_auth ? "Proxy-Authorization" : "Authorization";
+    if (!is_digest) {
+        out_header_value = "Basic " + Base64Encode(user + ":" + pass);
+        return true;
+    }
+
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+    const std::string nonce = extract_param("nonce");
+    const std::string opaque = extract_param("opaque");
+    const std::string qop = extract_param("qop");
+    const std::string algorithm = extract_param("algorithm");
+    const bool use_sha256 =
+        HeaderNameMatches(algorithm, "SHA-256") || HeaderNameMatches(algorithm, "SHA-256-sess");
+    const EVP_MD* md = use_sha256 ? EVP_sha256() : EVP_md5();
+    auto hash_hex = [&](std::string_view data) -> std::string {
+        std::array<u8, EVP_MAX_MD_SIZE> digest{};
+        unsigned int dlen = 0;
+        EVP_Digest(data.data(), data.size(), digest.data(), &dlen, md, nullptr);
+        std::string hex;
+        hex.reserve(dlen * 2);
+        for (unsigned int i = 0; i < dlen; ++i) {
+            hex += fmt::format("{:02x}", digest[i]);
+        }
+        return hex;
+    };
+
+    const std::string cnonce = "0a4f113b";
+    const std::string nc = "00000001";
+    std::string ha1 = hash_hex(user + ":" + realm + ":" + pass);
+    if (HeaderNameMatches(algorithm, "MD5-sess") || HeaderNameMatches(algorithm, "SHA-256-sess")) {
+        ha1 = hash_hex(ha1 + ":" + nonce + ":" + cnonce);
+    }
+    const std::string ha2 = hash_hex(std::string(method) + ":" + std::string(path));
+    const bool has_auth_qop = qop.find("auth") != std::string::npos;
+    const std::string resp =
+        has_auth_qop ? hash_hex(ha1 + ":" + nonce + ":" + nc + ":" + cnonce + ":auth:" + ha2)
+                     : hash_hex(ha1 + ":" + nonce + ":" + ha2);
+
+    out_header_value = fmt::format(
+        "Digest username=\"{}\", realm=\"{}\", nonce=\"{}\", uri=\"{}\", response=\"{}\"", user,
+        realm, nonce, path, resp);
+    if (!algorithm.empty()) {
+        out_header_value += fmt::format(", algorithm={}", algorithm);
+    }
+    if (has_auth_qop) {
+        out_header_value += fmt::format(", qop=auth, nc={}, cnonce=\"{}\"", nc, cnonce);
+    }
+    if (!opaque.empty()) {
+        out_header_value += fmt::format(", opaque=\"{}\"", opaque);
+    }
+    return true;
+#else
+    return false;
+#endif
 }
 
 //***********************************

@@ -209,6 +209,7 @@ std::shared_ptr<EqueueInternal> GetEqueue(OrbisKernelEqueue eq);
 bool CloseEqueue(OrbisKernelEqueue eq);
 s32 FstatEqueue(s32 fd, OrbisKernelStat* sb);
 u64 PS4_SYSV_ABI sceKernelGetEventData(const OrbisKernelEvent* ev);
+int PS4_SYSV_ABI sceKernelTriggerUserEvent(OrbisKernelEqueue eq, int id, void* udata);
 
 void RegisterEventQueue(HleModuleDefinition& module);
 

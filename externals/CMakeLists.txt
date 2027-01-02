@@ -376,6 +376,18 @@ else()
     message(STATUS "cpp-httplib: OpenSSL/LibreSSL not available — libSceHttp HTTPS will fall back to mock at runtime.")
 endif()
 
+# nghttp2 (static C library for HTTP/2 framing and HPACK)
+if (NOT TARGET nghttp2::nghttp2)
+    set(ENABLE_LIB_ONLY ON CACHE BOOL "" FORCE)
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+    set(BUILD_STATIC_LIBS ON CACHE BOOL "" FORCE)
+    set(ENABLE_DOC OFF CACHE BOOL "" FORCE)
+    set(ENABLE_FAILMALLOC OFF CACHE BOOL "" FORCE)
+    set(ENABLE_WERROR OFF CACHE BOOL "" FORCE)
+    add_subdirectory(nghttp2 EXCLUDE_FROM_ALL)
+    add_library(nghttp2::nghttp2 ALIAS nghttp2_static)
+endif()
+
 # macOS Vulkan driver
 if (APPLE AND NOT ENABLE_SYSTEM_VULKAN AND NOT ENABLE_TESTS)
     add_subdirectory(vulkan-loader)

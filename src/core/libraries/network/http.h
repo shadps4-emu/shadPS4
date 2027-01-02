@@ -4,6 +4,9 @@
 #pragma once
 
 #include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
 #include "common/types.h"
 #include "core/libraries/network/ssl.h"
 
@@ -327,6 +330,78 @@ int PS4_SYSV_ABI sceHttpUriParse(OrbisHttpUriElement* out, const char* srcUri, v
                                  u64* require, u64 prepare);
 int PS4_SYSV_ABI sceHttpUriSweepPath(char* dst, const char* src, u64 srcSize);
 int PS4_SYSV_ABI sceHttpUriUnescape(char* out, u64* require, u64 prepare, const char* in);
+
+struct HttpTlsConfig {
+    u32 ssl_flags{ORBIS_HTTPS_FLAG_SDK_DEFAULT};
+    int libssl_ctx_id{0};
+    bool ctx_loaded_certs{false};
+    std::vector<std::vector<u8>> ca_certs_der;
+    std::vector<u8> client_cert_der;
+    std::vector<u8> client_key_der;
+    int min_ssl_version{0};
+    int ssl_version{0};
+    OrbisHttpsCallback ssl_cb{nullptr};
+    void* ssl_user_arg{nullptr};
+    OrbisHttpRedirectCallback redirect_cb{nullptr};
+    void* redirect_user_arg{nullptr};
+    OrbisHttpAuthInfoCallback auth_info_cb{nullptr};
+    void* auth_info_user_arg{nullptr};
+    bool auth_enabled{true};
+    bool auto_redirect{true};
+    bool inflate_gzip{true};
+    bool accept_encoding_gzip{false};
+    bool cache_redirected_connection{true};
+    u32 connect_timeout_us{0};
+    u32 send_timeout_us{0};
+    u32 recv_timeout_us{0};
+    u32 resolve_timeout_us{0};
+    s32 resolve_retry{0};
+    std::string proxy_host;
+    u16 proxy_port{0};
+    std::string proxy_username;
+    std::string proxy_password;
+    std::string server_name;
+};
+
+u64 GetRequestContentLength(int reqId);
+void SetRequestProxyCredentials(int id, std::string host, u16 port, std::string username,
+                                std::string password);
+bool GetRequestEffectiveUrl(int reqId, std::string& out_url);
+s32 WaitForRequestCompletion(int reqId);
+bool GetRequestResponseData(int reqId, std::string& out_trailers_blob,
+                            std::vector<std::pair<std::string, std::string>>& out_set_cookies,
+                            bool& out_was_gzip, bool& out_inflate_gzip);
+void GetTemplateOrRequestTlsSettings(int id, HttpTlsConfig& out_tls,
+                                     std::vector<std::pair<std::string, std::string>>& out_headers,
+                                     std::string& out_user_agent);
+void ConfigureLibreSslContext(void* ssl_ctx, const HttpTlsConfig& tls);
+bool GetRequestDispatchConfig(int reqId, int& out_ctx_id, int& out_tmpl_id, int& out_method,
+                              std::string& out_method_str, std::string& out_scheme,
+                              std::string& out_host, u16& out_port, std::string& out_path,
+                              std::string& out_content_type,
+                              std::vector<std::pair<std::string, std::string>>& out_headers,
+                              HttpTlsConfig& out_tls);
+bool StoreExternalHttpResponse(int reqId, s32 status_code, const std::vector<u8>& raw_body,
+                               const std::vector<std::pair<std::string, std::string>>& resp_headers,
+                               const std::vector<std::pair<std::string, std::string>>& set_cookies,
+                               const std::string& trailers_blob, s32 result_errno, s32 ssl_err,
+                               u32 ssl_err_detail);
+void CacheHttp301Redirect(int ctxId, const std::string& from_scheme, const std::string& from_host,
+                          u16 from_port, const std::string& from_path, const std::string& to_scheme,
+                          const std::string& to_host, u16 to_port, const std::string& to_path);
+bool LookupHttp301Redirect(int ctxId, const std::string& from_scheme, const std::string& from_host,
+                           u16 from_port, const std::string& from_path, std::string& to_scheme,
+                           std::string& to_host, u16& to_port, std::string& to_path);
+bool ResolveHttpRedirect(std::string_view current_scheme, std::string_view current_host,
+                         u16 current_port, std::string_view location, s32 status_code,
+                         s32 current_method, std::string& out_scheme, std::string& out_host,
+                         u16& out_port, std::string& out_path, s32& out_next_method);
+int ToLibreSslProtoVersion(int ps4_version);
+u32 LibreSslVerifyErrorMask(long x509_err);
+std::string Base64Encode(std::string_view input);
+bool BuildHttpAuthHeader(int reqId, const HttpTlsConfig& tls, bool is_proxy_auth,
+                         std::string_view challenge, std::string_view method, std::string_view path,
+                         std::string& out_header_name, std::string& out_header_value);
 
 void RegisterLib(HleModuleDefinition& module);
 } // namespace Libraries::Http

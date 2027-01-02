@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -142,6 +143,10 @@ public:
         return &id;
     }
 
+    std::string GetUuid() const {
+        return std::string(id.uuid, strnlen(id.uuid, sizeof(id.uuid)));
+    }
+
     // Returns the actual numerical id currently stored in id.
     s64 GetFakeId() {
         s64 fake_id{};
@@ -192,6 +197,7 @@ struct PushEventDelivery {
     void* user_arg;
     std::string np_service_name;
     OrbisNpServiceLabel np_service_label;
+    std::string matched_data_type;
     std::vector<OrbisNpWebApi2PushEventExtdData> extd_data;
 };
 

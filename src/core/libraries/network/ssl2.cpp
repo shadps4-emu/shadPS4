@@ -4,6 +4,7 @@
 #include "common/logging/log.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/libs.h"
+#include "core/libraries/network/ssl.h"
 #include "core/libraries/network/ssl2.h"
 #include "core/libraries/network/ssl2_error.h"
 
@@ -130,11 +131,6 @@ int PS4_SYSV_ABI sceSslFreeCaList() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceSslFreeSslCertName() {
-    LOG_ERROR(Lib_Ssl2, "(STUBBED) called");
-    return ORBIS_OK;
-}
-
 int PS4_SYSV_ABI sceSslGetAlpnSelected() {
     LOG_ERROR(Lib_Ssl2, "(STUBBED) called");
     return ORBIS_OK;
@@ -166,22 +162,7 @@ int PS4_SYSV_ABI sceSslGetFingerprint() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceSslGetIssuerName() {
-    LOG_ERROR(Lib_Ssl2, "(STUBBED) called");
-    return ORBIS_OK;
-}
-
 int PS4_SYSV_ABI sceSslGetMemoryPoolStats() {
-    LOG_ERROR(Lib_Ssl2, "(STUBBED) called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceSslGetNameEntryCount() {
-    LOG_ERROR(Lib_Ssl2, "(STUBBED) called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceSslGetNameEntryInfo() {
     LOG_ERROR(Lib_Ssl2, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -191,37 +172,12 @@ int PS4_SYSV_ABI sceSslGetNanoSSLModuleId() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceSslGetNotAfter() {
-    LOG_ERROR(Lib_Ssl2, "(STUBBED) called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceSslGetNotBefore() {
-    LOG_ERROR(Lib_Ssl2, "(STUBBED) called");
-    return ORBIS_OK;
-}
-
 int PS4_SYSV_ABI sceSslGetPeerCert() {
     LOG_ERROR(Lib_Ssl2, "(STUBBED) called");
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceSslGetPem() {
-    LOG_ERROR(Lib_Ssl2, "(STUBBED) called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceSslGetSerialNumber() {
-    LOG_ERROR(Lib_Ssl2, "(STUBBED) called");
-    return ORBIS_OK;
-}
-
 int PS4_SYSV_ABI sceSslGetSslError() {
-    LOG_ERROR(Lib_Ssl2, "(STUBBED) called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceSslGetSubjectName() {
     LOG_ERROR(Lib_Ssl2, "(STUBBED) called");
     return ORBIS_OK;
 }
@@ -337,23 +293,23 @@ void RegisterLib(HleModuleDefinition& module) {
     lib.Export<&sceSslEnableVerifyOption>("po1X86mgHDU");
     lib.Export<&sceSslFreeCaCerts>("qIvLs0gYxi0");
     lib.Export<&sceSslFreeCaList>("+DzXseDVkeI");
-    lib.Export<&sceSslFreeSslCertName>("RwXD8grHZHM");
+    lib.Export<&Libraries::Ssl::sceSslFreeSslCertName>("RwXD8grHZHM");
     lib.Export<&sceSslGetAlpnSelected>("4O7+bRkRUe8");
     lib.Export<&sceSslGetCaCerts>("TDfQqO-gMbY");
     lib.Export<&sceSslGetCaList>("qOn+wm28wmA");
     lib.Export<&sceSslGetFingerprint>("brRtwGBu4A8");
-    lib.Export<&sceSslGetIssuerName>("7whYpYfHP74");
+    lib.Export<&Libraries::Ssl::sceSslGetIssuerName>("7whYpYfHP74");
     lib.Export<&sceSslGetMemoryPoolStats>("-PoIzr3PEk0");
-    lib.Export<&sceSslGetNameEntryCount>("R1ePzopYPYM");
-    lib.Export<&sceSslGetNameEntryInfo>("7RBSTKGrmDA");
+    lib.Export<&Libraries::Ssl::sceSslGetNameEntryCount>("R1ePzopYPYM");
+    lib.Export<&Libraries::Ssl::sceSslGetNameEntryInfo>("7RBSTKGrmDA");
     lib.Export<&sceSslGetNanoSSLModuleId>("AzUipl-DpIw");
-    lib.Export<&sceSslGetNotAfter>("xHpt6+2pGYk");
-    lib.Export<&sceSslGetNotBefore>("Eo0S65Jy28Q");
+    lib.Export<&Libraries::Ssl::sceSslGetNotAfter>("xHpt6+2pGYk");
+    lib.Export<&Libraries::Ssl::sceSslGetNotBefore>("Eo0S65Jy28Q");
     lib.Export<&sceSslGetPeerCert>("-TbZc8pwPNc");
-    lib.Export<&sceSslGetPem>("kLB5aGoUJXg");
-    lib.Export<&sceSslGetSerialNumber>("DOwXL+FQMEY");
+    lib.Export<&Libraries::Ssl::sceSslGetPem>("kLB5aGoUJXg");
+    lib.Export<&Libraries::Ssl::sceSslGetSerialNumber>("DOwXL+FQMEY");
     lib.Export<&sceSslGetSslError>("0XcZknp7-Wc");
-    lib.Export<&sceSslGetSubjectName>("dQReuBX9sD8");
+    lib.Export<&Libraries::Ssl::sceSslGetSubjectName>("dQReuBX9sD8");
     lib.Export<&sceSslInit>("hdpVEUDFW3s");
     lib.Export<&sceSslLoadCert>("Ab7+DH+gYyM");
     lib.Export<&sceSslLoadRootCACert>("3-643mGVFJo");
