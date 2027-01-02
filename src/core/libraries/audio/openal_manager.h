@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026-2027 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include <array>
@@ -9,7 +9,7 @@
 #include <AL/al.h>
 #include <AL/alc.h>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/emulator_settings.h"
 
 // ALC_SOFT_output_mode constants, in case the alext.h in use predates them.

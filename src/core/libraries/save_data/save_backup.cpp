@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2027 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -18,8 +18,8 @@
 #include "savedata_error.h"
 
 #include "common/io_file.h"
-#include "common/logging/formatter.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
+#include "common/path_util.h"
 #include "common/polyfill_thread.h"
 #include "common/thread.h"
 
@@ -49,7 +49,8 @@ static void CopyShareReadWrite(const std::filesystem::path& from, const std::fil
     Common::FS::IOFile src{from, Common::FS::FileAccessMode::Read, Common::FS::FileType::BinaryFile,
                            Common::FS::FileShareFlag::ShareReadWrite};
     if (!src.IsOpen()) {
-        LOG_ERROR(Lib_SaveData, "Backup: failed to open source {}", fmt::UTF(from.u8string()));
+        LOG_ERROR(Lib_SaveData, "Backup: failed to open source {}",
+                  Common::FS::PathToUTF8String(from));
         throw fs::filesystem_error("backup source open failed", from,
                                    std::make_error_code(std::errc::io_error));
     }
@@ -66,7 +67,8 @@ static void CopyShareReadWrite(const std::filesystem::path& from, const std::fil
     Common::FS::IOFile dst{to, Common::FS::FileAccessMode::Create, Common::FS::FileType::BinaryFile,
                            Common::FS::FileShareFlag::ShareReadWrite};
     if (!dst.IsOpen()) {
-        LOG_ERROR(Lib_SaveData, "Backup: failed to open destination {}", fmt::UTF(to.u8string()));
+        LOG_ERROR(Lib_SaveData, "Backup: failed to open destination {}",
+                  Common::FS::PathToUTF8String(to));
         throw fs::filesystem_error("backup destination open failed", to,
                                    std::make_error_code(std::errc::io_error));
     }
@@ -179,16 +181,16 @@ static void BackupThreadBody() {
         g_backup_status = WorkerStatus::Running;
 
         LOG_INFO(Lib_SaveData, "Backing up the following directory: {}",
-                 fmt::UTF(req.save_path.u8string()));
+                 Common::FS::PathToUTF8String(req.save_path));
         try {
             backup(req.save_path);
         } catch (const std::exception& err) {
             req.error_code = static_cast<s32>(Error::INTERNAL);
-            LOG_ERROR(Lib_SaveData, "Failed to backup {}: {}", fmt::UTF(req.save_path.u8string()),
-                      err.what());
+            LOG_ERROR(Lib_SaveData, "Failed to backup {}: {}",
+                      Common::FS::PathToUTF8String(req.save_path), err.what());
         }
-        LOG_INFO(Lib_SaveData, "Backup finished: {}, error={}", fmt::UTF(req.save_path.u8string()),
-                 req.error_code);
+        LOG_INFO(Lib_SaveData, "Backup finished: {}, error={}",
+                 Common::FS::PathToUTF8String(req.save_path), req.error_code);
         {
             std::scoped_lock lk{g_backup_queue_mutex};
             g_backup_queue.front().done = true;
@@ -290,7 +292,8 @@ bool NewRequest(Libraries::UserService::OrbisUserServiceUserId user_id, std::str
     if (g_backup_stopping ||
         (g_backup_status != WorkerStatus::Waiting && g_backup_status != WorkerStatus::Running)) {
         LOG_ERROR(Lib_SaveData, "Called backup while status is {}. Backup request to {} ignored",
-                  magic_enum::enum_name(g_backup_status.load()), fmt::UTF(save_path.u8string()));
+                  magic_enum::enum_name(g_backup_status.load()),
+                  Common::FS::PathToUTF8String(save_path));
         return false;
     }
     {
@@ -314,7 +317,7 @@ bool NewRequest(Libraries::UserService::OrbisUserServiceUserId user_id, std::str
 }
 
 bool Restore(const std::filesystem::path& save_path) {
-    LOG_INFO(Lib_SaveData, "Restoring backup for {}", fmt::UTF(save_path.u8string()));
+    LOG_INFO(Lib_SaveData, "Restoring backup for {}", Common::FS::PathToUTF8String(save_path));
     std::unique_lock lk{g_backup_running_mutex};
     const auto backup_dir = MakeBackupPath(save_path);
     if (!fs::exists(save_path) || !fs::exists(backup_dir)) {

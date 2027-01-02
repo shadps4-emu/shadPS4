@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2027 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "core/libraries/font/fontft_internal.h"
@@ -27,7 +27,7 @@
 #include FT_SYSTEM_H
 #include FT_TRUETYPE_TABLES_H
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/singleton.h"
 #include "core/file_sys/fs.h"
 #include "core/libraries/font/font_internal.h"

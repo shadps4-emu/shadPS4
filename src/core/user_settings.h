@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026-2027 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 #include <nlohmann/json.hpp>
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/types.h"
 #include "core/user_manager.h"
 

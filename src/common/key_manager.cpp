@@ -6,8 +6,8 @@
 #include <iostream>
 #include <stdexcept>
 #include <toml.hpp>
-#include "common/logging/formatter.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
+#include "common/path_util.h"
 #include "key_manager.h"
 #include "path_util.h"
 
@@ -46,8 +46,7 @@ bool KeyManager::TransferTrophyKey() {
         std::ifstream ifs;
         ifs.exceptions(std::ifstream::failbit | std::ifstream::badbit);
         ifs.open(path, std::ios_base::binary);
-        toml::value og_data =
-            toml::parse(ifs, std::string{fmt::UTF(path.filename().u8string()).data});
+        toml::value og_data = toml::parse(ifs, Common::FS::PathToUTF8String(path.filename()));
 
         // Retrieve old trophy key and store it.
         if (og_data.contains("Keys")) {

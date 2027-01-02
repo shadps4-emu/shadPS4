@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2025-2027 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -9,8 +9,8 @@
 #include <common/scm_rev.h>
 #include <toml.hpp>
 #include "common/assert.h"
-#include "common/logging/formatter.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
+#include "common/path_util.h"
 #include "emulator_settings.h"
 #include "emulator_state.h"
 
@@ -522,7 +522,7 @@ bool EmulatorSettingsImpl::TransferSettings() {
         std::ifstream ifs;
         ifs.exceptions(std::ifstream::failbit | std::ifstream::badbit);
         ifs.open(path, std::ios_base::binary);
-        og_data = toml::parse(ifs, std::string{fmt::UTF(path.filename().u8string()).data});
+        og_data = toml::parse(ifs, Common::FS::PathToUTF8String(path.filename()));
     } catch (std::exception& ex) {
         fmt::print("Got exception trying to load config file. Exception: {}\n", ex.what());
         return false;

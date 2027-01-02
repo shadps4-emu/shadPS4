@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+# SPDX-FileCopyrightText: Copyright 2024-2027 shadPS4 Emulator Project
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 set(BUILD_SHARED_LIBS OFF)
@@ -20,15 +20,6 @@ endif()
 if (NOT TARGET Boost::headers)
     add_subdirectory(ext-boost)
 endif()
-
-# spdlog
-set(SPDLOG_NO_EXCEPTIONS ON)
-set(SPDLOG_DISABLE_GLOBAL_LOGGER ON)
-if (TARGET fmt::fmt)
-    set(SPDLOG_FMT_EXTERNAL ON)
-endif()
-add_subdirectory(spdlog EXCLUDE_FROM_ALL SYSTEM)
-target_compile_definitions(spdlog PUBLIC SPDLOG_FUNCTION=__func__)
 
 # fmtlib
 if (NOT TARGET fmt::fmt)

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026-2027 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -8,7 +8,7 @@
 #include <vector>
 #include <imgui.h>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/invitation_dialog/invitation_dialog.h"
 #include "core/libraries/invitation_dialog/invitation_dialog_ui.h"
 #include "core/libraries/net/net.h"

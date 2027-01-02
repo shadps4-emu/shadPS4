@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2027 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <memory>
@@ -8,7 +8,7 @@
 
 #include <xbyak/xbyak.h>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/aerolib/aerolib.h"
 #include "core/aerolib/stubs.h"
 

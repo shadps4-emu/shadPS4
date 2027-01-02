@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026-2027 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -11,7 +11,7 @@
 
 #include <zarchive/zarchivereader.h>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/thread.h"
 #include "core/file_sys/backends/zarchive_fs.h"
 #include "core/kernel/kernel.h"

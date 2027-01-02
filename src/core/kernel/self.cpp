@@ -7,7 +7,7 @@
 
 #include "common/alignment.h"
 #include "common/arch.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/emulator_settings.h"
 #include "core/kernel/dynlib.h"
 #include "core/kernel/exec.h"

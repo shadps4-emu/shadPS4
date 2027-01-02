@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026-2027 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -57,7 +57,7 @@ static json ReadJson(const fs::path& p) {
 class TestWrapper : public ::testing::Test {
 protected:
     TestWrapper() {
-        Common::Log::Setup("shad_test.log");
+        Common::Log::Initialize("shad_test.log");
     }
 };
 

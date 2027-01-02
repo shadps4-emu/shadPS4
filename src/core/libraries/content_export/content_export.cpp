@@ -1,7 +1,7 @@
-// SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026-2027 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/content_export/content_export.h"
 #include "core/libraries/content_export/content_export_error.h"
 #include "core/libraries/libs.h"

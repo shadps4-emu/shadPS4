@@ -1,9 +1,9 @@
-// SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026-2027 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <mutex>
 #include <unordered_map>
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/videodec/videocore_server.h"
 #include "core/libraries/videodec/videodec_error.h"

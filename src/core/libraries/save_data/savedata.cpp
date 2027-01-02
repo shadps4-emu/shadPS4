@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026-2027 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <cstring>
@@ -13,7 +13,7 @@
 #include "common/cstring.h"
 #include "common/elf_info.h"
 #include "common/enum.h"
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/path_util.h"
 #include "common/scope_exit.h"
 #include "common/string_util.h"
@@ -647,7 +647,8 @@ Error PS4_SYSV_ABI sceSaveDataCheckBackupData(const OrbisSaveDataCheckBackupData
     if (check->param != nullptr) {
         PSF sfo;
         if (!sfo.Open(backup_path / "sce_sys" / "param.sfo")) {
-            LOG_ERROR(Lib_SaveData, "Failed to read SFO at {}", fmt::UTF(backup_path.u8string()));
+            LOG_ERROR(Lib_SaveData, "Failed to read SFO at {}",
+                      Common::FS::PathToUTF8String(backup_path));
             return Error::INTERNAL;
         }
         check->param->FromSFO(sfo);
@@ -858,7 +859,8 @@ Error PS4_SYSV_ABI sceSaveDataDirNameSearch(const OrbisSaveDataDirNameSearchCond
         const auto sfo_path = SaveInstance::GetParamSFOPath(dir_path);
         PSF sfo;
         if (!sfo.Open(sfo_path)) {
-            LOG_ERROR(Lib_SaveData, "Failed to read SFO: {}", fmt::UTF(sfo_path.u8string()));
+            LOG_ERROR(Lib_SaveData, "Failed to read SFO: {}",
+                      Common::FS::PathToUTF8String(sfo_path));
             ASSERT_MSG(false, "Failed to read SFO");
         }
 
