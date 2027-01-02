@@ -41,7 +41,7 @@ path = [
     "src/resources/amd_rsqrt_index_table.bin.zstd",
 ]
 precedence = "aggregate"
-SPDX-FileCopyrightText = "shadPS4 Emulator Project"
+SPDX-FileCopyrightText = "2022-2027 shadPS4 Emulator Project"
 SPDX-License-Identifier = "GPL-2.0-or-later"
 
 [[annotations]]

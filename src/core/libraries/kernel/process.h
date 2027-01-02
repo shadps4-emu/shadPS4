@@ -38,6 +38,8 @@ s32 PS4_SYSV_ABI sceKernelIsAuthenticNeo();
 s32 PS4_SYSV_ABI sceKernelSwitchToNeoMode(u32 flags);
 
 s32 PS4_SYSV_ABI sceKernelGetCompiledSdkVersion(s32* ver);
+s32 PS4_SYSV_ABI sceKernelGetCpumode();
+u64 GetProcessCpuMask();
 s32 PS4_SYSV_ABI sceKernelLoadStartModule(const char* moduleFileName, u64 args, const void* argp,
                                           u32 flags, const void* pOpt, s32* pRes);
 s32 PS4_SYSV_ABI sceKernelLoadStartModuleForSysmodule(const char* moduleFileName, u64 args,
