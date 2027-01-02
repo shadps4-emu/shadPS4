@@ -41,6 +41,7 @@
 #include <span>
 #include <sstream>
 #include <system_error>
+#include <utility>
 #include <vector>
 #include <imgui.h>
 #include <stb_image_write.h>
@@ -467,9 +468,11 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
     const u32 num_images = swapchain.GetImageCount();
     const vk::Device device = instance.GetDevice();
 
-    // Create presentation frames.
-    present_frames.resize(num_images);
-    for (u32 i = 0; i < num_images; i++) {
+    // Create presentation frames (+1 so last_submit_frame stays exclusively owned by
+    // PresentThread).
+    const u32 num_present_frames = num_images + 1;
+    present_frames.resize(num_present_frames);
+    for (u32 i = 0; i < num_present_frames; i++) {
         Frame& frame = present_frames[i];
         frame.id = i;
         auto fence = Check<"create present done fence">(
@@ -835,14 +838,13 @@ Frame* Presenter::PrepareBlankFrame(bool present_thread) {
 }
 
 void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame) {
-    // Free the frame for reuse
-    const auto free_frame = [&] {
-        if (!is_reusing_frame) {
-            last_submit_frame = frame;
-            std::scoped_lock fl{free_mutex};
-            free_queue.push(frame);
-            free_cv.notify_one();
+    const auto release_frame = [&](Frame* frame_to_release) {
+        if (frame_to_release == nullptr) {
+            return;
         }
+        std::scoped_lock free_lock{free_mutex};
+        free_queue.push(frame_to_release);
+        free_cv.notify_one();
     };
 
     // Recreate the swapchain if the window was resized.
@@ -855,7 +857,9 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
         if (!swapchain.AcquireNextImage()) {
             // User resizes the window too fast and GPU can't keep up. Skip this frame.
             LOG_WARNING(Render_Vulkan, "Skipping frame!");
-            free_frame();
+            if (!is_reusing_frame) {
+                release_frame(frame);
+            }
             return;
         }
     }
@@ -1075,7 +1079,10 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
         }
     }
 
-    free_frame();
+    if (!is_reusing_frame) {
+        Frame* previous_frame = std::exchange(last_submit_frame, frame);
+        release_frame(previous_frame);
+    }
     if (!is_reusing_frame && is_game_frame) {
         DebugState.IncFlipFrameNum();
     }
