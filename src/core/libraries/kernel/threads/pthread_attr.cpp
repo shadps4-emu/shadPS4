@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "common/elf_info.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/posix_error.h"
+#include "core/libraries/kernel/process.h"
 #include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/kernel/threads/thread_state.h"
 #include "core/libraries/libs.h"
@@ -40,6 +40,9 @@ PthreadAttr PthreadAttrDefault = {
 int PS4_SYSV_ABI posix_pthread_attr_destroy(PthreadAttrT* attr) {
     if (attr == nullptr || *attr == nullptr) {
         return POSIX_EINVAL;
+    }
+    if ((*attr)->cpuset != nullptr) {
+        free((*attr)->cpuset);
     }
     delete *attr;
     *attr = nullptr;
@@ -251,6 +254,13 @@ int PS4_SYSV_ABI posix_pthread_attr_get_np(PthreadT pthread, PthreadAttrT* dstat
     if (pthread == nullptr || dstattr == nullptr || (dst = *dstattr) == nullptr) {
         return POSIX_EINVAL;
     }
+    if (dst->cpuset == nullptr) {
+        dst->cpuset = static_cast<Cpuset*>(calloc(1, KernCpusetSize));
+        if (dst->cpuset == nullptr) {
+            return POSIX_ENOMEM;
+        }
+        dst->cpusetsize = KernCpusetSize;
+    }
     auto* thread_state = ThrState::Instance();
     const int ret = thread_state->FindThread(pthread, /*include dead*/ false);
     if (ret != 0) {
@@ -260,9 +270,18 @@ int PS4_SYSV_ABI posix_pthread_attr_get_np(PthreadT pthread, PthreadAttrT* dstat
     if (True(pthread->flags & ThreadFlags::Detached)) {
         attr.flags |= PthreadAttrFlags::Detached;
     }
+    const auto* host_ctx = pthread->GetHostContext();
+    const u64 mask = (host_ctx != nullptr && host_ctx->affinity_mask != 0) ? host_ctx->affinity_mask
+                                                                           : GetProcessCpuMask();
     pthread->GetLock().unlock();
+
+    Cpuset* saved_cpuset = dst->cpuset;
+    const size_t saved_cpusetsize = dst->cpusetsize;
     memcpy(dst, &attr, sizeof(PthreadAttr));
-    return ret;
+    dst->cpuset = saved_cpuset;
+    dst->cpusetsize = saved_cpusetsize;
+    memcpy(dst->cpuset, &mask, std::min(dst->cpusetsize, KernCpusetSize));
+    return 0;
 }
 
 int PS4_SYSV_ABI posix_pthread_attr_getaffinity_np(const PthreadAttrT* pattr, size_t cpusetsize,
@@ -274,18 +293,19 @@ int PS4_SYSV_ABI posix_pthread_attr_getaffinity_np(const PthreadAttrT* pattr, si
     if (attr == nullptr) {
         return POSIX_EINVAL;
     }
-    if (cpusetsize < sizeof(Cpuset)) {
-        return POSIX_EINVAL;
+    if (cpusetsize < KernCpusetSize) {
+        return POSIX_ERANGE;
+    }
+    if (cpusetp == nullptr) {
+        return POSIX_EFAULT;
     }
     if (attr->cpuset != nullptr) {
         memcpy(cpusetp, attr->cpuset, std::min(cpusetsize, attr->cpusetsize));
     } else {
-        auto& attrs = Common::ElfInfo::Instance().GetPSFAttributes();
-        u32 is_cpu6 = attrs.six_cpu_mode.Value();
-
-        Cpuset default_set{};
-        default_set.bits = (u64{1} << (is_cpu6 == 1 ? 6 : 7)) - 1;
-        memcpy(cpusetp, &default_set, std::min(cpusetsize, sizeof(Cpuset)));
+        memset(cpusetp, -1, KernCpusetSize);
+    }
+    if (cpusetsize > KernCpusetSize) {
+        memset(reinterpret_cast<u8*>(cpusetp) + KernCpusetSize, 0, cpusetsize - KernCpusetSize);
     }
     return 0;
 }
@@ -307,11 +327,23 @@ int PS4_SYSV_ABI posix_pthread_attr_setaffinity_np(PthreadAttrT* pattr, size_t c
         }
         return 0;
     }
-    if (attr->cpuset == nullptr) {
-        attr->cpuset = static_cast<Cpuset*>(calloc(1, sizeof(Cpuset)));
-        attr->cpusetsize = sizeof(Cpuset);
+    if (cpusetsize < KernCpusetSize) {
+        return POSIX_ERANGE;
     }
-    memcpy(attr->cpuset, cpusetp, std::min(cpusetsize, sizeof(Cpuset)));
+    const auto* bytes = reinterpret_cast<const u8*>(cpusetp);
+    for (size_t i = KernCpusetSize; i < cpusetsize; ++i) {
+        if (bytes[i] != 0) {
+            return POSIX_EINVAL;
+        }
+    }
+    if (attr->cpuset == nullptr) {
+        attr->cpuset = static_cast<Cpuset*>(calloc(1, KernCpusetSize));
+        if (attr->cpuset == nullptr) {
+            return POSIX_ENOMEM;
+        }
+        attr->cpusetsize = KernCpusetSize;
+    }
+    memcpy(attr->cpuset, cpusetp, KernCpusetSize);
     return 0;
 }
 

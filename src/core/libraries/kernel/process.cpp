@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <array>
+#include <bit>
 #include <cstring>
 #include <mutex>
 #include <shared_mutex>
@@ -10,6 +11,7 @@
 #include "common/assert.h"
 #include "common/elf_info.h"
 #include "common/logging/log.h"
+#include "common/thread.h"
 #include "core/cpu_patches.h"
 #include "core/emulator_settings.h"
 #include "core/kernel/dynlib.h"
@@ -94,20 +96,49 @@ s32 PS4_SYSV_ABI sceKernelGetCompiledSdkVersion(s32* ver) {
 s32 PS4_SYSV_ABI sceKernelGetCpumode() {
     LOG_DEBUG(Lib_Kernel, "called");
     auto& attrs = Common::ElfInfo::Instance().GetPSFAttributes();
-    u32 is_cpu6 = attrs.six_cpu_mode.Value();
-    u32 is_cpu7 = attrs.seven_cpu_mode.Value();
+    const u32 is_cpu6 = attrs.six_cpu_mode.Value();
+    const u32 is_cpu7 = attrs.seven_cpu_mode.Value();
     if (is_cpu6 == 1 && is_cpu7 == 1) {
         return 2;
+    }
+    if (is_cpu6 == 1) {
+        return 0;
     }
     if (is_cpu7 == 1) {
         return 5;
     }
-    return 0;
+    return Core::GetGuestCompiledSdkVersion() >= static_cast<s32>(Common::ElfInfo::FW_300) ? 5 : 2;
+}
+
+u64 GetProcessCpuMask() {
+    return sceKernelGetCpumode() == 5 ? 0x7fULL : 0x3fULL;
 }
 
 s32 PS4_SYSV_ABI sceKernelGetCurrentCpu() {
-    LOG_DEBUG(Lib_Kernel, "called");
-    return 0;
+    u64 mask = GetProcessCpuMask();
+    if (g_curthread != nullptr) {
+        if (const auto* host_ctx = g_curthread->GetHostContext();
+            host_ctx != nullptr && host_ctx->affinity_mask != 0) {
+            mask = host_ctx->affinity_mask;
+        }
+    }
+    if (std::has_single_bit(mask)) {
+        return static_cast<s32>(std::countr_zero(mask));
+    }
+    const s32 raw_cpu = Common::GetCurrentCpu();
+    const u32 host_cpu =
+        raw_cpu >= 0 ? static_cast<u32>(raw_cpu)
+                     : (g_curthread != nullptr
+                            ? static_cast<u32>(g_curthread->tid.load(std::memory_order_relaxed))
+                            : 0);
+    if (host_cpu < 64 && (mask & (1ULL << host_cpu)) != 0) {
+        return static_cast<s32>(host_cpu);
+    }
+    u32 nth = host_cpu % static_cast<u32>(std::popcount(mask));
+    while (nth-- > 0) {
+        mask &= mask - 1;
+    }
+    return static_cast<s32>(std::countr_zero(mask));
 }
 
 static s32 SyscallResult(Core::KernelError error) {
