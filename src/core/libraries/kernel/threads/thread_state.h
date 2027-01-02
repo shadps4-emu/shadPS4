@@ -80,8 +80,17 @@ struct ThreadState {
         return it != host_contexts.end() ? it->second.get() : nullptr;
     }
 
+    std::shared_ptr<HostThreadContext> GetHostContextShared(Pthread* thread) {
+        if (!thread) {
+            return nullptr;
+        }
+        std::scoped_lock lk{host_ctx_lock};
+        auto it = host_contexts.find(thread);
+        return it != host_contexts.end() ? it->second : nullptr;
+    }
+
     std::mutex host_ctx_lock;
-    std::unordered_map<Pthread*, std::unique_ptr<HostThreadContext>> host_contexts;
+    std::unordered_map<Pthread*, std::shared_ptr<HostThreadContext>> host_contexts;
 
     Common::SlabHeap<Pthread> thread_heap;
     std::set<Pthread*> threads;
