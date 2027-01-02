@@ -397,6 +397,8 @@ private:
     void LogMissingOpcode(const GcnInst& inst);
 
     IR::VectorReg GetScratchVgpr(u32 offset);
+    void WriteQuadShared(u32 offset, const IR::U32& addr, const IR::U32& data);
+    IR::U32 ReadQuadShared(u32 offset, const IR::U32& addr);
 
 private:
     IR::IREmitter ir;
@@ -405,6 +407,7 @@ private:
     const Profile& profile;
     u32 next_vgpr_num;
     std::unordered_map<u32, IR::VectorReg> vgpr_map;
+    u32 num_quad_stores{};
     std::array<IR::Attribute, MaxInterpVgpr> vgpr_to_interp{};
     FetchShaderData fetch_data{};
     bool opcode_missing = false;
