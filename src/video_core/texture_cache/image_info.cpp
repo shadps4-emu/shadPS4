@@ -182,6 +182,38 @@ bool ImageInfo::IsCompatible(const ImageInfo& info) const {
 }
 
 void ImageInfo::UpdateSize() noexcept {
+    UpdateLayout();
+    if (first_level == 0) {
+        return;
+    }
+    hidden_size = mips_layout[first_level].offset;
+    guest_size -= hidden_size;
+    for (u32 mip = 0; mip < resources.levels; ++mip) {
+        auto& mip_info = mips_layout[mip];
+        if (mip < first_level) {
+            mip_info.size = 0;
+            mip_info.offset = 0;
+        } else {
+            mip_info.offset -= hidden_size;
+        }
+    }
+}
+
+void ImageInfo::SetFirstLevel(u32 level) noexcept {
+    level = std::min<u32>(level, resources.levels - 1);
+    // Images are registered by their address in units of 256 bytes.
+    while (mips_layout[level].offset & 0xff) {
+        --level;
+    }
+    if (level <= first_level) {
+        return;
+    }
+    guest_address += mips_layout[level].offset;
+    first_level = level;
+    UpdateSize();
+}
+
+void ImageInfo::UpdateLayout() noexcept {
     ASSERT_MSG(array_mode != AmdGpu::ArrayMode::ArrayLinearGeneral,
                "Unhandled array mode: ArrayLinearGeneral");
     if (std::has_single_bit(pitch) && std::bit_width(pitch) <= MAX_DIM_LOG2 &&
