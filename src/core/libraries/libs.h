@@ -58,16 +58,17 @@ template <typename Return, typename... Args, PS4_SYSV_ABI Return (*Function)(Arg
 struct Symbol<Function, Nid> {
     static constexpr auto nid = Nid;
     static constexpr auto type = HleExportType::Function;
-    VAddr target{};
+    mutable VAddr target{};
 
     Return operator()(Args... args) const {
-        ASSERT(target != 0);
+        const VAddr resolved = Core::ResolveHleImportTarget(&target);
+        ASSERT(resolved != 0);
         const auto previous_target = Core::g_host_import_target;
-        Core::g_host_import_target = target;
+        Core::g_host_import_target = resolved;
         SCOPE_EXIT {
             Core::g_host_import_target = previous_target;
         };
-        return reinterpret_cast<decltype(Function)>(target)(std::forward<Args>(args)...);
+        return reinterpret_cast<decltype(Function)>(resolved)(std::forward<Args>(args)...);
     }
 };
 
@@ -76,11 +77,12 @@ template <typename T, T* Object, NidString Nid>
 struct Symbol<Object, Nid> {
     static constexpr auto nid = Nid;
     static constexpr auto type = HleExportType::Object;
-    VAddr target{};
+    mutable VAddr target{};
 
     T& Get() const {
-        ASSERT(target != 0);
-        return *reinterpret_cast<T*>(target);
+        const VAddr resolved = Core::ResolveHleImportTarget(&target);
+        ASSERT(resolved != 0);
+        return *reinterpret_cast<T*>(resolved);
     }
 };
 
@@ -88,7 +90,7 @@ struct HleImportTable {
     std::string_view module;
     std::string_view library;
     u16 version;
-    std::unique_ptr<void, void (*)(void*)> storage;
+    std::shared_ptr<void> storage;
     std::vector<HleImport> entries;
 };
 
@@ -130,8 +132,8 @@ struct HleModuleDefinition {
 
     template <typename Table>
     Table& AddImports(std::string_view module, std::string_view library, u16 version) {
-        auto table = std::make_unique<Table>();
-        auto& result = *table;
+        static Table shared_table{};
+        auto& result = shared_table;
         std::vector<HleImport> entries;
         boost::pfr::for_each_field(result, [&](auto& slot) {
             using Slot = std::remove_reference_t<decltype(slot)>;
@@ -141,8 +143,7 @@ struct HleModuleDefinition {
             .module = module,
             .library = library,
             .version = version,
-            .storage = {table.release(),
-                        +[](void* storage) { delete static_cast<Table*>(storage); }},
+            .storage = {&shared_table, +[](void*) {}},
             .entries = std::move(entries),
         });
         return result;
@@ -173,6 +174,30 @@ struct HleSysModule {
 
 class HleModuleRegistry {
 public:
+    bool IsEmpty() const {
+        std::scoped_lock lock{m_mutex};
+        return m_modules.empty();
+    }
+
+    template <typename Filter>
+    void CopyFrom(const HleModuleRegistry& source, Filter&& include_module) {
+        if (this == &source) {
+            return;
+        }
+        std::scoped_lock lock{m_mutex, source.m_mutex};
+        for (const auto& module : source.m_modules) {
+            if (!include_module(module.name)) {
+                continue;
+            }
+            if (std::ranges::find(m_modules, module.name, &HleModuleDefinition::name) !=
+                m_modules.end()) {
+                continue;
+            }
+            auto& copy = m_modules.emplace_back(module);
+            copy.imports_bound = false;
+        }
+    }
+
     HleModuleDefinition& RegisterModule(std::string_view name, HleInitDef callback) {
         std::scoped_lock lock{m_mutex};
         ASSERT(!name.contains("."));
@@ -215,6 +240,8 @@ private:
 };
 
 void InitHLELibs(HleModuleRegistry& hle_modules);
+bool IsCompositeHleEnabled();
+bool IsHleLibraryModule(std::string_view module_name);
 bool IsSystemModuleLleAllowed(std::string_view module_name);
 const HleModuleDefinition* FindOrRegisterHleModule(HleModuleRegistry& hle_modules,
                                                    std::string_view module_name);

@@ -308,7 +308,6 @@ s32 FillMatching2LocalNetInfo(void* info) {
     }
 
     auto* netinfo = Common::Singleton<NetUtil::NetUtilInternal>::Instance();
-    // GetIp() is empty until something asks for it. RetrieveIp() connects out, so only once.
     if (netinfo->GetIp().empty()) {
         netinfo->RetrieveIp();
     }

@@ -3,11 +3,13 @@
 
 #include "common/arch.h"
 #include "common/assert.h"
+#include "core/kernel/process.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/posix_error.h"
 #include "core/libraries/kernel/threads/exception.h"
 #include "core/libraries/kernel/threads/pthread.h"
+#include "core/libraries/kernel/time.h"
 #include "core/libraries/libs.h"
 #include "core/signals.h"
 
@@ -17,6 +19,9 @@
 #include <csignal>
 #include <sys/ucontext.h>
 #endif
+#include <chrono>
+#include <cstring>
+#include <optional>
 #include <unordered_set>
 #include "exception.h"
 
@@ -56,6 +61,8 @@ Ucontext::Ucontext(siginfo_t const* inf, ucontext_t* raw_context) {
     uc_mcontext.mc_fs = regs.__fs;
     uc_mcontext.mc_gs = regs.__gs;
     uc_mcontext.mc_rip = regs.__rip;
+    uc_mcontext.mc_cs = regs.__cs;
+    uc_mcontext.mc_rflags = regs.__rflags;
     uc_mcontext.mc_addr = reinterpret_cast<uint64_t>(inf->si_addr);
 #elif defined(__FreeBSD__)
     const auto& regs = raw_context->uc_mcontext;
@@ -230,8 +237,6 @@ void Ucontext::SyncHostFromGuest() {
 #endif
 }
 
-std::array<Sigaction, 128> PosixActions{};
-std::array<OrbisKernelExceptionHandler, 128> sceSigactionCallbacks{};
 Sigset g_sigintr{};
 
 #ifndef _WIN32
@@ -396,20 +401,29 @@ s32 PS4_SYSV_ABI posix_sigaltstack(const OrbisKernelExceptionHandlerStack* ss,
     return 0;
 }
 
-s32 PS4_SYSV_ABI posix_sigaction(s32 sig, Sigaction* act, Sigaction* oact) {
-    if (sig < 1 || sig > 128 || sig == POSIX_SIGTHR || sig == POSIX_SIGKILL ||
+static s32 ApplySigaction(s32 sig, const Sigaction* act, Sigaction* oact, bool allow_sigthr) {
+    if (sig < 1 || sig > 128 || (!allow_sigthr && sig == POSIX_SIGTHR) || sig == POSIX_SIGKILL ||
         sig == POSIX_SIGSTOP) {
         *__Error() = POSIX_EINVAL;
         return ORBIS_FAIL;
     }
+    auto& actions = Core::CurProc().posix_actions;
     if (oact != nullptr) {
-        *oact = PosixActions[sig - 1];
+        *oact = actions[sig - 1];
     }
 
     if (act != nullptr) {
-        PosixActions[sig - 1] = *act;
+        actions[sig - 1] = *act;
     }
     return ORBIS_OK;
+}
+
+s32 SysSigaction(s32 sig, const Sigaction* act, Sigaction* oact) {
+    return ApplySigaction(sig, act, oact, true);
+}
+
+s32 PS4_SYSV_ABI posix_sigaction(s32 sig, Sigaction* act, Sigaction* oact) {
+    return ApplySigaction(sig, act, oact, false);
 }
 
 s32 PS4_SYSV_ABI posix_pthread_sigmask(s32 how, const Sigset* set, Sigset* oset) {
@@ -465,6 +479,10 @@ s32 PS4_SYSV_ABI posix_sigprocmask(s32 how, const Sigset* set, Sigset* oset) {
 }
 
 s32 PS4_SYSV_ABI posix_sigpending(Sigset* set) {
+    if (set == nullptr) {
+        *__Error() = POSIX_EFAULT;
+        return ORBIS_FAIL;
+    }
     posix_sigemptyset(set);
 
     for (s32 sig = 1; sig <= 128; sig++) {
@@ -478,6 +496,10 @@ s32 PS4_SYSV_ABI posix_sigpending(Sigset* set) {
 }
 
 s32 PS4_SYSV_ABI posix_sigsuspend(const Sigset* sigmask) {
+    if (sigmask == nullptr) {
+        *__Error() = POSIX_EFAULT;
+        return ORBIS_FAIL;
+    }
     Sigset old_mask{};
     auto& thr = g_curthread;
     thr->GetGuestSigmask(old_mask);
@@ -486,48 +508,136 @@ s32 PS4_SYSV_ABI posix_sigsuspend(const Sigset* sigmask) {
     thr->in_sigsuspend.store(true, std::memory_order_release);
 
     thr->SetGuestSigmask(*sigmask);
+    thr->CancelPoint() = true;
+
+    auto finish_sigsuspend = [&] {
+        thr->CancelPoint() = false;
+        thr->in_sigsuspend.store(false, std::memory_order_release);
+        thr->SetGuestSigmask(old_mask);
+    };
 
     while (!thr->SigsuspendInterrupted().load(std::memory_order_acquire)) {
+        if (thr->ShouldCancel() || IsCurrentProcessTerminating()) {
+            finish_sigsuspend();
+            PthreadTestCancel();
+        }
+        ScopedSafeSuspend safe_suspend;
         thr->SignalSema().acquire();
     }
 
-    thr->in_sigsuspend.store(false, std::memory_order_release);
-
-    thr->SetGuestSigmask(old_mask);
+    finish_sigsuspend();
 
     *__Error() = POSIX_EINTR;
     return ORBIS_FAIL;
 }
 
-s32 PS4_SYSV_ABI posix_sigwait(const Sigset* set, s32* sig) {
-    if (set == nullptr || sig == nullptr) {
-        return POSIX_EINVAL;
+static s32 SigTimedWaitImpl(const Sigset* set, Siginfo* info, const OrbisKernelTimespec* timeout,
+                            s32* out_sig) {
+    if (set == nullptr) {
+        return -POSIX_EINVAL;
+    }
+    std::optional<std::chrono::nanoseconds> wait_dur;
+    if (timeout != nullptr) {
+        if (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1'000'000'000) {
+            return -POSIX_EINVAL;
+        }
+        wait_dur =
+            std::chrono::seconds{timeout->tv_sec} + std::chrono::nanoseconds{timeout->tv_nsec};
     }
 
     auto* thread = g_curthread;
     if (thread == nullptr) {
-        return POSIX_EINVAL;
+        return -POSIX_EINVAL;
     }
 
     thread->SigwaitSet() = *set;
     thread->InSigwait().store(true, std::memory_order_release);
+    thread->CancelPoint() = true;
 
     auto finish = [&] {
+        thread->CancelPoint() = false;
         thread->InSigwait().store(false, std::memory_order_release);
         posix_sigemptyset(&thread->SigwaitSet());
     };
 
+    const auto deadline = wait_dur.has_value()
+                              ? std::optional{std::chrono::steady_clock::now() + *wait_dur}
+                              : std::nullopt;
+
     while (true) {
         const s32 pending = thread->FindPendingSignal(*set);
-
         if (pending != 0 && thread->ConsumeSignal(pending)) {
-            *sig = pending;
+            if (info != nullptr) {
+                std::memset(info, 0, sizeof(*info));
+                info->_si_signo = pending;
+            }
+            if (out_sig != nullptr) {
+                *out_sig = pending;
+            }
             finish();
-            return ORBIS_OK;
+            return pending;
         }
 
-        thread->SignalSema().acquire();
+        if (thread->ShouldCancel() || IsCurrentProcessTerminating()) {
+            finish();
+            PthreadTestCancel();
+        }
+
+        if (deadline.has_value()) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= *deadline) {
+                finish();
+                return -POSIX_EAGAIN;
+            }
+            ScopedSafeSuspend safe_suspend;
+            if (!thread->SignalSema().try_acquire_until(*deadline)) {
+                const s32 final_pending = thread->FindPendingSignal(*set);
+                if (final_pending != 0 && thread->ConsumeSignal(final_pending)) {
+                    if (info != nullptr) {
+                        std::memset(info, 0, sizeof(*info));
+                        info->_si_signo = final_pending;
+                    }
+                    if (out_sig != nullptr) {
+                        *out_sig = final_pending;
+                    }
+                    finish();
+                    return final_pending;
+                }
+                finish();
+                return -POSIX_EAGAIN;
+            }
+        } else {
+            ScopedSafeSuspend safe_suspend;
+            thread->SignalSema().acquire();
+        }
     }
+}
+
+s32 PS4_SYSV_ABI posix_sigwait(const Sigset* set, s32* sig) {
+    if (sig == nullptr) {
+        return POSIX_EINVAL;
+    }
+    const s32 rc = SigTimedWaitImpl(set, nullptr, nullptr, sig);
+    return rc < 0 ? -rc : (rc > 0 ? ORBIS_OK : rc);
+}
+
+s32 PS4_SYSV_ABI posix_sigwaitinfo(const Sigset* set, Siginfo* info) {
+    const s32 rc = SigTimedWaitImpl(set, info, nullptr, nullptr);
+    if (rc < 0) {
+        *__Error() = -rc;
+        return -1;
+    }
+    return rc;
+}
+
+s32 PS4_SYSV_ABI posix_sigtimedwait(const Sigset* set, Siginfo* info,
+                                    const OrbisKernelTimespec* timeout) {
+    const s32 rc = SigTimedWaitImpl(set, info, timeout, nullptr);
+    if (rc < 0) {
+        *__Error() = -rc;
+        return -1;
+    }
+    return rc;
 }
 
 SigHandler PS4_SYSV_ABI posix_signal(s32 sig, SigHandler func) {
@@ -564,7 +674,7 @@ s32 PS4_SYSV_ABI posix_raise(s32 sig) {
 }
 
 void PS4_SYSV_ABI sceCallbackHandler(int sig, Siginfo* info, Ucontext* context) {
-    auto const cb = sceSigactionCallbacks[sig - 1];
+    auto const cb = Core::CurProc().sce_exception_handlers[sig - 1];
     if (!cb) {
         UNREACHABLE(); // should be impossible unless race conditions perhaps
     }
@@ -584,10 +694,11 @@ s32 PS4_SYSV_ABI sceKernelInstallExceptionHandler(s32 signum, OrbisKernelExcepti
     if (!orbis_allowed_signals.contains(signum)) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
-    if (sceSigactionCallbacks[signum - 1] != nullptr) {
+    auto& callbacks = Core::CurProc().sce_exception_handlers;
+    if (callbacks[signum - 1] != nullptr) {
         return ORBIS_KERNEL_ERROR_EAGAIN;
     }
-    sceSigactionCallbacks[signum - 1] = handler;
+    callbacks[signum - 1] = handler;
     LOG_INFO(Lib_Kernel, "Installing signal handler for {}", signum);
     Sigaction act = {};
     act.sa_flags = POSIX_SA_SIGINFO | POSIX_SA_RESTART;
@@ -606,7 +717,7 @@ s32 PS4_SYSV_ABI sceKernelRemoveExceptionHandler(s32 signum) {
     if (!orbis_allowed_signals.contains(signum)) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
-    sceSigactionCallbacks[signum - 1] = nullptr;
+    Core::CurProc().sce_exception_handlers[signum - 1] = nullptr;
     Sigaction act = {};
     act.__sigaction_handler.handler = reinterpret_cast<SigHandler>(POSIX_SIG_DFL);
     posix_sigemptyset(&act.sa_mask);

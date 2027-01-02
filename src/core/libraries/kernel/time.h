@@ -86,8 +86,70 @@ s32 PS4_SYSV_ABI sceKernelConvertUtcToLocaltime(time_t time, time_t* local_time,
 s32 PS4_SYSV_ABI sceKernelUsleep(u32 microseconds);
 s32 PS4_SYSV_ABI posix_clock_gettime(u32 clock_id, OrbisKernelTimespec* ts);
 s32 PS4_SYSV_ABI posix_clock_settime(s32 clock_id, OrbisKernelTimespec* tp);
+s32 PS4_SYSV_ABI posix_clock_getres(u32 clock_id, OrbisKernelTimespec* res);
+s32 PS4_SYSV_ABI posix_gettimeofday(OrbisKernelTimeval* tp, OrbisKernelTimezone* tz);
+s32 PS4_SYSV_ABI posix_nanosleep(const OrbisKernelTimespec* rqtp, OrbisKernelTimespec* rmtp);
+struct OrbisKernelRusage {
+    OrbisKernelTimeval ru_utime;
+    OrbisKernelTimeval ru_stime;
+    s64 ru_maxrss;
+    s64 ru_ixrss;
+    s64 ru_idrss;
+    s64 ru_isrss;
+    s64 ru_minflt;
+    s64 ru_majflt;
+    s64 ru_nswap;
+    s64 ru_inblock;
+    s64 ru_oublock;
+    s64 ru_msgsnd;
+    s64 ru_msgrcv;
+    s64 ru_nsignals;
+    s64 ru_nvcsw;
+    s64 ru_nivcsw;
+};
+static_assert(sizeof(OrbisKernelRusage) == 144);
+
+struct TimezoneTransition {
+    s64 utc_time;
+    s32 offset_seconds;
+    s32 dst_seconds;
+};
+static_assert(sizeof(TimezoneTransition) == 16);
+
+struct OrbisKernelItimerval {
+    OrbisKernelTimeval it_interval;
+    OrbisKernelTimeval it_value;
+};
+static_assert(sizeof(OrbisKernelItimerval) == 32);
+
+struct OrbisKernelItimerspec {
+    OrbisKernelTimespec it_interval;
+    OrbisKernelTimespec it_value;
+};
+static_assert(sizeof(OrbisKernelItimerspec) == 32);
+
+struct OrbisKernelRlimit {
+    s64 rlim_cur;
+    s64 rlim_max;
+};
+static_assert(sizeof(OrbisKernelRlimit) == 16);
+
 s32 PS4_SYSV_ABI posix_settimeofday(OrbisKernelTimeval* _tv, OrbisKernelTimezone* _tz);
 s32 PS4_SYSV_ABI sceKernelSettimeofday(OrbisKernelTimeval* _tv, OrbisKernelTimezone* _tz);
+s32 PS4_SYSV_ABI sceKernelSetTimezoneInfo(const TimezoneTransition* transitions, s32 count);
+s32 PS4_SYSV_ABI posix_getrusage(s32 who, OrbisKernelRusage* ru);
+s32 PS4_SYSV_ABI posix_getrlimit(s32 resource, OrbisKernelRlimit* rlp);
+s32 PS4_SYSV_ABI posix_setrlimit(s32 resource, const OrbisKernelRlimit* rlp);
+s32 PS4_SYSV_ABI posix_getitimer(u32 which, OrbisKernelItimerval* itv);
+s32 PS4_SYSV_ABI posix_setitimer(u32 which, const OrbisKernelItimerval* itv,
+                                 OrbisKernelItimerval* oitv);
+s32 PS4_SYSV_ABI posix_adjtime(const OrbisKernelTimeval* delta, OrbisKernelTimeval* olddelta);
+s32 PS4_SYSV_ABI posix_ktimer_create(u32 clock_id, const void* evp, s32* timerid);
+s32 PS4_SYSV_ABI posix_ktimer_delete(s32 timerid);
+s32 PS4_SYSV_ABI posix_ktimer_settime(s32 timerid, s32 flags, const OrbisKernelItimerspec* value,
+                                      OrbisKernelItimerspec* ovalue);
+s32 PS4_SYSV_ABI posix_ktimer_gettime(s32 timerid, OrbisKernelItimerspec* value);
+s32 PS4_SYSV_ABI posix_ktimer_getoverrun(s32 timerid);
 
 void RegisterTime(HleModuleDefinition& module);
 

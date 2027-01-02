@@ -424,8 +424,8 @@ void Rasterizer::OnSubmit() {
     runtime.TickFrame();
 }
 
-void Rasterizer::OnFence() {
-    texture_cache.ProcessDownloadImages();
+void Rasterizer::OnFence(bool writeback) {
+    texture_cache.ProcessDownloadImages(writeback);
 }
 
 bool Rasterizer::BindResources(const Pipeline* pipeline) {

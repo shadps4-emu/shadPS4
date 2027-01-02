@@ -6,6 +6,7 @@
 #include "core/kernel/address_space.h"
 #include "core/kernel/blockpool.h"
 #include "core/kernel/dmem_map.h"
+#include "core/kernel/process.h"
 #include "core/kernel/vm_map.h"
 #include "core/libraries/libs.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
@@ -50,7 +51,7 @@ static bool CanMerge(VmMap::Tree::iterator a, VmMap::Tree::iterator b, u32 sdk_v
     if (a->protection != b->protection || a->max_protection != b->max_protection) {
         return false;
     }
-    if (a->inheritance != b->inheritance) {
+    if (a->inheritance != b->inheritance || a->owner_pid != b->owner_pid) {
         return false;
     }
     if (a->wired_count != b->wired_count) {
@@ -115,6 +116,8 @@ VmMap::Tree::iterator VmMap::Insert(Tree::iterator prev, VAddr start, VAddr end,
     entry->inheritance = VmInherit::Copy;
     entry->obj_entry_id = m_obj_entry_count++;
     entry->anon_addr = Core::g_guest_caller_address;
+    const auto* cur_proc = TryCurProc();
+    entry->owner_pid = cur_proc ? cur_proc->pid : 0;
 
     if (!name.empty()) {
         const auto len = std::min(name.size(), sizeof(entry->name) - 1);
@@ -176,8 +179,11 @@ VAddr VmMap::FindUsable(VAddr addr, u64 size) const {
 bool VmMap::CoalescePrev(Tree::iterator prev, VAddr start, VAddr end, MemoryProt prot,
                          MemoryProt max_prot, VmEntryFlags eflags, BudgetPtype budget_ptype,
                          std::shared_ptr<VmObject>& object, u64& offset) {
+    const auto* cur_proc = TryCurProc();
+    const s32 cur_pid = cur_proc ? cur_proc->pid : 0;
     if (prev == m_tree.end() || prev->end != start || prev->eflags != eflags ||
-        prev->wired_count != 0 || prev->budget_ptype != budget_ptype) {
+        prev->wired_count != 0 || prev->budget_ptype != budget_ptype ||
+        prev->owner_pid != cur_pid) {
         return false;
     }
 
@@ -288,6 +294,10 @@ KernelError VmMap::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryP
             if (found) {
                 return KernelError::NoMem;
             }
+            if (auto next = std::next(existing);
+                next != m_tree.end() && (addr + size) > next->start) {
+                return KernelError::NoMem;
+            }
             eflags |= VmEntryFlags::GrowsDown;
         } else if (True(flags & MemoryMapFlags::Fixed)) {
             if ((addr >> 47) == 0 && False(flags & MemoryMapFlags::Sanitizer) &&
@@ -317,6 +327,10 @@ KernelError VmMap::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryP
             }
         }
 
+        if (True(eflags & VmEntryFlags::NoFault)) {
+            impl.Protect(addr, size, MemoryPermission::None);
+        }
+
         auto [prev, found] = LookupEntry(addr);
         const bool fresh_anon = !object || (True(flags & MemoryMapFlags::Anon) &&
                                             object->type == VmObjectType::Default);
@@ -344,6 +358,14 @@ KernelError VmMap::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryP
                                                     True(prot & MemoryProt::CpuExec));
                                        });
                 std::memset(reinterpret_cast<void*>(addr), 0, size);
+                break;
+            }
+            case VmObjectType::JitShm: {
+                object->ForEachBacking(entry->offset, size,
+                                       [&](u64 phys_addr, u64 size, u64 map_offset) {
+                                           impl.Map(addr + map_offset, size, phys_addr,
+                                                    True(prot & MemoryProt::CpuExec));
+                                       });
                 break;
             }
             case VmObjectType::Blockpool:
@@ -503,12 +525,17 @@ KernelError VmMap::Delete(VAddr start, VAddr end) {
             if (rasterizer) {
                 rasterizer->RegisterMemory(unmapped_addr, size_to_unmap);
             }
-            if (entry->object && entry->object->type == VmObjectType::Default) {
+            if (entry->object &&
+                (entry->object->type == VmObjectType::Default ||
+                 (entry->object->type == VmObjectType::JitShm && entry->object.use_count() == 1))) {
                 std::vector<PhysRange> freed;
                 entry->object->ForEachBacking(
                     entry->offset, entry->Size(),
                     [&](u64 phys_addr, u64 size, u64) { freed.push_back({phys_addr, size}); });
                 flex_pool.Free(freed);
+                if (entry->object->type == VmObjectType::JitShm) {
+                    entry->object->anon.backing.clear();
+                }
             }
         }
 
@@ -817,7 +844,8 @@ KernelError VmMap::Wire(VAddr start, VAddr end, VmMapWireFlags flags) {
                                    entry->object->IsPageable());
             if (needs_budget && entry->budget_ptype > BudgetPtype::Invalid &&
                 entry->max_protection != MemoryProt::NoAccess) {
-                if (budget.ReserveWire(entry->budget_ptype, entry->Size()) != KernelError::Ok) {
+                if (budget.ReserveWire(entry->budget_ptype, entry->Size(), entry->owner_pid) !=
+                    KernelError::Ok) {
                     entry->wired_count = -1;
                     UnwireRange(first_entry, entry->end, flags);
                     return KernelError::Inval;
@@ -863,7 +891,7 @@ void VmMap::UnwireRange(Tree::iterator first_entry, VAddr upto_addr, VmMapWireFl
         } else if (it->wired_count == 1) {
             it->wired_count = 0;
             if (True(it->eflags & VmEntryFlags::InBudget)) {
-                budget.ReleaseWire(it->budget_ptype, it->Size());
+                budget.ReleaseWire(it->budget_ptype, it->Size(), it->owner_pid);
                 it->eflags &= ~VmEntryFlags::InBudget;
             }
         } else if (it->wired_count > 1) {
@@ -969,6 +997,32 @@ void VmMap::NameRange(VAddr start, VAddr end, std::string_view name) {
             continue;
         }
         ++entry;
+    }
+}
+
+void VmMap::DeleteByPid(s32 pid) {
+    if (pid == 0) {
+        return;
+    }
+    std::scoped_lock lk{lock};
+    VAddr cursor = m_min_offset;
+    for (;;) {
+        auto [it, found] = m_tree.LookupEntry(cursor);
+        if (!found) {
+            ++it;
+        }
+        while (it != m_tree.end() && it->owner_pid != pid) {
+            ++it;
+        }
+        if (it == m_tree.end()) {
+            break;
+        }
+        const VAddr start = it->start;
+        const VAddr end = it->end;
+        cursor = start;
+        if (Delete(start, end) != KernelError::Ok) {
+            cursor = end;
+        }
     }
 }
 

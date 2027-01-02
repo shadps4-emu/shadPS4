@@ -4,6 +4,8 @@
 #include "common/logging/log.h"
 #include "core/file_sys/devices/dmem_device.h"
 #include "core/kernel/kernel.h"
+#include "core/kernel/process.h"
+#include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/memory.h"
 
 namespace Core::Devices {
@@ -26,9 +28,35 @@ KernelError DmemDevice::ioctl(u32 cmd, void* args) {
         auto* data = reinterpret_cast<GetMemoryTypeArgs*>(args);
         return dmem.GetDirectMemoryType(data->addr, &data->mtype, &data->out_start, &data->out_end);
     }
-    case AllocateMemory: {
+    case AllocateMemory:
+    case AllocateMiniAppMemory: {
         auto* data = reinterpret_cast<AllocateMemoryArgs*>(args);
-        return dmem.Allocate(data->search_start, data->search_end, data->size, data->alignment,
+        PAddr search_start = data->search_start;
+        PAddr search_end = data->search_end;
+        if (Core::PrimaryProc().process_type ==
+                Libraries::Kernel::ORBIS_KERNEL_PROCESS_TYPE_SYSTEM &&
+            Core::CurProc().process_type != Libraries::Kernel::ORBIS_KERNEL_PROCESS_TYPE_BIG_APP) {
+            if (search_start < DmemManager::VSH_DMEM_BASE) {
+                search_start = DmemManager::VSH_DMEM_BASE;
+            }
+            if (search_end <= DmemManager::VSH_DMEM_BASE) {
+                search_end = DmemManager::VSH_DMEM_BASE + DmemManager::VSH_DMEM_SIZE;
+            }
+        }
+        return dmem.Allocate(search_start, search_end, data->size, data->alignment,
+                             data->memory_type, &data->search_start);
+    }
+    case AllocateMainMemory: {
+        auto* data = reinterpret_cast<AllocateMemoryArgs*>(args);
+        PAddr search_start = 0;
+        PAddr search_end = memory->GetTotalDirectSize();
+        if (Core::PrimaryProc().process_type ==
+                Libraries::Kernel::ORBIS_KERNEL_PROCESS_TYPE_SYSTEM &&
+            Core::CurProc().process_type != Libraries::Kernel::ORBIS_KERNEL_PROCESS_TYPE_BIG_APP) {
+            search_start = DmemManager::VSH_DMEM_BASE;
+            search_end = DmemManager::VSH_DMEM_BASE + DmemManager::VSH_DMEM_SIZE;
+        }
+        return dmem.Allocate(search_start, search_end, data->size, data->alignment,
                              data->memory_type, &data->search_start);
     }
     case ReleaseMemory: {
@@ -41,13 +69,29 @@ KernelError DmemDevice::ioctl(u32 cmd, void* args) {
     }
     case AvailableMemorySize: {
         auto* data = reinterpret_cast<AvailableMemoryArgs*>(args);
-        return dmem.QueryAvailable(data->search_start, data->search_end, data->alignment,
-                                   &data->search_start, &data->out_size);
+        PAddr search_start = data->search_start;
+        PAddr search_end = data->search_end;
+        if (Core::PrimaryProc().process_type ==
+                Libraries::Kernel::ORBIS_KERNEL_PROCESS_TYPE_SYSTEM &&
+            Core::CurProc().process_type != Libraries::Kernel::ORBIS_KERNEL_PROCESS_TYPE_BIG_APP) {
+            if (search_start < DmemManager::VSH_DMEM_BASE) {
+                search_start = DmemManager::VSH_DMEM_BASE;
+            }
+            if (search_end <= DmemManager::VSH_DMEM_BASE) {
+                search_end = DmemManager::VSH_DMEM_BASE + DmemManager::VSH_DMEM_SIZE;
+            }
+        }
+        return dmem.QueryAvailable(search_start, search_end, data->alignment, &data->search_start,
+                                   &data->out_size);
     }
     case MemoryQuery: {
         auto* data = reinterpret_cast<MemoryQueryArgs*>(args);
         auto* info = reinterpret_cast<::Libraries::Kernel::OrbisQueryInfo*>(data->query_info);
         return dmem.Query(data->addr, data->flags & 1, &info->start, &info->end, &info->memoryType);
+    }
+    case ProtectMemory: {
+        auto* data = reinterpret_cast<ProtectMemoryArgs*>(args);
+        return dmem.Protect(data->start, data->size, data->pid, data->prot);
     }
     default:
         LOG_WARNING(Kernel_Fs, "Unhandled ioctl {:#x}", cmd);

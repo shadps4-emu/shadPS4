@@ -9,8 +9,10 @@
 #include "common/singleton.h"
 #include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
+#include "core/kernel/process.h"
 #include "core/libraries/kernel/file_system.h"
 #include "core/libraries/kernel/kernel.h"
+#include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/net/net.h"
 #include "core/libraries/net/net_error.h"
 #include "core/libraries/net/net_kernel.h"
@@ -76,10 +78,28 @@ void InstallKernelIntegration() {
                 return fd;
             },
         .release = [](s32 fd) { FDTable::Instance()->DeleteHandle(fd); },
+        .close_fd = [](s32 fd) { Libraries::Kernel::posix_close(fd); },
+        .current_pid =
+            [] {
+                const auto* proc = Core::TryCurProc();
+                return proc ? proc->pid : 0;
+            },
+        .parent_socket_fd =
+            [] {
+                const auto* proc = Core::TryCurProc();
+                return proc ? proc->parent_socket_fd : -1;
+            },
+        .clear_parent_socket_fd =
+            [](s32 fd) {
+                if (auto* proc = Core::TryCurProc(); proc && proc->parent_socket_fd == fd) {
+                    proc->parent_socket_fd = -1;
+                }
+            },
     });
     SetKernelErrnoHook([](int orbis_errno) { *Libraries::Kernel::__Error() = orbis_errno; });
     SetSystemHooks({
         .is_online = [] { return EmulatorSettings.IsConnectedToNetwork(); },
+        .dns_servers = NetUtil::NetUtilInternal::GetHostDnsServers,
         .mac_address =
             [](std::array<u8, 6>* mac) {
                 auto* netinfo = Common::Singleton<NetUtil::NetUtilInternal>::Instance();
@@ -126,6 +146,23 @@ void InstallKernelIntegration() {
     });
 }
 
+s32 KernelAbort(s32 fd) {
+    const auto kind = Core::Net::GetObjectKind(fd);
+    if (!kind) {
+        return PosixError(ORBIS_NET_EBADF);
+    }
+    if (*kind == Core::Net::NetObjectKind::Socket) {
+        const auto result = Core::Net::SocketAbort(fd, Core::Net::kSocketAbortPreserveRecv |
+                                                           Core::Net::kSocketAbortPreserveSend);
+        return result.error == Error::Ok ? 0 : PosixError(ToOrbisErrno(result.error));
+    }
+    if (*kind == Core::Net::NetObjectKind::Epoll) {
+        const auto result = Core::Net::EpollAbort(fd, Core::Net::kEpollAbortPreserve);
+        return result.error == Error::Ok ? 0 : PosixError(ToOrbisErrno(result.error));
+    }
+    return 0;
+}
+
 s32 KernelClose(s32 fd) {
     const auto kind = Core::Net::GetObjectKind(fd);
     LOG_DEBUG(Lib_Net, "close({}): {}", fd,
@@ -156,6 +193,7 @@ s64 KernelRead(s32 fd, void* buf, u64 nbytes) {
     if (Core::Net::GetObjectKind(fd) != Core::Net::NetObjectKind::Socket) {
         return PosixError(ORBIS_NET_EBADF);
     }
+    Kernel::ScopedSafeSuspend safe_suspend;
     return Posix(sceNetRecvfrom(fd, buf, nbytes, 0, nullptr, nullptr));
 }
 
@@ -221,32 +259,47 @@ s32 KernelDuplicate(s32 old_fd, s32 new_fd) {
 }
 
 s64 KernelSelect(std::span<Core::Net::SelectEntry> entries, s64 timeout_us) {
-    std::vector<Core::Net::SelectEntry> sockets;
-    sockets.reserve(entries.size());
-    for (auto& e : entries) {
-        e.ready = 0;
-        if (Core::Net::GetObjectKind(e.id) == Core::Net::NetObjectKind::Socket) {
-            sockets.push_back(e);
+    if (Kernel::IsCurrentProcessTerminating() && Kernel::g_curthread != nullptr) {
+        Kernel::PthreadTestCancel();
+    }
+    Core::Net::NetResult result = Core::Net::NetResult::Ok(0);
+    {
+        std::vector<Core::Net::SelectEntry> sockets;
+        sockets.reserve(entries.size());
+        for (auto& entry : entries) {
+            entry.ready = 0;
+            if (Core::Net::GetObjectKind(entry.id) == Core::Net::NetObjectKind::Socket) {
+                sockets.push_back(entry);
+            }
         }
-    }
-    const auto r = Core::Net::SocketSelect(sockets, timeout_us);
-    if (r.error != Error::Ok) {
-        return PosixError(static_cast<int>(r.error));
-    }
-    for (const auto& s : sockets) {
-        for (auto& e : entries) {
-            if (e.id == s.id) {
-                e.ready = s.ready;
+        {
+            Kernel::ScopedSafeSuspend safe_suspend;
+            result = Core::Net::SocketSelect(sockets, timeout_us);
+        }
+        if (result.error == Error::Ok) {
+            for (const auto& socket_entry : sockets) {
+                for (auto& entry : entries) {
+                    if (entry.id == socket_entry.id) {
+                        entry.ready = socket_entry.ready;
+                    }
+                }
             }
         }
     }
-    return r.value;
+    if (Kernel::IsCurrentProcessTerminating() && Kernel::g_curthread != nullptr) {
+        Kernel::PthreadTestCancel();
+    }
+    if (result.error != Error::Ok) {
+        return PosixError(static_cast<int>(result.error));
+    }
+    return result.value;
 }
 
 // libkernel / libScePosix socket calls
 
 int PS4_SYSV_ABI sys_connect(OrbisNetId s, const OrbisNetSockaddr* addr, u32 addrlen) {
     const KeepNetErrno keep;
+    Kernel::ScopedSafeSuspend safe_suspend;
     return static_cast<int>(Posix(sceNetConnect(s, addr, addrlen)));
 }
 
@@ -257,6 +310,7 @@ int PS4_SYSV_ABI sys_bind(OrbisNetId s, const OrbisNetSockaddr* addr, u32 addrle
 
 int PS4_SYSV_ABI sys_accept(OrbisNetId s, OrbisNetSockaddr* addr, u32* paddrlen) {
     const KeepNetErrno keep;
+    Kernel::ScopedSafeSuspend safe_suspend;
     return static_cast<int>(Posix(sceNetAccept(s, addr, paddrlen)));
 }
 
@@ -324,9 +378,33 @@ int PS4_SYSV_ABI sys_socketpair(int family, int type, int protocol, int sv[2]) {
     return 0;
 }
 
+int PS4_SYSV_ABI sys_netcontrol(OrbisNetId s, int cmd, void* buf, u32 len) {
+    LOG_DEBUG(Lib_Net, "s = {}, cmd = {:#x}, len = {}", s, cmd, len);
+    if (s == -1 && cmd < 0) {
+        return PosixError(ORBIS_NET_EINVAL);
+    }
+    return 0;
+}
+
+int PS4_SYSV_ABI sys_netgetiflist(void* list, s32 num, s32 flags) {
+    LOG_DEBUG(Lib_Net, "num = {}, flags = {:#x}", num, flags);
+    if (num < 0 || flags != 0) {
+        return PosixError(ORBIS_NET_EINVAL);
+    }
+    if (num > 0 && list == nullptr) {
+        return PosixError(ORBIS_NET_EFAULT);
+    }
+    return 0;
+}
+
 int PS4_SYSV_ABI sys_netabort(OrbisNetId s, int flags) {
     const KeepNetErrno keep;
     return static_cast<int>(Posix(sceNetSocketAbort(s, flags)));
+}
+
+int PS4_SYSV_ABI sys_netgetsockinfo(OrbisNetId s, OrbisNetSockInfo* info, s32 n, s32 flags) {
+    const KeepNetErrno keep;
+    return static_cast<int>(Posix(sceNetGetSockInfo(s, info, n, flags)));
 }
 
 int PS4_SYSV_ABI sys_socketclose(OrbisNetId s) {
@@ -352,17 +430,20 @@ s64 PS4_SYSV_ABI sys_sendmsg(OrbisNetId s, const OrbisNetMsghdr* msg, int flags)
 
 s64 PS4_SYSV_ABI sys_recv(OrbisNetId s, void* buf, u64 len, int flags) {
     const KeepNetErrno keep;
+    Kernel::ScopedSafeSuspend safe_suspend;
     return Posix(sceNetRecv(s, buf, len, flags));
 }
 
 s64 PS4_SYSV_ABI sys_recvfrom(OrbisNetId s, void* buf, u64 len, int flags, OrbisNetSockaddr* addr,
                               u32* paddrlen) {
     const KeepNetErrno keep;
+    Kernel::ScopedSafeSuspend safe_suspend;
     return Posix(sceNetRecvfrom(s, buf, len, flags, addr, paddrlen));
 }
 
 s64 PS4_SYSV_ABI sys_recvmsg(OrbisNetId s, OrbisNetMsghdr* msg, int flags) {
     const KeepNetErrno keep;
+    Kernel::ScopedSafeSuspend safe_suspend;
     return Posix(sceNetRecvmsg(s, msg, flags));
 }
 

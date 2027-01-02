@@ -107,7 +107,14 @@ int PthreadRwlock::Rdlock(const OrbisKernelTimespec* abstime) {
             return POSIX_ETIMEDOUT;
         }
     } else {
-        lock.lock_shared();
+        ScopedSafeSuspend safe_suspend;
+        while (!lock.try_lock_shared_until(std::chrono::steady_clock::now() +
+                                           std::chrono::milliseconds(1))) {
+            if (IsCurrentProcessTerminating()) {
+                posix_pthread_exit(reinterpret_cast<void*>(1));
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
     }
 
     curthread->rdlock_count++;
@@ -136,7 +143,14 @@ int PthreadRwlock::Wrlock(const OrbisKernelTimespec* abstime) {
             return POSIX_ETIMEDOUT;
         }
     } else {
-        lock.lock();
+        ScopedSafeSuspend safe_suspend;
+        while (
+            !lock.try_lock_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(1))) {
+            if (IsCurrentProcessTerminating()) {
+                posix_pthread_exit(reinterpret_cast<void*>(1));
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
     }
 
     owner = curthread;

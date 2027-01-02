@@ -79,8 +79,14 @@ Error PS4_SYSV_ABI sceSaveDataDialogOpen(const OrbisSaveDataDialogParam* param) 
         return Error::ARG_NULL;
     }
     LOG_DEBUG(Lib_SaveDataDialog, "called param->mode: {}", magic_enum::enum_name(param->mode));
-    ASSERT(param->size == sizeof(OrbisSaveDataDialogParam));
-    ASSERT(param->baseParam.size == sizeof(CommonDialog::BaseParam));
+    if (param->size != sizeof(OrbisSaveDataDialogParam) ||
+        param->baseParam.size != sizeof(CommonDialog::BaseParam)) {
+        return Error::PARAM_INVALID;
+    }
+    if (param->mode == SaveDataDialogMode::ERROR_CODE && param->errorCodeParam == nullptr) {
+        LOG_WARNING(Lib_SaveDataDialog, "Missing error-code dialog parameters");
+        return Error::PARAM_INVALID;
+    }
     g_result = {};
     g_state = SaveDialogState{*param};
     g_status = Status::RUNNING;

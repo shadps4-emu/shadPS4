@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <mutex>
+#include <unordered_set>
+
+#include "core/kernel/process.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/posix_error.h"
 #include "core/libraries/kernel/process.h"
@@ -37,14 +41,35 @@ PthreadAttr PthreadAttrDefault = {
     .cpusetsize = 0,
 };
 
+PthreadAttr DefaultPthreadAttr() {
+    PthreadAttr attr = PthreadAttrDefault;
+    const auto* proc = Core::TryCurProc();
+    if (proc != nullptr &&
+        (proc->process_type == ORBIS_KERNEL_PROCESS_TYPE_SYSTEM || proc->p_dynlib.is_system_proc)) {
+        attr.stacksize_attr = ThrStackDefaultSystem;
+    }
+    return attr;
+}
+
+std::mutex g_attr_mutex;
+std::unordered_set<PthreadAttr*> g_valid_attrs;
+
 int PS4_SYSV_ABI posix_pthread_attr_destroy(PthreadAttrT* attr) {
     if (attr == nullptr || *attr == nullptr) {
         return POSIX_EINVAL;
     }
-    if ((*attr)->cpuset != nullptr) {
-        free((*attr)->cpuset);
+    PthreadAttr* pattr = *attr;
+    {
+        std::scoped_lock lk{g_attr_mutex};
+        if (g_valid_attrs.erase(pattr) == 0) {
+            *attr = nullptr;
+            return POSIX_EINVAL;
+        }
     }
-    delete *attr;
+    if (pattr->cpuset != nullptr) {
+        free(pattr->cpuset);
+    }
+    delete pattr;
     *attr = nullptr;
     return 0;
 }
@@ -131,7 +156,11 @@ int PS4_SYSV_ABI posix_pthread_attr_init(PthreadAttrT* attr) {
     if (pattr == nullptr) {
         return POSIX_ENOMEM;
     }
-    memcpy(pattr, &PthreadAttrDefault, sizeof(PthreadAttr));
+    *pattr = DefaultPthreadAttr();
+    {
+        std::scoped_lock lk{g_attr_mutex};
+        g_valid_attrs.insert(pattr);
+    }
     *attr = pattr;
     return 0;
 }

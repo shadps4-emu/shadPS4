@@ -143,7 +143,7 @@ thread_local ThreadTimer thread_timer;
 } // namespace
 
 bool AccurateSleep(const std::chrono::nanoseconds duration, std::chrono::nanoseconds* remaining,
-                   const bool interruptible) {
+                   const bool interruptible, const std::atomic<bool>* stop_flag) {
     // Zero or negative sleeps is a yield, no timer.
     if (duration.count() <= 0) {
         const auto ret = SleepEx(0, interruptible);
@@ -161,7 +161,14 @@ bool AccurateSleep(const std::chrono::nanoseconds duration, std::chrono::nanosec
     };
     HANDLE timer = thread_timer.Get();
     SetWaitableTimer(timer, &interval, 0, NULL, NULL, 0);
-    const auto ret = WaitForSingleObjectEx(timer, INFINITE, interruptible);
+    DWORD ret = WAIT_OBJECT_0;
+    for (;;) {
+        ret = WaitForSingleObjectEx(timer, INFINITE, interruptible || stop_flag != nullptr);
+        if (ret != WAIT_IO_COMPLETION || interruptible ||
+            (stop_flag != nullptr && stop_flag->load(std::memory_order_acquire))) {
+            break;
+        }
+    }
 
     // After interrupted wait, timer is still armed, if fired later ends next sleep early.
     // Ends timer early so it can be recreated safely.
@@ -198,15 +205,15 @@ void SetCurrentThreadPriority(ThreadPriority new_priority) {
 }
 
 bool AccurateSleep(const std::chrono::nanoseconds duration, std::chrono::nanoseconds* remaining,
-                   const bool interruptible) {
+                   const bool interruptible, const std::atomic<bool>* stop_flag) {
     timespec request = {
         .tv_sec = duration.count() / 1'000'000'000,
         .tv_nsec = duration.count() % 1'000'000'000,
     };
-    timespec remain;
+    timespec remain{};
     int ret;
     while ((ret = nanosleep(&request, &remain)) < 0 && errno == EINTR) {
-        if (interruptible) {
+        if (interruptible || (stop_flag != nullptr && stop_flag->load(std::memory_order_acquire))) {
             break;
         }
         request = remain;
@@ -300,12 +307,15 @@ void AccurateTimer::End() {
 
 std::string GetCurrentThreadName() {
     using namespace Libraries::Kernel;
-    if (g_curthread && !g_curthread->GetName().empty()) {
-        if (g_curthread->tcb && g_curthread->tcb->tcb_fiber) {
-            return fmt::format("{}@@{}", g_curthread->GetName(),
-                               g_curthread->tcb->tcb_fiber->current_fiber->name);
+    if (g_curthread) {
+        std::string name = g_curthread->GetName();
+        if (!name.empty()) {
+            if (g_curthread->tcb && g_curthread->tcb->tcb_fiber) {
+                return fmt::format("{}@@{}", name,
+                                   g_curthread->tcb->tcb_fiber->current_fiber->name);
+            }
+            return name;
         }
-        return g_curthread->GetName();
     }
 #ifdef _WIN32
     PWSTR name{};

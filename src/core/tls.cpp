@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <atomic>
+#include <bit>
 #include <mutex>
 #include "common/arch.h"
 #include "common/assert.h"
@@ -74,6 +76,7 @@ static constexpr u16 ldt_index_total = (ldt_region_size - ldt_region_base) / ldt
 static boost::icl::interval_set<u16> free_ldts{};
 static std::mutex free_ldts_lock;
 static std::once_flag ldt_region_init_flag;
+static std::atomic<bool> ldt_region_initialized{false};
 static pthread_key_t ldt_page_slot = 0;
 
 static void FreeLdtPage(void* raw) {
@@ -93,6 +96,7 @@ static void InitLdtRegion() {
         boost::icl::interval<u16>::right_open(ldt_index_base, ldt_index_base + ldt_index_total);
     ASSERT_MSG(pthread_key_create(&ldt_page_slot, FreeLdtPage) == 0,
                "Failed to create thread LDT page key: {}", errno);
+    ldt_region_initialized.store(true, std::memory_order_release);
 }
 
 void SetTcbBase(void* image_address) {
@@ -103,9 +107,13 @@ void SetTcbBase(void* image_address) {
         // Update TCB in existing page.
         if (image_address != nullptr) {
             std::memcpy(&ldt_page->tcb, image_address, sizeof(Tcb));
+            if (ldt_page->tcb.tcb_self == nullptr) {
+                ldt_page->tcb.tcb_self = static_cast<Tcb*>(image_address);
+            }
         } else {
             std::memset(&ldt_page->tcb, 0, sizeof(Tcb));
         }
+        EnsureTcbSelector();
         return;
     }
 
@@ -151,6 +159,9 @@ void SetTcbBase(void* image_address) {
     ldt_page = reinterpret_cast<LdtPage*>(addr);
     if (image_address != nullptr) {
         std::memcpy(&ldt_page->tcb, image_address, sizeof(Tcb));
+        if (ldt_page->tcb.tcb_self == nullptr) {
+            ldt_page->tcb.tcb_self = static_cast<Tcb*>(image_address);
+        }
     } else {
         std::memset(&ldt_page->tcb, 0, sizeof(Tcb));
     }
@@ -164,6 +175,26 @@ Tcb* GetTcbBase() {
     Tcb* tcb;
     asm volatile("mov %%fs:0x0, %0" : "=r"(tcb));
     return tcb;
+}
+
+void EnsureTcbSelector() {
+    if (!ldt_region_initialized.load(std::memory_order_acquire)) {
+        return;
+    }
+    const auto* ldt_page = static_cast<const LdtPage*>(pthread_getspecific(ldt_page_slot));
+    if (ldt_page == nullptr) {
+        return;
+    }
+    const sel_t expected{
+        .rpl = USER_PRIV,
+        .ti = SEL_LDT,
+        .index = ldt_page->index,
+    };
+    u16 current = 0;
+    asm volatile("mov %%fs, %0" : "=r"(current));
+    if (current != std::bit_cast<u16>(expected)) {
+        asm volatile("mov %0, %%fs" ::"r"(expected));
+    }
 }
 
 #elif defined(ARCH_X86_64)
@@ -220,5 +251,9 @@ thread_local std::once_flag init_tls_flag;
 void InitializeTLS() {
     std::call_once(init_tls_flag, [] { SetTcbBase(Libraries::Kernel::g_curthread->tcb); });
 }
+
+#if !(defined(__APPLE__) && defined(ARCH_X86_64))
+void EnsureTcbSelector() {}
+#endif
 
 } // namespace Core

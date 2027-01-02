@@ -12,6 +12,39 @@
 
 namespace Core {
 
+static void MapBlockRuns(AddressSpace& impl, Vulkan::Rasterizer* rasterizer,
+                         const VmMapEntry& entry, VAddr addr, u64 size, const DmemBlock* vm_blocks,
+                         u32 num_blocks) {
+    u32 block{};
+    u32 pending_blocks{};
+
+    const auto map_memory = [&] {
+        const u32 start_block = block - pending_blocks + 1;
+        impl.Map(addr + Blockpool::ToBytes(start_block), Blockpool::ToBytes(pending_blocks),
+                 Blockpool::ToBytes(vm_blocks[start_block].block));
+        if (rasterizer) {
+            rasterizer->RegisterMemory(addr + Blockpool::ToBytes(start_block),
+                                       Blockpool::ToBytes(pending_blocks));
+        }
+        pending_blocks = 0;
+    };
+
+    for (; block < num_blocks; ++block) {
+        ++pending_blocks;
+        if (block != num_blocks - 1 && (vm_blocks[block + 1].block - vm_blocks[block].block) != 1) {
+            map_memory();
+        }
+    }
+    if (pending_blocks) {
+        --block;
+        map_memory();
+    }
+
+    if (entry.IsGpuMapping() && rasterizer) {
+        rasterizer->MapMemory(addr, size);
+    }
+}
+
 bool Blockpool::Map(VmMapEntry& entry, VAddr addr, u64 size, MemoryProt prot, s32 mtype) {
     const bool onion = mtype == 0;
     const bool writeback = mtype != 3;
@@ -45,35 +78,7 @@ bool Blockpool::Map(VmMapEntry& entry, VAddr addr, u64 size, MemoryProt prot, s3
         }
     }
 
-    u32 block{};
-    u32 pending_blocks{};
-
-    const auto map_memory = [&] {
-        const u32 start_block = block - pending_blocks + 1;
-        impl.Map(addr + ToBytes(start_block), ToBytes(pending_blocks),
-                 ToBytes(vm_blocks[start_block].block));
-        if (rasterizer) {
-            rasterizer->RegisterMemory(addr + ToBytes(start_block), ToBytes(pending_blocks));
-        }
-        pending_blocks = 0;
-    };
-
-    // Defer mapping of physical pages to make failure case simpler
-    for (; block < num_blocks; ++block) {
-        ++pending_blocks;
-        if (block != num_blocks - 1 && (vm_blocks[block + 1].block - vm_blocks[block].block) != 1) {
-            map_memory();
-        }
-    }
-    if (pending_blocks) {
-        --block;
-        map_memory();
-    }
-
-    if (entry.IsGpuMapping()) {
-        rasterizer->MapMemory(addr, size);
-    }
-
+    MapBlockRuns(impl, rasterizer, entry, addr, size, vm_blocks, num_blocks);
     return true;
 }
 
@@ -99,6 +104,41 @@ void Blockpool::Unmap(VmMapEntry& entry, VAddr addr, u64 size) {
     if (rasterizer) {
         rasterizer->RegisterMemory(unmapped_addr, size_to_unmap);
     }
+}
+
+KernelError Blockpool::Move(VmMapEntry& dst_entry, VAddr dst_addr, VmMapEntry& src_entry,
+                            VAddr src_addr, u64 size) {
+    const u32 num_blocks = ToBlocks(size);
+    DmemBlock* src_blocks =
+        src_entry.object->blockpool.blocks.data() + ToBlocks(src_addr - src_entry.start);
+    DmemBlock* dst_blocks =
+        dst_entry.object->blockpool.blocks.data() + ToBlocks(dst_addr - dst_entry.start);
+
+    if (std::any_of(src_blocks, src_blocks + num_blocks,
+                    [](DmemBlock b) { return b.valid == 0; })) {
+        return KernelError::Inval;
+    }
+    if (std::any_of(dst_blocks, dst_blocks + num_blocks,
+                    [](DmemBlock b) { return b.valid != 0; })) {
+        return KernelError::Busy;
+    }
+
+    for (u32 i = 0; i < num_blocks; ++i) {
+        dst_blocks[i] = src_blocks[i];
+        src_blocks[i].raw = 0u;
+    }
+
+    if (src_entry.IsGpuMapping() && rasterizer) {
+        rasterizer->UnmapMemory(src_addr, size);
+    }
+    u64 size_to_unmap = size;
+    const VAddr unmapped_addr = impl.Unmap(src_addr, &size_to_unmap);
+    if (rasterizer) {
+        rasterizer->RegisterMemory(unmapped_addr, size_to_unmap);
+    }
+
+    MapBlockRuns(impl, rasterizer, dst_entry, dst_addr, size, dst_blocks, num_blocks);
+    return KernelError::Ok;
 }
 
 static void ProtectCommittedRuns(AddressSpace& impl, VAddr base, const DmemBlock* blocks,

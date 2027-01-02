@@ -3,10 +3,16 @@
 
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <filesystem>
 #include <memory>
+#include <mutex>
+#include <optional>
+#include <shared_mutex>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "common/enum.h"
 #include "common/sx_lock.h"
@@ -251,6 +257,7 @@ struct LibraryInfo {
     std::string name;
     Loader::Elf elf;
     s32 id{};
+    u32 lazy_plt_id{};
     VAddr image_base{};
     u64 mapsize{};
     VAddr relocbase{};
@@ -344,7 +351,7 @@ private:
     using PendingObject = std::unique_ptr<LibraryInfo, ObjDeleter>;
 
 public:
-    DynlibsInfo();
+    explicit DynlibsInfo(Proc* owner = nullptr);
     ~DynlibsInfo();
     DynlibsInfo(const DynlibsInfo&) = delete;
     DynlibsInfo& operator=(const DynlibsInfo&) = delete;
@@ -354,6 +361,8 @@ public:
     KernelError LoadHleModule(const Libraries::HleModuleDefinition& definition,
                               LibraryInfo*& object, u32 flags);
     KernelError BindHleModuleImports(const Libraries::HleModuleDefinition& definition);
+    void RefreshNeededAndDag(LibraryInfo& root);
+    bool HasLoadedModule(std::string_view name);
     KernelError LoadPrx(std::string_view path, LibraryInfo*& obj, u32 flags);
     s32 AllocHandle();
     KernelError UnloadPrx(s32 handle);
@@ -361,6 +370,14 @@ public:
     LibraryInfo* FindObjByHandle(s32 handle);
     void* Dlsym(s32 handle, std::string_view name, bool encoded = false);
     void SetHeapApi(void* funcs[]);
+    void StopUnloadAll();
+    void SetSkipGuestHeapFree(bool skip) noexcept {
+        skip_guest_heap_free = skip;
+    }
+    void IncrementTlsGeneration() noexcept {
+        tls_generation.fetch_add(1, std::memory_order_release);
+    }
+    void ClearHleImportOverrides() noexcept;
     void DebugDump();
     void DiscardExecObject();
     void AbortExec();
@@ -371,6 +388,7 @@ public:
                                     VAddr& entry_addr);
 
     MemoryManager* p_vmspace;
+    Proc* owner_proc{};
     Common::SxLock sx_bind;
     LibraryInfo* libprogram{};
     LibraryInfo* libkernel{};
@@ -379,6 +397,7 @@ public:
     elf_symbol sym_zero{};
     u32 obj_count{};
     s32 next_handle{1};
+    u32 next_lazy_plt_id{1};
     u32 sdk_version{};
     Stailq<LibraryInfo> objects;
     Stailq<ObjListEntry> list_main;
@@ -388,8 +407,16 @@ public:
     u64 tls_last_offset{};
     u64 tls_last_size{};
     size_t tls_static_size{};
+    void* primary_tls_base{};
+    std::unordered_set<void*> host_tls_allocs;
+    std::atomic<u32> tls_generation{1};
     u32 bits{};
     AppHeapAPI heap_api{};
+    bool is_system_proc{false};
+    bool skip_guest_heap_free{false};
+    std::atomic<bool> has_hle_import_overrides{false};
+    std::shared_mutex hle_override_mutex;
+    std::unordered_map<const VAddr*, VAddr> hle_import_overrides;
 
 private:
     static void InitDag(LibraryInfo& root, u32 object_count);
@@ -398,7 +425,7 @@ private:
     static void SetLoadPrxFlags(LibraryInfo& object, u32 flags);
     bool LookupHleImportSymbol(std::string_view nid, std::string_view library,
                                std::string_view module, u16 version, u8 symbol_type,
-                               VAddr& out_addr);
+                               VAddr& out_addr, LibraryInfo** out_provider = nullptr);
     static bool ParseMangledSymbol(const LibraryInfo& obj, std::string_view name,
                                    std::string_view& nid, std::string_view& library,
                                    std::string_view& module);
@@ -425,12 +452,16 @@ private:
     KernelError AssignStaticTls(LibraryInfo& object);
     LibraryInfo* CreateHleModule(const Libraries::HleModuleDefinition& definition,
                                  KernelError& error);
+    KernelError LoadHleModuleLocked(const Libraries::HleModuleDefinition& definition,
+                                    LibraryInfo*& object, u32 flags, bool relocate = true);
     KernelError BindHleImports(const Libraries::HleModuleDefinition* definition);
     KernelError RelocNonPlt(LibraryInfo& obj);
     KernelError RelocJmpSlots(LibraryInfo& obj);
     KernelError UnlinkNonPltRelocEach(LibraryInfo& obj, LibraryInfo& root);
     KernelError UnlinkPltRelocEach(LibraryInfo& obj, LibraryInfo& root);
     void UnlinkImportedSymbols(LibraryInfo& root);
+    void LoadNeededHleDepsLocked(LibraryInfo& root);
+    void LinkNeededObjectsLocked();
     bool SymLookGlobal(SymLook& req, DoneList& done);
     SymDef SymLookDefault(SymLook& req);
     SymDef FindSymDef(LibraryInfo& obj, u32 symnum, bool in_plt, std::span<SymDef> cache = {});
@@ -439,16 +470,6 @@ private:
     bool ResolveLazyPlt(void* context);
     void LoadCustomModules();
 };
-
-struct Proc {
-    DynlibsInfo p_dynlib;
-    Libraries::HleModuleRegistry hle_modules;
-    Core::NativeThread main_thread;
-    VAddr initial_stack_start{};
-    u64 initial_stack_size{};
-};
-
-Proc& CurProc();
 
 KernelError SysDynlibGetList(Proc& process, s32* handles, u64 capacity, u64* count);
 KernelError SysDynlibGetList2(Proc& process, s32* handles, u64 capacity, u64* count);

@@ -31,6 +31,22 @@ void* GetRip(void* ctx) {
 #endif
 }
 
+void SetRip(void* ctx, void* rip) {
+#if defined(_WIN32)
+    ((EXCEPTION_POINTERS*)ctx)->ContextRecord->Rip = reinterpret_cast<DWORD64>(rip);
+#elif defined(__APPLE__) && defined(ARCH_X86_64)
+    ((ucontext_t*)ctx)->uc_mcontext->__ss.__rip = reinterpret_cast<u64>(rip);
+#elif defined(__APPLE__) && defined(ARCH_ARM64)
+    ((ucontext_t*)ctx)->uc_mcontext->__ss.__pc = reinterpret_cast<u64>(rip);
+#elif defined(__FreeBSD__)
+    ((ucontext_t*)ctx)->uc_mcontext.mc_rip = reinterpret_cast<u64>(rip);
+#elif defined(ARCH_X86_64)
+    ((ucontext_t*)ctx)->uc_mcontext.gregs[REG_RIP] = reinterpret_cast<u64>(rip);
+#else
+#error "Unsupported architecture"
+#endif
+}
+
 bool IsWriteError(void* ctx) {
 #if defined(_WIN32)
     return ((EXCEPTION_POINTERS*)ctx)->ExceptionRecord->ExceptionInformation[0] == 1;

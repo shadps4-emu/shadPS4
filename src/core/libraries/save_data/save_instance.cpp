@@ -104,9 +104,11 @@ SaveInstance::SaveInstance(int slot_num, Libraries::UserService::OrbisUserServic
     corrupt_file_path = sce_sys_path / "corrupted";
 
     mount_point = "/savedata" + std::to_string(slot_num);
+    mount_path = Core::FileSys::MntPoints::SanitizeGuestPath(mount_point).value();
 
     this->exists = fs::exists(param_sfo_path);
-    this->mounted = g_mnt->GetMount(mount_point) != nullptr;
+    const auto* mount = g_mnt->GetMount(mount_path);
+    this->mounted = mount && mount->mount == mount_path;
 }
 
 SaveInstance::~SaveInstance() {
@@ -132,6 +134,7 @@ SaveInstance& SaveInstance::operator=(SaveInstance&& other) noexcept {
     corrupt_file_path = std::move(other.corrupt_file_path);
     param_sfo = std::move(other.param_sfo);
     mount_point = std::move(other.mount_point);
+    mount_path = std::move(other.mount_path);
     max_blocks = other.max_blocks;
     exists = other.exists;
     mounted = other.mounted;
@@ -187,7 +190,7 @@ void SaveInstance::SetupAndMount(bool read_only, bool copy_icon, bool ignore_cor
 
     max_blocks = static_cast<int>(GetMaxBlockFromSFO(param_sfo));
 
-    g_mnt->Mount(save_path, mount_point, read_only);
+    g_mnt->Mount(save_path, mount_path, read_only);
     mounted = true;
     this->read_only = read_only;
 }
@@ -208,7 +211,7 @@ void SaveInstance::Umount() {
     param_sfo = PSF();
 
     fs::remove(corrupt_file_path);
-    g_mnt->Unmount(mount_point);
+    g_mnt->Unmount(mount_path);
 }
 
 void SaveInstance::CreateFiles() {

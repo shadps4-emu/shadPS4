@@ -747,7 +747,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
             case PM4ItOpcode::EventWriteEop: {
                 const auto* event_eop = reinterpret_cast<const PM4CmdEventWriteEop*>(header);
                 if (rasterizer) {
-                    rasterizer->OnFence();
+                    rasterizer->OnFence(event_eop->tc_wb_action_ena.Value());
                 }
                 event_eop->SignalFence(
                     [](void* address, u64 data, u32 num_bytes) {
@@ -853,9 +853,20 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
                 // there are no other submits to yield to we can sleep the thread
                 // instead and allow other tasks to run.
                 const u64* wait_addr = wait_reg_mem->Address<u64*>();
-                if (vo_port->IsVoLabel(wait_addr) &&
+                Libraries::VideoOut::VideoOutPort* wait_port = nullptr;
+                if (vo_port != nullptr && vo_port->IsVoLabel(wait_addr)) {
+                    wait_port = vo_port;
+                } else {
+                    for (auto& port : vo_ports) {
+                        if (port.is_open && port.IsVoLabel(wait_addr)) {
+                            wait_port = &port;
+                            break;
+                        }
+                    }
+                }
+                if (wait_port != nullptr &&
                     num_submits == mapped_queues[GfxQueueId].submits.size()) {
-                    vo_port->WaitVoLabel([&] { return wait_reg_mem->Test(regs.reg_array); });
+                    wait_port->WaitVoLabel([&] { return wait_reg_mem->Test(regs.reg_array); });
                     break;
                 }
                 while (!wait_reg_mem->Test(regs.reg_array)) {
@@ -1222,7 +1233,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
         case PM4ItOpcode::ReleaseMem: {
             const auto* release_mem = reinterpret_cast<const PM4CmdReleaseMem*>(header);
             if (rasterizer) {
-                rasterizer->OnFence();
+                rasterizer->OnFence(release_mem->tc_wb_action_ena.Value());
             }
             release_mem->SignalFence(
                 [pipe_id = queue.pipe_id] {

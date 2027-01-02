@@ -8,7 +8,7 @@
 #include <cstring>
 #include <fmt/format.h>
 #include "common/logging/log.h"
-#include "core/kernel/dynlib.h"
+#include "core/kernel/process.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/process.h"
@@ -57,17 +57,14 @@ struct LibkernelImports {
 };
 
 static const LibkernelImports* g_libkernel{};
-static std::atomic<const LibkernelImports*> g_bound_libkernel{};
 
 static const LibkernelImports* Libkernel() {
-    if (const auto* imports = g_bound_libkernel.load(std::memory_order_acquire)) {
-        return imports;
-    }
     auto& process = Core::CurProc();
     const auto* definition = process.hle_modules.FindModule("libSceNpCommon");
     ASSERT(definition && g_libkernel);
-    ASSERT(process.p_dynlib.BindHleModuleImports(*definition) == Core::KernelError::Ok);
-    g_bound_libkernel.store(g_libkernel, std::memory_order_release);
+    if (!definition->imports_bound) {
+        ASSERT(process.p_dynlib.BindHleModuleImports(*definition) == Core::KernelError::Ok);
+    }
     return g_libkernel;
 }
 
@@ -604,7 +601,6 @@ void PS4_SYSV_ABI sceNpCalloutTermCtx(OrbisNpCalloutContext* callout_ctx) {
 
 void RegisterLib(HleModuleDefinition& module) {
     g_libkernel = &module.AddImports<LibkernelImports>("libkernel", "libkernel", 1);
-    g_bound_libkernel.store(nullptr, std::memory_order_relaxed);
 
     auto& lib_compat = module.AddLibrary("libSceNpCommonCompat", 1, "libSceNpCommon");
     lib_compat.Export<&sceNpCmpNpId>("i8UmXTSq7N4");

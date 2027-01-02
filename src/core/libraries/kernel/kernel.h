@@ -41,6 +41,8 @@ enum OrbisKernelProcessType : s32 {
 
 s32 PS4_SYSV_ABI sceKernelGetProcessType(s32 pid);
 s32 PS4_SYSV_ABI sceKernelGetOpenPsId(void* psid);
+s32 PS4_SYSV_ABI sceKernelGetOpenPsIdForSystem(void* psid);
+s32 PS4_SYSV_ABI sceKernelGetIdPs(void* idps);
 
 struct AuthInfoData {
     u64 paid;
@@ -48,6 +50,10 @@ struct AuthInfoData {
     u64 attrs[4];
     u64 ucred[8];
 };
+
+s32 PS4_SYSV_ABI get_authinfo(s32 pid, AuthInfoData* p2);
+s32 PS4_SYSV_ABI get_self_auth_info(const char* path, AuthInfoData* p2);
+s32 PS4_SYSV_ABI kernel_ioctl(s32 fd, u32 cmd, void* arg);
 
 enum OrbisKernelTitleWorkaroundBits {
     BUG107292_EXTRA_USB_AUDIO_DEVICE = 0x0,
@@ -134,6 +140,9 @@ struct OrbisKernelAppInfo {
     OrbisKernelTitleWorkaround title_workaround;
 };
 
+s32 PS4_SYSV_ABI sceKernelGetAppInfo(s32 pid, OrbisKernelAppInfo* app_info);
+
+void InitKernelRuntime();
 void RegisterLib(HleModuleDefinition& module);
 
 s32 PS4_SYSV_ABI posix_sysctl(const s32* name, u32 namelen, void* oldp, size_t* oldlenp,
@@ -286,5 +295,17 @@ static_assert(offsetof(OrbisNotificationRequest, icon_uri) == 0x42d);
 
 s32 PS4_SYSV_ABI sceKernelSendNotificationRequest(s32 device, const OrbisNotificationRequest* req,
                                                   size_t size, s32 blocking);
+
+struct OrbisKernelUuid {
+    u32 timeLow;
+    u16 timeMid;
+    u16 timeHiAndVersion;
+    u8 clockSeqHiAndReserved;
+    u8 clockSeqLow;
+    u8 node[6];
+};
+static_assert(sizeof(OrbisKernelUuid) == 0x10);
+
+s32 PS4_SYSV_ABI sceKernelUuidCreate(OrbisKernelUuid* orbisUuid);
 
 } // namespace Libraries::Kernel

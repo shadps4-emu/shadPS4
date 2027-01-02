@@ -16,6 +16,8 @@ struct HleModuleDefinition;
 
 namespace Libraries::Kernel {
 
+struct OrbisKernelTimespec;
+
 using OrbisKernelExceptionHandler = PS4_SYSV_ABI void (*)(int, void*);
 struct OrbisKernelExceptionHandlerStack {
     void* ss_sp;
@@ -155,6 +157,18 @@ struct Sigaction {
 
 s32 NativeToOrbisSignal(s32 s);
 
+s32 PS4_SYSV_ABI posix_sigaltstack(const OrbisKernelExceptionHandlerStack* ss,
+                                   OrbisKernelExceptionHandlerStack* old_ss);
+s32 PS4_SYSV_ABI posix_sigaction(s32 sig, Sigaction* act, Sigaction* oact);
+s32 SysSigaction(s32 sig, const Sigaction* act, Sigaction* oact);
+s32 PS4_SYSV_ABI posix_pthread_sigmask(s32 how, const Sigset* set, Sigset* oset);
+s32 PS4_SYSV_ABI posix_sigprocmask(s32 how, const Sigset* set, Sigset* oset);
+s32 PS4_SYSV_ABI posix_sigpending(Sigset* set);
+s32 PS4_SYSV_ABI posix_sigsuspend(const Sigset* sigmask);
+s32 PS4_SYSV_ABI posix_sigwait(const Sigset* set, s32* sig);
+s32 PS4_SYSV_ABI posix_sigwaitinfo(const Sigset* set, Siginfo* info);
+s32 PS4_SYSV_ABI posix_sigtimedwait(const Sigset* set, Siginfo* info,
+                                    const OrbisKernelTimespec* timeout);
 s32 PS4_SYSV_ABI posix_sigemptyset(Sigset* s);
 s32 PS4_SYSV_ABI posix_sigfillset(Sigset* s);
 s32 PS4_SYSV_ABI posix_sigaddset(Sigset* s, s32 sig);

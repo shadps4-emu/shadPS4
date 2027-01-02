@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <shared_mutex>
 #include <unordered_set>
 #include <vector>
 #include <Zydis/Zydis.h>
@@ -31,8 +32,13 @@
 #include "common/types.h"
 #include "common/uint128.h"
 #include "core/kernel/kernel.h"
+#include "core/kernel/process.h"
+#include "core/kernel/syscalls.h"
+#include "core/libraries/kernel/process.h"
+#include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/kernel/time.h"
 #include "core/signals.h"
+#include "core/thread.h"
 #include "core/tls.h"
 #include "cpu_patches.h"
 
@@ -145,6 +151,28 @@ static Xbyak::Address ZydisToXbyakMemoryOperand(void* address,
 
     return ptr[expression];
 }
+
+#if defined(__APPLE__)
+static bool FilterAppleTcbAccess(const ZydisDecodedOperand* operands) {
+    const auto& dst_op = operands[0];
+    const auto& src_op = operands[1];
+
+    return src_op.type == ZYDIS_OPERAND_TYPE_MEMORY && src_op.mem.segment == ZYDIS_REGISTER_FS &&
+           src_op.mem.base == ZYDIS_REGISTER_NONE && src_op.mem.index == ZYDIS_REGISTER_NONE &&
+           src_op.mem.disp.value > 0 && src_op.mem.disp.value < sizeof(Core::Tcb) &&
+           dst_op.type == ZYDIS_OPERAND_TYPE_REGISTER && dst_op.reg.value >= ZYDIS_REGISTER_RAX &&
+           dst_op.reg.value <= ZYDIS_REGISTER_R15;
+}
+
+static void GenerateAppleTcbAccess(void*, const ZydisDecodedInstruction&,
+                                   const ZydisDecodedOperand* operands, Xbyak::CodeGenerator& c) {
+    const auto dst = ZydisToXbyakRegisterOperand(operands[0]);
+    const auto offset = static_cast<int>(operands[1].mem.disp.value);
+    c.putSeg(fs);
+    c.mov(dst, qword[Xbyak::RegExp{}]);
+    c.mov(dst, qword[dst + offset]);
+}
+#endif
 
 static bool FilterTcbAccess(const ZydisDecodedOperand* operands) {
     const auto& dst_op = operands[0];
@@ -1019,10 +1047,96 @@ static const bool need_tcb_trampoline = true;
 static const bool need_tcb_trampoline = false;
 #endif
 
+static void* GetSyscallTrampoline() {
+    static Xbyak::CodeGenerator trampoline(4096);
+    static std::once_flag once;
+    std::call_once(once, [] {
+        trampoline.lea(r11, ptr[rsp + 136]);
+        trampoline.pushfq();
+        trampoline.push(rcx);
+        trampoline.push(r9);
+        trampoline.push(r8);
+        trampoline.push(r10);
+        trampoline.push(rdx);
+        trampoline.push(rsi);
+        trampoline.push(rdi);
+        trampoline.push(rax);
+        trampoline.push(rcx);
+        trampoline.push(r11);
+
+        trampoline.mov(r11, rsp);
+        trampoline.and_(rsp, -16);
+        trampoline.sub(rsp, 272);
+        trampoline.mov(qword[rsp + 256], r11);
+        for (int i = 0; i < 16; ++i) {
+            trampoline.movaps(ptr[rsp + i * 16], Xbyak::Xmm(i));
+        }
+#ifdef _WIN32
+        trampoline.mov(rcx, r11);
+        trampoline.sub(rsp, 32);
+#else
+        trampoline.mov(rdi, r11);
+#endif
+        trampoline.mov(rax, reinterpret_cast<uintptr_t>(&Core::DispatchGuestSyscall));
+        trampoline.call(rax);
+#ifdef _WIN32
+        trampoline.add(rsp, 32);
+#endif
+        for (int i = 0; i < 16; ++i) {
+            trampoline.movaps(Xbyak::Xmm(i), ptr[rsp + i * 16]);
+        }
+        trampoline.mov(rsp, qword[rsp + 256]);
+
+        trampoline.add(rsp, 16);
+        trampoline.pop(rax);
+        trampoline.pop(rdi);
+        trampoline.pop(rsi);
+        trampoline.pop(rdx);
+        trampoline.pop(r10);
+        trampoline.pop(r8);
+        trampoline.pop(r9);
+        trampoline.pop(rcx);
+        trampoline.popfq();
+        trampoline.ret();
+        trampoline.ready();
+    });
+    return const_cast<u8*>(trampoline.getCode());
+}
+
+static void GenerateGuestSyscall(void* address, const ZydisDecodedInstruction& instruction,
+                                 const ZydisDecodedOperand*, Xbyak::CodeGenerator& c) {
+    const uintptr_t after_syscall = reinterpret_cast<uintptr_t>(address) + instruction.length;
+    c.lea(rsp, ptr[rsp - 128]);
+    c.mov(rcx, after_syscall);
+    c.mov(r11, reinterpret_cast<uintptr_t>(GetSyscallTrampoline()));
+    c.call(r11);
+    c.lea(rsp, ptr[rsp + 128]);
+}
+
+static bool IsInt44Instruction(const ZydisDecodedInstruction& instruction,
+                               const ZydisDecodedOperand* operands) {
+    return instruction.mnemonic == ZYDIS_MNEMONIC_INT && instruction.operand_count_visible >= 1 &&
+           operands[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE && operands[0].imm.value.u == 0x44;
+}
+
+static bool FilterInt44(const ZydisDecodedOperand* operands) {
+    return operands[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE && operands[0].imm.value.u == 0x44;
+}
+
+static void GenerateGuestInt44(void*, const ZydisDecodedInstruction&, const ZydisDecodedOperand*,
+                               Xbyak::CodeGenerator& c) {
+    c.db(0x0F);
+    c.db(0x0B);
+}
+
 static const std::unordered_map<ZydisMnemonic, std::vector<PatchInfo>> Patches = {
     // Guest TSC scaling
     {ZYDIS_MNEMONIC_RDTSC, {{FilterAlways, GenerateScaledGuestRdtsc, true}}},
     {ZYDIS_MNEMONIC_RDTSCP, {{FilterAlways, GenerateScaledGuestRdtsc, true}}},
+
+    // Guest syscalls and fatal software traps
+    {ZYDIS_MNEMONIC_SYSCALL, {{FilterAlways, GenerateGuestSyscall, true}}},
+    {ZYDIS_MNEMONIC_INT, {{FilterInt44, GenerateGuestInt44, false}}},
 
     // SSE4a
     {ZYDIS_MNEMONIC_EXTRQ, {{FilterNoSSE4a, GenerateEXTRQ, true}}},
@@ -1035,10 +1149,11 @@ static const std::unordered_map<ZydisMnemonic, std::vector<PatchInfo>> Patches =
     {ZYDIS_MNEMONIC_VRCPPS, {{FilterIntelCPU, GenerateVRCPPS, true}}},
 
 #if defined(__APPLE__)
-    // Rosetta 2
+    // Rosetta 2 and dynamic LDT TCB field dereference
     {ZYDIS_MNEMONIC_VCMPSS, {{FilterNegatedScalarCompare, GenerateNegatedScalarCompare, true}}},
     {ZYDIS_MNEMONIC_VMASKMOVPS, {{FilterRosetta, GenerateVMASKMOV, true}}},
     {ZYDIS_MNEMONIC_VMASKMOVPD, {{FilterRosetta, GenerateVMASKMOV, true}}},
+    {ZYDIS_MNEMONIC_MOV, {{FilterAppleTcbAccess, GenerateAppleTcbAccess, true}}},
 #else
     // FS segment patches
     // For most of these, Windows needs a trampoline while other platforms do not.
@@ -1063,9 +1178,11 @@ struct PatchModule {
     /// Tracker for patched code locations.
     std::set<u8*> patched;
 
-    /// Addresses where RDTSC/RDTSCP was replaced with UD2 because no 5-byte/2-byte patch fit.
+    /// Addresses where RDTSC/RDTSCP/SYSCALL/INT44 was replaced with UD2.
     std::unordered_set<u8*> ud2_rdtsc;
     std::unordered_set<u8*> ud2_rdtscp;
+    std::unordered_set<u8*> ud2_syscall;
+    std::unordered_set<u8*> ud2_int44;
 
     /// Code generator for patching the module.
     Xbyak::CodeGenerator patch_gen;
@@ -1082,7 +1199,7 @@ struct PatchModule {
         : start(module_ptr), end(module_ptr + module_size), patch_gen(module_size, module_ptr),
           trampoline_gen(trampoline_size, trampoline_ptr) {}
 };
-static std::mutex modules_mutex;
+static std::shared_mutex modules_mutex;
 static std::map<u64, std::shared_ptr<PatchModule>> modules;
 
 static bool HandleTrampolineError(PatchModule* module, const Xbyak::Error& error) {
@@ -1098,7 +1215,7 @@ static bool HandleTrampolineError(PatchModule* module, const Xbyak::Error& error
 }
 
 static std::shared_ptr<PatchModule> GetModule(const void* ptr) {
-    std::scoped_lock lock{modules_mutex};
+    std::shared_lock lock{modules_mutex};
     auto upper_bound = modules.upper_bound(reinterpret_cast<u64>(ptr));
     if (upper_bound == modules.begin()) {
         return nullptr;
@@ -1214,6 +1331,9 @@ static std::pair<bool, u64> TryPatch(u8* code, PatchModule* module, bool allow_t
                     // Fill remaining space with nops.
                     patch_gen.nop(instruction.length - patch_size);
 
+                    if (IsInt44Instruction(instruction, operands)) {
+                        module->ud2_int44.insert(code);
+                    }
                     module->patched.insert(code);
                     LOG_DEBUG(Core, "Patched instruction '{}' at: {}",
                               ZydisMnemonicGetString(instruction.mnemonic), fmt::ptr(code));
@@ -1382,6 +1502,180 @@ static bool TryExecuteScaledRdtscTrap(void* ctx, void* code_address) {
     return true;
 }
 
+static void ReadTrapRegs(void* ctx, SyscallRegs& regs) {
+#if defined(_WIN32)
+    const auto* record = ((EXCEPTION_POINTERS*)ctx)->ContextRecord;
+    regs.rax = record->Rax;
+    regs.rdi = record->Rdi;
+    regs.rsi = record->Rsi;
+    regs.rdx = record->Rdx;
+    regs.r10 = record->R10;
+    regs.r8 = record->R8;
+    regs.r9 = record->R9;
+    regs.rcx = record->Rcx;
+    regs.rsp = record->Rsp;
+    regs.rflags = record->EFlags;
+#elif defined(__APPLE__)
+    const auto& ss = ((ucontext_t*)ctx)->uc_mcontext->__ss;
+    regs.rax = ss.__rax;
+    regs.rdi = ss.__rdi;
+    regs.rsi = ss.__rsi;
+    regs.rdx = ss.__rdx;
+    regs.r10 = ss.__r10;
+    regs.r8 = ss.__r8;
+    regs.r9 = ss.__r9;
+    regs.rcx = ss.__rcx;
+    regs.rsp = ss.__rsp;
+    regs.rflags = ss.__rflags;
+#elif defined(__FreeBSD__)
+    const auto& mc = ((ucontext_t*)ctx)->uc_mcontext;
+    regs.rax = mc.mc_rax;
+    regs.rdi = mc.mc_rdi;
+    regs.rsi = mc.mc_rsi;
+    regs.rdx = mc.mc_rdx;
+    regs.r10 = mc.mc_r10;
+    regs.r8 = mc.mc_r8;
+    regs.r9 = mc.mc_r9;
+    regs.rcx = mc.mc_rcx;
+    regs.rsp = mc.mc_rsp;
+    regs.rflags = mc.mc_rflags;
+#else
+    const auto* gregs = ((ucontext_t*)ctx)->uc_mcontext.gregs;
+    regs.rax = static_cast<u64>(gregs[REG_RAX]);
+    regs.rdi = static_cast<u64>(gregs[REG_RDI]);
+    regs.rsi = static_cast<u64>(gregs[REG_RSI]);
+    regs.rdx = static_cast<u64>(gregs[REG_RDX]);
+    regs.r10 = static_cast<u64>(gregs[REG_R10]);
+    regs.r8 = static_cast<u64>(gregs[REG_R8]);
+    regs.r9 = static_cast<u64>(gregs[REG_R9]);
+    regs.rcx = static_cast<u64>(gregs[REG_RCX]);
+    regs.rsp = static_cast<u64>(gregs[REG_RSP]);
+    regs.rflags = static_cast<u64>(gregs[REG_EFL]);
+#endif
+}
+
+static void WriteTrapResult(void* ctx, const SyscallRegs& regs) {
+#if defined(_WIN32)
+    auto* record = ((EXCEPTION_POINTERS*)ctx)->ContextRecord;
+    record->Rax = regs.rax;
+    record->Rdx = regs.rdx;
+    record->EFlags = static_cast<DWORD>((record->EFlags & ~1UL) | (regs.rflags & 1ULL));
+#elif defined(__APPLE__)
+    auto& ss = ((ucontext_t*)ctx)->uc_mcontext->__ss;
+    ss.__rax = regs.rax;
+    ss.__rdx = regs.rdx;
+    ss.__rflags = (ss.__rflags & ~1ULL) | (regs.rflags & 1ULL);
+#elif defined(__FreeBSD__)
+    auto& mc = ((ucontext_t*)ctx)->uc_mcontext;
+    mc.mc_rax = regs.rax;
+    mc.mc_rdx = regs.rdx;
+    mc.mc_rflags = (mc.mc_rflags & ~1LL) | (regs.rflags & 1ULL);
+#else
+    auto* gregs = ((ucontext_t*)ctx)->uc_mcontext.gregs;
+    gregs[REG_RAX] = static_cast<greg_t>(regs.rax);
+    gregs[REG_RDX] = static_cast<greg_t>(regs.rdx);
+    gregs[REG_EFL] =
+        static_cast<greg_t>((static_cast<u64>(gregs[REG_EFL]) & ~1ULL) | (regs.rflags & 1ULL));
+#endif
+}
+
+static void PS4_SYSV_ABI ChildFatalAbortOnHost(void*) {
+    Libraries::Kernel::exit(-1);
+}
+
+static void GuestChildFatalAbortTrampoline() {
+    RunOnHostSyscallStack(nullptr, &ChildFatalAbortOnHost);
+    Libraries::Kernel::exit(-1);
+}
+
+bool RedirectChildFatalAbort(void* ctx) {
+    auto* proc = Core::TryCurProc();
+    if (ctx == nullptr || proc == nullptr || proc->pid == Core::PrimaryProc().pid) {
+        return false;
+    }
+    SyscallRegs regs{};
+    ReadTrapRegs(ctx, regs);
+    const u64 trampoline_rsp = (regs.rsp & ~15ULL) - 128 - 8;
+    const u64 trampoline_rip = reinterpret_cast<u64>(&GuestChildFatalAbortTrampoline);
+#if defined(_WIN32)
+    auto* record = ((EXCEPTION_POINTERS*)ctx)->ContextRecord;
+    record->Rsp = trampoline_rsp;
+    record->Rip = trampoline_rip;
+#elif defined(__APPLE__)
+    auto& ss = ((ucontext_t*)ctx)->uc_mcontext->__ss;
+    ss.__rsp = trampoline_rsp;
+    ss.__rip = trampoline_rip;
+#elif defined(__FreeBSD__)
+    auto& mc = ((ucontext_t*)ctx)->uc_mcontext;
+    mc.mc_rsp = trampoline_rsp;
+    mc.mc_rip = trampoline_rip;
+#else
+    auto* gregs = ((ucontext_t*)ctx)->uc_mcontext.gregs;
+    gregs[REG_RSP] = static_cast<greg_t>(trampoline_rsp);
+    gregs[REG_RIP] = static_cast<greg_t>(trampoline_rip);
+#endif
+    return true;
+}
+
+static bool TryExecuteSyscallOrInt44Trap(void* ctx, void* code_address) {
+    auto module = GetContainingModule(code_address);
+    if (module == nullptr) {
+        return false;
+    }
+    auto* addr = static_cast<u8*>(code_address);
+    bool is_syscall = false;
+    bool is_int44 = false;
+    {
+        std::unique_lock lock{module->mutex};
+        is_syscall = module->ud2_syscall.contains(addr);
+        if (!is_syscall) {
+            is_int44 = module->ud2_int44.contains(addr);
+        }
+    }
+    if (is_int44) {
+        SyscallRegs regs{};
+        ReadTrapRegs(ctx, regs);
+        const u64 caller_rip = regs.rsp != 0 ? *reinterpret_cast<const u64*>(regs.rsp) : 0;
+        if (auto* proc = Core::TryCurProc();
+            proc != nullptr && proc->pid != Core::PrimaryProc().pid) {
+            LOG_CRITICAL(Core,
+                         "Child process {} (pid={}) fatal int 0x44 trap at {} (module base {}, "
+                         "offset {:#x}, caller {:#x}, rax={:#x} rdi={:#x} rsi={:#x})",
+                         proc->process_name, proc->pid, fmt::ptr(code_address),
+                         fmt::ptr(module->start), addr - module->start, caller_rip, regs.rax,
+                         regs.rdi, regs.rsi);
+            return RedirectChildFatalAbort(ctx);
+        }
+        UNREACHABLE_MSG(
+            "Guest fatal int 0x44 trap at {} (module base {}, offset {:#x}, caller {:#x}, "
+            "rax={:#x} rdi={:#x} rsi={:#x})",
+            fmt::ptr(code_address), fmt::ptr(module->start), addr - module->start, caller_rip,
+            regs.rax, regs.rdi, regs.rsi);
+    }
+    if (!is_syscall) {
+        return false;
+    }
+
+    auto* host_ctx = Libraries::Kernel::g_curhostthread;
+    void* const prev_trap_ctx =
+        host_ctx != nullptr
+            ? host_ctx->active_trap_host_ucontext.exchange(ctx, std::memory_order_release)
+            : nullptr;
+    SCOPE_EXIT {
+        if (host_ctx != nullptr) {
+            host_ctx->active_trap_host_ucontext.store(prev_trap_ctx, std::memory_order_release);
+        }
+    };
+
+    SyscallRegs regs{};
+    regs.rip = reinterpret_cast<u64>(code_address) + 2;
+    ReadTrapRegs(ctx, regs);
+    DispatchGuestSyscall(&regs);
+    WriteTrapResult(ctx, regs);
+    IncrementRip(ctx, 2);
+    return true;
+}
+
 static bool TryExecuteIllegalInstruction(void* ctx, void* code_address) {
     // We need to decode the instruction to find out what it is. Normally we'd use a fully fleshed
     // out decoder like Zydis, however Zydis does a bunch of stuff that impact performance that we
@@ -1524,7 +1818,7 @@ static bool TryPatchJit(void* code_address) {
     }
 
     // Return early if already patched, in case multiple threads signaled at the same time.
-    if (std::ranges::find(module->patched, code) != module->patched.end()) {
+    if (module->patched.contains(code)) {
         return true;
     }
 
@@ -1760,6 +2054,57 @@ bool WritesRegister(const DecodedCodeInstruction& decoded, ZydisRegister reg) {
                                               0 &&
                                           IsSameRegister(operand.reg.value, reg);
                                });
+}
+
+std::optional<uintptr_t> ResolveLeaIndirectJump(const DecodedFunction& function,
+                                                uintptr_t branch_address, uintptr_t segment_start,
+                                                uintptr_t segment_end) {
+    const auto branch = function.instructions.find(branch_address);
+    if (branch == function.instructions.end() ||
+        branch->second.instruction.mnemonic != ZYDIS_MNEMONIC_JMP ||
+        branch->second.operands[0].type != ZYDIS_OPERAND_TYPE_REGISTER) {
+        return std::nullopt;
+    }
+    const ZydisRegister target_reg = branch->second.operands[0].reg.value;
+
+    constexpr size_t MaxInterveningInstructions = 4;
+    auto cursor = branch;
+    for (size_t count = 0; count <= MaxInterveningInstructions; ++count) {
+        if (cursor == function.instructions.begin()) {
+            return std::nullopt;
+        }
+        const auto prev = std::prev(cursor);
+        if (prev->first + prev->second.instruction.length != cursor->first ||
+            IsControlFlowTerminator(prev->second.instruction)) {
+            return std::nullopt;
+        }
+        cursor = prev;
+        const auto& decoded = cursor->second;
+        if (!WritesRegister(decoded, target_reg)) {
+            continue;
+        }
+        if (decoded.instruction.mnemonic != ZYDIS_MNEMONIC_LEA ||
+            decoded.operands[0].type != ZYDIS_OPERAND_TYPE_REGISTER ||
+            !IsSameRegister(decoded.operands[0].reg.value, target_reg) ||
+            decoded.operands[1].type != ZYDIS_OPERAND_TYPE_MEMORY ||
+            decoded.operands[1].mem.base != ZYDIS_REGISTER_RIP ||
+            decoded.operands[1].mem.index != ZYDIS_REGISTER_NONE) {
+            return std::nullopt;
+        }
+        ZyanU64 target{};
+        if (!ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&decoded.instruction, &decoded.operands[1],
+                                                   decoded.address, &target)) ||
+            target < segment_start || target >= segment_end) {
+            return std::nullopt;
+        }
+        if (std::ranges::any_of(function.branch_targets, [&](uintptr_t bt) {
+                return bt > decoded.address && bt <= branch_address;
+            })) {
+            return std::nullopt;
+        }
+        return static_cast<uintptr_t>(target);
+    }
+    return std::nullopt;
 }
 
 std::optional<std::vector<uintptr_t>> ResolveBoundedJumpTable(
@@ -2008,6 +2353,18 @@ DecodedFunction DecodeFunction(uintptr_t function_start, uintptr_t function_end,
             if (resolved_indirect_branches.contains(branch_address)) {
                 continue;
             }
+            if (const auto lea_target =
+                    ResolveLeaIndirectJump(function, branch_address, segment_start, segment_end)) {
+                resolved_indirect_branches.insert(branch_address);
+                if (*lea_target >= function_start && *lea_target < function_end) {
+                    function.branch_targets.insert(*lea_target);
+                    if (!visited.contains(*lea_target)) {
+                        blocks.push_back(*lea_target);
+                        discovered_block = true;
+                    }
+                }
+                continue;
+            }
             const auto targets = ResolveBoundedJumpTable(function, branch_address, function_start,
                                                          function_end, segment_start, segment_end);
             if (!targets) {
@@ -2236,9 +2593,11 @@ struct RdtscPatchStats {
 
 static bool CanRelocateRdtscNeighbor(const DecodedCodeInstruction& decoded,
                                      bool allow_cpu_patches) {
-    if (decoded.instruction.meta.category == ZYDIS_CATEGORY_SYSCALL ||
-        decoded.instruction.meta.category == ZYDIS_CATEGORY_SYSRET ||
+    if (decoded.instruction.meta.category == ZYDIS_CATEGORY_SYSRET ||
         decoded.instruction.meta.category == ZYDIS_CATEGORY_INTERRUPT) {
+        return false;
+    }
+    if (decoded.instruction.meta.category == ZYDIS_CATEGORY_SYSCALL && !allow_cpu_patches) {
         return false;
     }
     if (!allow_cpu_patches && ((decoded.instruction.attributes &
@@ -2255,9 +2614,19 @@ static bool CanRelocateNeighbor(const DecodedCodeInstruction& decoded, bool rdts
                                     !rdtsc_only || rewrite_sites.contains(decoded.address));
 }
 
+static bool IsMandatoryStaticInstruction(const DecodedCodeInstruction& decoded) {
+    return IsRdtscMnemonic(decoded.instruction.mnemonic) ||
+           decoded.instruction.mnemonic == ZYDIS_MNEMONIC_SYSCALL ||
+           IsInt44Instruction(decoded.instruction, decoded.operands.data());
+}
+
 static bool TryInstallRdtscTrap(PatchModule* module, uintptr_t address,
-                                const ZydisDecodedInstruction& instruction) {
-    if (!IsRdtscMnemonic(instruction.mnemonic) || instruction.length < 2) {
+                                const ZydisDecodedInstruction& instruction,
+                                const ZydisDecodedOperand* operands = nullptr) {
+    const bool is_rdtsc = IsRdtscMnemonic(instruction.mnemonic);
+    const bool is_syscall = instruction.mnemonic == ZYDIS_MNEMONIC_SYSCALL;
+    const bool is_int44 = operands != nullptr && IsInt44Instruction(instruction, operands);
+    if ((!is_rdtsc && !is_syscall && !is_int44) || instruction.length < 2) {
         return false;
     }
     auto& patch_gen = module->patch_gen;
@@ -2270,8 +2639,12 @@ static bool TryInstallRdtscTrap(PatchModule* module, uintptr_t address,
     auto* addr = reinterpret_cast<u8*>(address);
     if (instruction.mnemonic == ZYDIS_MNEMONIC_RDTSCP) {
         module->ud2_rdtscp.insert(addr);
-    } else {
+    } else if (is_rdtsc) {
         module->ud2_rdtsc.insert(addr);
+    } else if (is_syscall) {
+        module->ud2_syscall.insert(addr);
+    } else {
+        module->ud2_int44.insert(addr);
     }
     module->patched.insert(addr);
     return true;
@@ -2284,6 +2657,50 @@ static void LogRdtscPatchSummary(u64 segment_addr, const RdtscPatchStats& stats)
     LOG_INFO(Core, "Guest TSC at {:#x}: {} rdtsc ({} relocated, {} relay, {} trapped, {} skipped)",
              segment_addr, stats.Total(), stats.relocated, stats.relay, stats.trapped,
              stats.skipped);
+}
+
+static bool HasStaticPatchCandidate(uintptr_t function_start, uintptr_t function_end,
+                                    bool rdtsc_only) {
+    const auto* bytes = reinterpret_cast<const u8*>(function_start);
+    const size_t size = function_end - function_start;
+    for (size_t i = 0; i < size; ++i) {
+        const u8 b = bytes[i];
+        if (b == 0xCD && i + 1 < size && bytes[i + 1] == 0x44) {
+            return true;
+        }
+        if (b == 0x0F && i + 1 < size) {
+            const u8 next = bytes[i + 1];
+            if (next == 0x31 || next == 0x05 ||
+                (next == 0x01 && i + 2 < size && bytes[i + 2] == 0xF9)) {
+                return true;
+            }
+            if (!rdtsc_only &&
+                (next == 0x2B || next == 0x52 || next == 0x53 || next == 0x78 || next == 0x79)) {
+                return true;
+            }
+        }
+        if (rdtsc_only) {
+            continue;
+        }
+        if (b == 0xC5 && i + 2 < size) {
+            const u8 op = bytes[i + 2];
+            if (op == 0x52 || op == 0x53 || op == 0xC2) {
+                return true;
+            }
+        } else if (b == 0xC4 && i + 3 < size) {
+            const u8 op = bytes[i + 3];
+            if (op == 0x2C || op == 0x2D || op == 0x2E || op == 0x2F || op == 0x52 || op == 0x53 ||
+                op == 0xC2) {
+                return true;
+            }
+        }
+#if !defined(_WIN32)
+        if (b == 0x64) {
+            return true;
+        }
+#endif
+    }
+    return false;
 }
 
 /// Applies the CPU patches to every function of the segment. If red_zone_protection is true,
@@ -2323,6 +2740,18 @@ static RedZonePatchResult PatchSegmentStatically(u64 segment_addr, u64 segment_s
         }
 
         ++result.function_count;
+        if (!red_zone_protection &&
+            !HasStaticPatchCandidate(function_start, function_end, rdtsc_only)) {
+            if (covered_ranges != nullptr) {
+                if (!covered_ranges->empty() && function_start <= covered_ranges->back().second) {
+                    covered_ranges->back().second =
+                        std::max(covered_ranges->back().second, function_end);
+                } else {
+                    covered_ranges->emplace_back(function_start, function_end);
+                }
+            }
+            continue;
+        }
         auto function = DecodeFunction(function_start, function_end, segment_addr, segment_end);
         if (red_zone_protection) {
             AnalyzeRedZoneLiveness(function);
@@ -2346,16 +2775,16 @@ static RedZonePatchResult PatchSegmentStatically(u64 segment_addr, u64 segment_s
         // instruction boundaries are being visited. Short trampoline patches are combined with
         // the relocation pass below.
         for (auto& [address, decoded] : function.instructions) {
-            const bool is_rdtsc = IsRdtscMnemonic(decoded.instruction.mnemonic);
-            if (rdtsc_only && !is_rdtsc) {
+            if (rdtsc_only && !IsMandatoryStaticInstruction(decoded)) {
                 continue;
             }
             const PatchInfo* matching_patch = FindMatchingPatch(decoded);
+            if (matching_patch == nullptr) {
+                continue;
+            }
             if (rdtsc_only) {
-                if (matching_patch != nullptr) {
-                    rewrite_sites.emplace(address, InstructionRewrite{.cpu_patch = matching_patch});
-                    ++result.cpu_patch_instruction_count;
-                }
+                rewrite_sites.emplace(address, InstructionRewrite{.cpu_patch = matching_patch});
+                ++result.cpu_patch_instruction_count;
                 continue;
             }
             const auto [patched, _] = TryPatch(reinterpret_cast<u8*>(address), module.get());
@@ -2609,9 +3038,10 @@ static RedZonePatchResult PatchSegmentStatically(u64 segment_addr, u64 segment_s
             const auto& rewrite = rewrite_sites.at(site);
             const auto& decoded = function.instructions.at(site);
             if (!rewrite.protect_red_zone &&
-                TryInstallRdtscTrap(module.get(), site, decoded.instruction)) {
+                TryInstallRdtscTrap(module.get(), site, decoded.instruction,
+                                    decoded.operands.data())) {
                 ++result.patched_cpu_patch_instruction_count;
-                if (rdtsc_stats != nullptr) {
+                if (rdtsc_stats != nullptr && IsRdtscMnemonic(decoded.instruction.mnemonic)) {
                     ++rdtsc_stats->trapped;
                 }
                 return;
@@ -2965,6 +3395,19 @@ static void PatchUncoveredRdtsc(u64 segment_addr, u64 segment_size,
             return;
         }
         const u64 range_size = range_end - range_start;
+        const auto* bytes = reinterpret_cast<const u8*>(range_start);
+        bool has_rdtsc_bytes = false;
+        for (u64 i = 0; i + 1 < range_size; ++i) {
+            if (bytes[i] == 0x0F &&
+                (bytes[i + 1] == 0x31 ||
+                 (i + 2 < range_size && bytes[i + 1] == 0x01 && bytes[i + 2] == 0xF9))) {
+                has_rdtsc_bytes = true;
+                break;
+            }
+        }
+        if (!has_rdtsc_bytes) {
+            return;
+        }
         std::vector<u8> starts(range_size / 8 + 1);
         std::vector<u8> targets(range_size / 8 + 1);
         std::vector<uintptr_t> rdtscs;
@@ -3193,7 +3636,8 @@ static bool PatchesAccessViolationHandler(void* context, void* /* fault_address 
 
 static bool PatchesIllegalInstructionHandler(void* context) {
     void* code_address = Common::GetRip(context);
-    if (TryExecuteScaledRdtscTrap(context, code_address)) {
+    if (TryExecuteScaledRdtscTrap(context, code_address) ||
+        TryExecuteSyscallOrInt44Trap(context, code_address)) {
         return true;
     }
 #if defined(_WIN32)
@@ -3247,7 +3691,7 @@ void RegisterPatchModule(void* module_ptr, u64 module_size, void* trampoline_are
     std::call_once(init_flag, PatchesInit);
 
     const auto module_addr = reinterpret_cast<u64>(module_ptr);
-    std::scoped_lock lock{modules_mutex};
+    std::unique_lock lock{modules_mutex};
     modules.emplace(module_addr, std::make_shared<PatchModule>(
                                      static_cast<u8*>(module_ptr), module_size,
                                      static_cast<u8*>(trampoline_area_ptr), trampoline_area_size));
@@ -3256,7 +3700,7 @@ void RegisterPatchModule(void* module_ptr, u64 module_size, void* trampoline_are
 void UnregisterPatchModule(void* module_ptr) {
     std::shared_ptr<PatchModule> module;
     {
-        std::scoped_lock lock{modules_mutex};
+        std::unique_lock lock{modules_mutex};
         const auto entry = modules.find(reinterpret_cast<u64>(module_ptr));
         if (entry == modules.end()) {
             return;

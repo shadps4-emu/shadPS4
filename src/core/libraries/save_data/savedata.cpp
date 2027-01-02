@@ -5,6 +5,7 @@
 #include <mutex>
 #include <span>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #include <magic_enum/magic_enum.hpp>
@@ -16,6 +17,7 @@
 #include "common/logging/log.h"
 #include "common/path_util.h"
 #include "common/scope_exit.h"
+#include "common/singleton.h"
 #include "common/string_util.h"
 #include "core/emulator_settings.h"
 #include "core/file_format/psf.h"
@@ -343,13 +345,26 @@ static std::string g_game_serial;
 static u32 g_fw_ver;
 static std::array<std::optional<SaveInstance>, 16> g_mount_slots;
 
+struct SysMountSlot {
+    Libraries::UserService::OrbisUserServiceUserId user_id;
+    u32 sys_id;
+    std::string mount_point;
+};
+
+static std::mutex g_sys_mount_mutex;
+static std::array<std::optional<SysMountSlot>, 16> g_sys_mount_slots;
+static Libraries::UserService::OrbisUserServiceUserId g_library_user_id = 0;
+
 static void initialize() {
+    const bool first_init = !g_initialized;
     g_initialized = true;
     g_game_serial = Common::Singleton<PSF>::Instance()
                         ->GetString("INSTALL_DIR_SAVEDATA")
                         .value_or(ElfInfo::Instance().GameSerial());
     g_fw_ver = ElfInfo::Instance().FirmwareVer();
-    Backup::StartThread();
+    if (first_init) {
+        Backup::StartThread();
+    }
 }
 
 // game_00other | game*other
@@ -924,9 +939,9 @@ Error PS4_SYSV_ABI sceSaveDataDirNameSearch(const OrbisSaveDataDirNameSearchCond
     return Error::OK;
 }
 
-int PS4_SYSV_ABI sceSaveDataDirNameSearchInternal() {
-    LOG_ERROR(Lib_SaveData, "(STUBBED) called");
-    return ORBIS_OK;
+Error PS4_SYSV_ABI sceSaveDataDirNameSearchInternal(const OrbisSaveDataDirNameSearchCond* cond,
+                                                    OrbisSaveDataDirNameSearchResult* result) {
+    return sceSaveDataDirNameSearch(cond, result);
 }
 
 int PS4_SYSV_ABI sceSaveDataDownload() {
@@ -934,9 +949,43 @@ int PS4_SYSV_ABI sceSaveDataDownload() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceSaveDataGetAllSize() {
-    LOG_ERROR(Lib_SaveData, "(STUBBED) called");
-    return ORBIS_OK;
+Error PS4_SYSV_ABI sceSaveDataGetAllSize(u64* size) {
+    if (size == nullptr) {
+        LOG_INFO(Lib_SaveData, "called with invalid parameter");
+        return Error::PARAMETER;
+    }
+    *size = 0;
+    if (!g_initialized) {
+        LOG_INFO(Lib_SaveData, "called without initialize");
+        return setNotInitializedError();
+    }
+    LOG_DEBUG(Lib_SaveData, "called");
+
+    const auto& home_dir = EmulatorSettings.GetHomeDir();
+    std::error_code ec;
+    if (!fs::is_directory(home_dir, ec)) {
+        return Error::OK;
+    }
+
+    std::unordered_set<std::string> visited_roots;
+    u64 total_size = 0;
+    for (const auto& user_entry : fs::directory_iterator(home_dir, ec)) {
+        if (!user_entry.is_directory(ec)) {
+            continue;
+        }
+        const auto savedata_dir = user_entry.path() / "savedata";
+        if (!fs::is_directory(savedata_dir, ec)) {
+            continue;
+        }
+        const auto canonical = fs::weakly_canonical(savedata_dir, ec);
+        if (ec || !visited_roots.insert(Common::FS::PathToUTF8String(canonical)).second) {
+            continue;
+        }
+        total_size += Common::FS::GetDirectorySize(canonical);
+    }
+
+    *size = total_size;
+    return Error::OK;
 }
 
 int PS4_SYSV_ABI sceSaveDataGetAppLaunchedUser() {
@@ -1330,9 +1379,59 @@ int PS4_SYSV_ABI sceSaveDataMountInternal() {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceSaveDataMountSys() {
-    LOG_ERROR(Lib_SaveData, "(STUBBED) called");
-    return ORBIS_OK;
+Error PS4_SYSV_ABI sceSaveDataMountSys(Libraries::UserService::OrbisUserServiceUserId userId,
+                                       u32 sysId, OrbisSaveDataMountPoint* mountPoint) {
+    if (!g_initialized) {
+        return setNotInitializedError();
+    }
+    if (mountPoint == nullptr || sysId >= 0xb || sysId == 1) {
+        return Error::PARAMETER;
+    }
+    if (userId < 0) {
+        return Error::INVALID_LOGIN_USER;
+    }
+
+    const u32 uid = static_cast<u32>(userId);
+    std::string guest_path;
+    if (sysId == 0) {
+        guest_path = fmt::format("/system_data/savedata/{:08x}/db", uid);
+    } else if (sysId == 2) {
+        guest_path = fmt::format("/user/home/{:08x}/savedata_meta/cloud", uid);
+    } else {
+        guest_path = fmt::format("/user/home/{:08x}/savedata_meta/usb{}", uid, sysId - 3);
+    }
+
+    auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+    const auto host_path = mnt->GetHostPath(guest_path);
+    std::error_code ec;
+    if (!fs::is_directory(host_path, ec)) {
+        return Error::NOT_FOUND;
+    }
+
+    std::scoped_lock lock{g_sys_mount_mutex};
+    for (const auto& slot : g_sys_mount_slots) {
+        if (slot.has_value() && slot->user_id == userId && slot->sys_id == sysId) {
+            mountPoint->data.FromString(slot->mount_point);
+            return Error::BUSY;
+        }
+    }
+
+    for (size_t i = 0; i < g_sys_mount_slots.size(); ++i) {
+        if (g_sys_mount_slots[i].has_value()) {
+            continue;
+        }
+        const std::string mp = fmt::format("/savedata_sys{}", i);
+        if (mnt->GetMount(mp) != nullptr) {
+            continue;
+        }
+        mnt->Mount(host_path, mp, false);
+        g_sys_mount_slots[i] = SysMountSlot{userId, sysId, mp};
+        mountPoint->data.FromString(mp);
+        LOG_DEBUG(Lib_SaveData, "Mounted sys savedata {} -> {}", guest_path, mp);
+        return Error::OK;
+    }
+
+    return Error::MOUNT_FULL;
 }
 
 int PS4_SYSV_ABI sceSaveDataPromote5() {
@@ -1512,9 +1611,16 @@ Error PS4_SYSV_ABI sceSaveDataSetParam(const OrbisSaveDataMountPoint* mountPoint
     return Error::OK;
 }
 
-int PS4_SYSV_ABI sceSaveDataSetSaveDataLibraryUser() {
-    LOG_ERROR(Lib_SaveData, "(STUBBED) called");
-    return ORBIS_OK;
+Error PS4_SYSV_ABI
+sceSaveDataSetSaveDataLibraryUser(Libraries::UserService::OrbisUserServiceUserId userId) {
+    if (!g_initialized) {
+        return setNotInitializedError();
+    }
+    if (userId < 0) {
+        return Error::INVALID_LOGIN_USER;
+    }
+    g_library_user_id = userId;
+    return Error::OK;
 }
 
 Error PS4_SYSV_ABI
@@ -1753,9 +1859,25 @@ Error PS4_SYSV_ABI sceSaveDataUmount(const OrbisSaveDataMountPoint* mountPoint) 
     return Umount(mountPoint);
 }
 
-int PS4_SYSV_ABI sceSaveDataUmountSys() {
-    LOG_ERROR(Lib_SaveData, "(STUBBED) called");
-    return ORBIS_OK;
+Error PS4_SYSV_ABI sceSaveDataUmountSys(const OrbisSaveDataMountPoint* mountPoint) {
+    if (!g_initialized) {
+        return setNotInitializedError();
+    }
+    if (mountPoint == nullptr) {
+        return Error::PARAMETER;
+    }
+
+    const std::string_view mp{mountPoint->data};
+    std::scoped_lock lock{g_sys_mount_mutex};
+    auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+    for (auto& slot : g_sys_mount_slots) {
+        if (slot.has_value() && slot->mount_point == mp) {
+            mnt->Unmount(slot->mount_point);
+            slot.reset();
+            return Error::OK;
+        }
+    }
+    return Error::NOT_FOUND;
 }
 
 Error PS4_SYSV_ABI sceSaveDataUmountWithBackup(const OrbisSaveDataMountPoint* mountPoint) {

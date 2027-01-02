@@ -191,6 +191,19 @@ s32 PS4_SYSV_ABI sceCameraGetFrameData(s32 handle, OrbisCameraFrameData* frame_d
     return ORBIS_OK;
 }
 
+static SDL_CameraID GetConfiguredCamera() {
+    const s32 index = EmulatorSettings.GetCameraId();
+    if (index < 0) {
+        return 0;
+    }
+
+    int count = 0;
+    auto* devices = SDL_GetCameras(&count);
+    const SDL_CameraID camera = devices && index < count ? devices[index] : 0;
+    SDL_free(devices);
+    return camera;
+}
+
 s32 PS4_SYSV_ABI sceCameraIsAttached(s32 index) {
     static bool first_log = true;
     if (first_log) {
@@ -202,8 +215,7 @@ s32 PS4_SYSV_ABI sceCameraIsAttached(s32 index) {
     if (index != 0) {
         return ORBIS_CAMERA_ERROR_PARAM;
     }
-    // 0 = disconnected, 1 = connected
-    return EmulatorSettings.GetCameraId() == -1 ? 0 : 1;
+    return GetConfiguredCamera() != 0;
 }
 
 s32 PS4_SYSV_ABI sceCameraIsConfigChangeDone() {
@@ -305,14 +317,8 @@ s32 PS4_SYSV_ABI sceCameraStart(s32 handle, OrbisCameraStartParameter* param) {
         LOG_ERROR(Lib_Camera, "Downscaled image retrieval isn't supported yet!");
     }
 
-    SDL_CameraID* devices = NULL;
-    int devcount = 0;
-    devices = SDL_GetCameras(&devcount);
-    if (devices == NULL) {
-        LOG_ERROR(Lib_Camera, "Couldn't enumerate camera devices: {}", SDL_GetError());
-        return ORBIS_CAMERA_ERROR_FATAL;
-    } else if (devcount == 0) {
-        LOG_INFO(Lib_Camera, "No camera devices connected");
+    const SDL_CameraID camera = GetConfiguredCamera();
+    if (!camera) {
         return ORBIS_CAMERA_ERROR_NOT_CONNECTED;
     }
     SDL_CameraSpec cam_spec{};
@@ -321,7 +327,7 @@ s32 PS4_SYSV_ABI sceCameraStart(s32 handle, OrbisCameraStartParameter* param) {
     cam_spec.width = c_width;
     cam_spec.framerate_numerator = 60;
     cam_spec.framerate_denominator = 1;
-    sdl_camera = SDL_OpenCamera(devices[EmulatorSettings.GetCameraId()], &cam_spec);
+    sdl_camera = SDL_OpenCamera(camera, &cam_spec);
 
     if (!sdl_camera) {
         LOG_ERROR(Lib_Camera, "Failed to open camera: {}", SDL_GetError());
@@ -329,7 +335,7 @@ s32 PS4_SYSV_ABI sceCameraStart(s32 handle, OrbisCameraStartParameter* param) {
     }
 
     LOG_INFO(Lib_Camera, "SDL backend in use: {}", SDL_GetCurrentCameraDriver());
-    char const* camera_name = SDL_GetCameraName(devices[EmulatorSettings.GetCameraId()]);
+    char const* camera_name = SDL_GetCameraName(camera);
     if (camera_name)
         LOG_INFO(Lib_Camera, "SDL camera name: {}", camera_name);
     SDL_CameraSpec spec;
@@ -338,8 +344,6 @@ s32 PS4_SYSV_ABI sceCameraStart(s32 handle, OrbisCameraStartParameter* param) {
     LOG_INFO(Lib_Camera, "SDL camera framerate: {}",
              (float)spec.framerate_numerator / (float)spec.framerate_denominator);
     LOG_INFO(Lib_Camera, "SDL camera dimensions: {}x{}", spec.width, spec.height);
-
-    SDL_free(devices);
 
     // "warm up" the device, as recommended by SDL
     u64 timestamp;

@@ -22,13 +22,19 @@ struct NativeStack {
     void* stack_base;
 };
 
+using HostSyscallFunc = void(PS4_SYSV_ABI*)(void*);
+
+void* RunOnGuestStack(void* arg, void* func, const NativeStack& stack);
+void RunOnHostSyscallStack(void* arg, HostSyscallFunc func);
+
 class NativeThread {
 public:
     NativeThread();
     ~NativeThread();
 
     int Create(ThreadFunc func, void* arg, const NativeStack* stack = nullptr);
-    void Exit();
+    [[noreturn]] static void Exit();
+    void Join();
 
     void Initialize();
 
@@ -45,7 +51,6 @@ private:
     void* native_handle;
 #else
     uintptr_t native_handle;
-    void* sig_stack_ptr = nullptr;
 #endif
     u64 tid;
 };

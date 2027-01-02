@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <memory>
+#include <utility>
 
 #include "common/alignment.h"
 #include "common/arch.h"
+#include "common/assert.h"
+#include "common/scope_exit.h"
 #include "core/libraries/kernel/threads/pthread.h"
 #include "thread.h"
 #ifdef _WIN64
@@ -21,11 +24,16 @@
 
 namespace Core {
 
+#if defined(ARCH_X86_64) || defined(__arm64__) || defined(__aarch64__)
+extern "C" void* PS4_SYSV_ABI _getStackPointer() asm("_getStackPointer");
 extern "C" void* PS4_SYSV_ABI _runOnAnotherStack(void* arg, void* func, void* stack_pointer,
                                                  void* stack_limit,
                                                  void* stack_base) asm("_runOnAnotherStack");
+#endif
 
 namespace {
+
+thread_local NativeStack t_host_syscall_stack{};
 
 struct NativeStackStart {
     NativeThread* thread;
@@ -51,8 +59,7 @@ void* StartOnGuestStack(void* arg) {
     NativeThread* const thread = start->thread;
     const NativeStack stack = start->stack;
     thread->Initialize();
-    _runOnAnotherStack(start, reinterpret_cast<void*>(CallOnGuestStack), stack.stack_pointer,
-                       stack.stack_limit, stack.stack_base);
+    RunOnGuestStack(start, reinterpret_cast<void*>(CallOnGuestStack), stack);
 #ifdef WIN32
     return 0;
 #else
@@ -64,6 +71,44 @@ void* StartOnGuestStack(void* arg) {
 
 static constexpr u32 ORBIS_MXCSR = 0x9fc0;
 static constexpr u32 ORBIS_FPUCW = 0x037f;
+
+void* RunOnGuestStack(void* arg, void* func, const NativeStack& stack) {
+#if defined(ARCH_X86_64) || defined(__arm64__) || defined(__aarch64__)
+    const NativeStack prev = t_host_syscall_stack;
+    const uintptr_t sp = reinterpret_cast<uintptr_t>(_getStackPointer());
+    NativeStack host{};
+    host.stack_pointer = reinterpret_cast<void*>((sp - 256) & ~15ULL);
+#ifdef _WIN64
+    const auto* tib = reinterpret_cast<const NT_TIB*>(NtCurrentTeb());
+    host.stack_base = tib->StackBase;
+    host.stack_limit = tib->StackLimit;
+#endif
+    t_host_syscall_stack = host;
+    SCOPE_EXIT {
+        t_host_syscall_stack = prev;
+    };
+    return _runOnAnotherStack(arg, func, stack.stack_pointer, stack.stack_limit, stack.stack_base);
+#else
+    UNREACHABLE_MSG("RunOnGuestStack not implemented on target architecture.");
+#endif
+}
+
+void RunOnHostSyscallStack(void* arg, HostSyscallFunc func) {
+#if defined(ARCH_X86_64) || defined(__arm64__) || defined(__aarch64__)
+    if (t_host_syscall_stack.stack_pointer == nullptr) {
+        func(arg);
+        return;
+    }
+    const NativeStack host = std::exchange(t_host_syscall_stack, NativeStack{});
+    SCOPE_EXIT {
+        t_host_syscall_stack = host;
+    };
+    _runOnAnotherStack(arg, reinterpret_cast<void*>(func), host.stack_pointer, host.stack_limit,
+                       host.stack_base);
+#else
+    func(arg);
+#endif
+}
 
 NativeThread::NativeThread() : native_handle{0} {}
 
@@ -105,27 +150,37 @@ int NativeThread::Create(ThreadFunc func, void* arg, const NativeStack* stack) {
 }
 
 void NativeThread::Exit() {
+#ifdef _WIN64
+    ExitThread(0);
+#else
+    constexpr stack_t disabled_stack = {
+        .ss_flags = SS_DISABLE,
+    };
+    stack_t previous_stack{};
+    if (sigaltstack(&disabled_stack, &previous_stack) == 0 &&
+        (previous_stack.ss_flags & SS_DISABLE) == 0) {
+        free(previous_stack.ss_sp);
+    }
+    pthread_exit(nullptr);
+#endif
+}
+
+void NativeThread::Join() {
     if (!native_handle) {
         return;
     }
-
-    tid = 0;
-
 #ifdef _WIN64
-    native_handle = nullptr;
-    ExitThread(0);
-#else
-    // Disable and free the signal stack.
-    constexpr stack_t sig_stack = {
-        .ss_flags = SS_DISABLE,
-    };
-    sigaltstack(&sig_stack, nullptr);
-
-    if (sig_stack_ptr) {
-        free(sig_stack_ptr);
-        sig_stack_ptr = nullptr;
+    if (GetCurrentThreadId() != tid) {
+        WaitForSingleObject(native_handle, INFINITE);
     }
-    pthread_exit(nullptr);
+    CloseHandle(native_handle);
+    native_handle = nullptr;
+#else
+    const pthread_t handle = reinterpret_cast<pthread_t>(native_handle);
+    native_handle = 0;
+    if (pthread_equal(pthread_self(), handle) == 0) {
+        pthread_join(handle, nullptr);
+    }
 #endif
 }
 
@@ -143,6 +198,7 @@ void NativeThread::Initialize() {
     // Set up an alternate signal handler stack to avoid overflowing small thread stacks.
     const size_t page_size = getpagesize();
     const size_t sig_stack_size = Common::AlignUp(std::max<size_t>(64_KB, MINSIGSTKSZ), page_size);
+    void* sig_stack_ptr = nullptr;
     ASSERT_MSG(posix_memalign(&sig_stack_ptr, page_size, sig_stack_size) == 0,
                "Failed to allocate signal stack: {}", errno);
 

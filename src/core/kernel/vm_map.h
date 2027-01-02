@@ -124,6 +124,7 @@ struct VmMapEntry : SplayTreeNode {
     s32 wired_count{};
     u64 obj_entry_id{};
     VAddr anon_addr{};
+    s32 owner_pid{0};
     char name[32]{};
 
     u64 Size() const {
@@ -195,6 +196,10 @@ public:
         return true;
     }
 
+    u32 Timestamp() const {
+        return timestamp;
+    }
+
 private:
     friend class VmMap;
 
@@ -239,9 +244,13 @@ public:
                           MemoryMapFlags flags, std::shared_ptr<VmObject> object, u64 offset,
                           std::string_view name);
 
+    VAddr FindUsable(VAddr addr, u64 size) const;
+
     KernelError FindAddress(VAddr* addr, u64 size, MemoryMapFlags flags, VmObject* object);
 
     KernelError Delete(VAddr start, VAddr end);
+
+    void DeleteByPid(s32 pid);
 
     bool UpgradeLock();
 
@@ -316,8 +325,6 @@ private:
         entry->object->size = entry->Size();
         entry->offset = 0;
     }
-
-    VAddr FindUsable(VAddr addr, u64 size) const;
 
     bool CoalescePrev(Tree::iterator prev, VAddr start, VAddr end, MemoryProt prot,
                       MemoryProt max_prot, VmEntryFlags eflags, BudgetPtype budget_ptype,

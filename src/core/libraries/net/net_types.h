@@ -231,6 +231,14 @@ struct OrbisNetMsghdr {
     s32 msg_flags;
 };
 
+struct OrbisNetCmsghdr {
+    u32 cmsg_len;
+    s32 cmsg_level;
+    s32 cmsg_type;
+};
+inline constexpr s32 ORBIS_NET_SCM_RIGHTS = 1;
+inline constexpr s32 ORBIS_NET_MSG_CTRUNC = 0x20;
+
 enum OrbisNetResolverFlag : u32 {
     ORBIS_NET_RESOLVER_ASYNC = 0x1,
     ORBIS_NET_RESOLVER_START_NTOA_DISABLE_IPADDRESS = 0x10000,
