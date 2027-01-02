@@ -290,7 +290,9 @@ void Runtime::CopyImage(VideoCore::Image* src, VideoCore::Image* dst) {
                 // 3D images must use layerCount=1
                 region.srcSubresource.layerCount = 1;
                 region.dstSubresource.layerCount = 1;
-                region.extent = vk::Extent3D(mip_w, mip_h, mip_d);
+                // Don't read past the source when the destination volume is deeper.
+                const u32 src_mip_d = std::max(src->info.size.depth >> mip, 1u);
+                region.extent = vk::Extent3D(mip_w, mip_h, std::min(mip_d, src_mip_d));
             } else {
                 // Array images
                 const u32 copy_layers = std::min(src_layers, dst_layers);
