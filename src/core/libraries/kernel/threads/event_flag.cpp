@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2027 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <condition_variable>
@@ -57,6 +57,9 @@ public:
         m_deleted = true;
 
         for (auto* w : m_waiters) {
+            if (w->ready || w->canceled || w->deleted) {
+                continue;
+            }
             w->deleted = true;
             w->cv.notify_one();
         }
@@ -91,7 +94,7 @@ public:
         }
 
         auto it = m_waiters.begin();
-        while (it != m_waiters.end() && (*it)->priority >= waiter.priority) {
+        while (it != m_waiters.end() && (*it)->priority <= waiter.priority) {
             ++it;
         }
         m_waiters.insert(it, &waiter);
@@ -192,7 +195,7 @@ public:
         for (auto it : m_waiters) {
             Waiter* waiter = it;
 
-            if (!ConditionMet(*waiter)) {
+            if (waiter->ready || waiter->canceled || waiter->deleted || !ConditionMet(*waiter)) {
                 continue;
             }
 
@@ -218,6 +221,9 @@ public:
         m_bits = pattern;
 
         for (Waiter* waiter : m_waiters) {
+            if (waiter->ready || waiter->canceled || waiter->deleted) {
+                continue;
+            }
             waiter->result = pattern;
             waiter->canceled = true;
             waiter->cv.notify_one();
